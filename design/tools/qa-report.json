@@ -1,0 +1,1507 @@
+{
+  "pageUrl": "file:///D:/develop/github/xsi640/x-music/design/index.html",
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failures": [],
+  "title": "X-MUSIC · UI Design Studies",
+  "viewport": {
+    "w": 1440,
+    "h": 960
+  },
+  "fonts": {
+    "status": "loaded",
+    "loadedCount": 15,
+    "families": [
+      "Archivo",
+      "Chakra Petch",
+      "Cormorant Garamond",
+      "Instrument Serif",
+      "Manrope",
+      "Noto Sans SC",
+      "Noto Serif SC",
+      "Share Tech Mono",
+      "Sora"
+    ],
+    "checks": {
+      "Sora": true,
+      "Manrope": true,
+      "Archivo": true,
+      "Instrument Serif": false,
+      "Noto Sans SC": true,
+      "Noto Serif SC": true,
+      "Chakra Petch": true,
+      "Cormorant Garamond": true,
+      "Share Tech Mono": true
+    }
+  },
+  "boards": [
+    {
+      "id": "aurora-now",
+      "rect": {
+        "w": 1280,
+        "h": 800
+      },
+      "offset": {
+        "w": 1280,
+        "h": 800
+      },
+      "zoom": "1",
+      "transform": "none",
+      "scroll": {
+        "w": 1280,
+        "h": 800
+      },
+      "outOfBounds": [],
+      "clippedText": [],
+      "smallText": [
+        {
+          "element": "span",
+          "px": 11,
+          "text": "发现"
+        },
+        {
+          "element": "kbd",
+          "px": 10,
+          "text": "Ctrl K"
+        },
+        {
+          "element": "span.theme-chip",
+          "px": 11,
+          "text": "极光玻璃"
+        },
+        {
+          "element": "span.avatar",
+          "px": 11,
+          "text": "林"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "1,284"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "86"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "歌单库"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "12"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "128 首 · 正在播放"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "林屿 · 32 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "林屿 · 64 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "已收藏 · 42 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "从歌曲或空白开始"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "本地音乐"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "已同步"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "首歌曲"
+        },
+        {
+          "element": "p",
+          "px": 10.5,
+          "text": "46.2 GB"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "/ 128 GB"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "NOW PLAYING"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "/ 08"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "正在播放"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "来自歌单「深夜漫游」"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "氛围电子"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "Dream Pop"
+        },
+        {
+          "element": "span.quality",
+          "px": 11,
+          "text": "FLAC · 24bit / 96kHz"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "Wind drifts across the silent platform"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "We wake beneath the aurora"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "And sing the whole night sky into an ocean"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "Every light is moving toward you"
+        },
+        {
+          "element": "strong",
+          "px": 11,
+          "text": "歌词来源：内嵌 LRC"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "点击歌词跳转 · 按住 Ctrl 拖动校准时间"
+        },
+        {
+          "element": "b",
+          "px": 10,
+          "text": "ATMOS"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "LUNE · After the Aurora"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "1:42"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "4:08"
+        }
+      ],
+      "undersizedTargets": [],
+      "overlaps": [],
+      "keys": {
+        ".winbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1280,
+          "h": 64,
+          "right": 1280,
+          "bottom": 64
+        },
+        ".an-side": {
+          "x": 0,
+          "y": 64,
+          "w": 220,
+          "h": 650,
+          "right": 220,
+          "bottom": 714
+        },
+        ".an-main": {
+          "x": 228,
+          "y": 64,
+          "w": 1030,
+          "h": 640,
+          "right": 1258,
+          "bottom": 704
+        },
+        ".an-hero": {
+          "x": 228,
+          "y": 64,
+          "w": 1030,
+          "h": 306,
+          "right": 1258,
+          "bottom": 370
+        },
+        ".an-lyrics": {
+          "x": 228,
+          "y": 384,
+          "w": 1030,
+          "h": 320,
+          "right": 1258,
+          "bottom": 704
+        },
+        ".glass-player": {
+          "x": 18,
+          "y": 716,
+          "w": 1244,
+          "h": 72,
+          "right": 1262,
+          "bottom": 788
+        }
+      }
+    },
+    {
+      "id": "aurora-search",
+      "rect": {
+        "w": 1280,
+        "h": 800
+      },
+      "offset": {
+        "w": 1280,
+        "h": 800
+      },
+      "zoom": "1",
+      "transform": "none",
+      "scroll": {
+        "w": 1280,
+        "h": 800
+      },
+      "outOfBounds": [],
+      "clippedText": [],
+      "smallText": [
+        {
+          "element": "span",
+          "px": 11,
+          "text": "搜索"
+        },
+        {
+          "element": "span.theme-chip.rose",
+          "px": 11,
+          "text": "极光玫瑰"
+        },
+        {
+          "element": "span.avatar",
+          "px": 11,
+          "text": "林"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "1,284"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "86"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "歌单库"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "12"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "林屿 · 128 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "正在播放 · 128 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "林屿 · 32 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "林屿 · 64 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "从歌曲或空白开始"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "最近搜索"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "夜行公路"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "×"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "LUNE"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "雨夜"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "22"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "4"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "18"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "2"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "1"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "4 个结果"
+        },
+        {
+          "element": "p",
+          "px": 11,
+          "text": "来自你的音乐库与关注的策展人"
+        },
+        {
+          "element": "span.plf-art-note",
+          "px": 10,
+          "text": "CURATED BY 林屿"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "编辑精选"
+        },
+        {
+          "element": "b",
+          "px": 11,
+          "text": "你的置顶歌单"
+        },
+        {
+          "element": "span.tiny-avatar",
+          "px": 10,
+          "text": "林"
+        },
+        {
+          "element": "strong",
+          "px": 11,
+          "text": "林屿 策展"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "128 首"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "4 小时 12 分"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "合成器浪潮"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "夜间行驶"
+        },
+        {
+          "element": "em",
+          "px": 10,
+          "text": "FLAC"
+        },
+        {
+          "element": "span.plf-updated",
+          "px": 10.5,
+          "text": "周五更新"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "3 个结果"
+        },
+        {
+          "element": "span.plr-badge.mine",
+          "px": 10,
+          "text": "我创建的"
+        },
+        {
+          "element": "p",
+          "px": 11,
+          "text": "林屿 · 2 小时 08 分"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "夜行"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "合成器"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "更新于 2 天前"
+        },
+        {
+          "element": "span.plr-badge.saved",
+          "px": 10,
+          "text": "已收藏"
+        },
+        {
+          "element": "p",
+          "px": 11,
+          "text": "林屿 · 3 小时 46 分"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "雨声"
+        }
+      ],
+      "undersizedTargets": [],
+      "overlaps": [],
+      "keys": {
+        ".winbar": {
+          "x": 0,
+          "y": 0,
+          "w": 1280,
+          "h": 64,
+          "right": 1280,
+          "bottom": 64
+        },
+        ".as-side": {
+          "x": 0,
+          "y": 64,
+          "w": 220,
+          "h": 650,
+          "right": 220,
+          "bottom": 714
+        },
+        ".as-content": {
+          "x": 228,
+          "y": 64,
+          "w": 1030,
+          "h": 640,
+          "right": 1258,
+          "bottom": 704
+        },
+        ".as-playlists": {
+          "x": 228,
+          "y": 132,
+          "w": 1030,
+          "h": 274,
+          "right": 1258,
+          "bottom": 406
+        },
+        ".as-songs": {
+          "x": 228,
+          "y": 416,
+          "w": 1030,
+          "h": 288,
+          "right": 1258,
+          "bottom": 704
+        },
+        ".glass-player": {
+          "x": 18,
+          "y": 716,
+          "w": 1244,
+          "h": 72,
+          "right": 1262,
+          "bottom": 788
+        }
+      }
+    },
+    {
+      "id": "neon-playlist",
+      "rect": {
+        "w": 1280,
+        "h": 800
+      },
+      "offset": {
+        "w": 1280,
+        "h": 800
+      },
+      "zoom": "1",
+      "transform": "none",
+      "scroll": {
+        "w": 1280,
+        "h": 800
+      },
+      "outOfBounds": [],
+      "clippedText": [],
+      "smallText": [
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "SYSTEM ONLINE"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "SEARCH"
+        },
+        {
+          "element": "kbd",
+          "px": 10,
+          "text": "CTRL K"
+        },
+        {
+          "element": "span.nb-theme",
+          "px": 10.5,
+          "text": "NEON PULSE"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "04"
+        },
+        {
+          "element": "span.nb-avatar",
+          "px": 10.5,
+          "text": "LIN_"
+        },
+        {
+          "element": "div.nr-index",
+          "px": 10.5,
+          "text": "INDEX_"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "07"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "01"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "02"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "03"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "04"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "05"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "SAVED PLAYLISTS"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "05"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "01"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "凌晨两点 · 32 TRACKS"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "02"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "下班以后 · 48 TRACKS"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "03"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "霓虹雨夜 · 26 TRACKS"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "低空轨道 · 41 TRACKS"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "05"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "慢速信号 · 19 TRACKS"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "LOCAL LIBRARY"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "46.2 GB / SYNCED 12:44"
+        },
+        {
+          "element": "span.np-cover-tag",
+          "px": 10,
+          "text": "COLLECTION / 02"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "● USER PLAYLIST"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "CREATED 2026.08.14"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "TRACKS"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "RUNTIME"
+        },
+        {
+          "element": "button.np-play",
+          "px": 11,
+          "text": "PLAY ALL"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "SHUFFLE"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "EDIT"
+        },
+        {
+          "element": "kbd",
+          "px": 10,
+          "text": "F"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "TRACK ORDER"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "ADD TRACKS"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "#"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "TITLE"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "ALBUM"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "TIME"
+        },
+        {
+          "element": "span.np-num",
+          "px": 11,
+          "text": "01"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "霓虹脉冲 / NEON PULSE"
+        },
+        {
+          "element": "b.np-hq",
+          "px": 10,
+          "text": "HQ"
+        }
+      ],
+      "undersizedTargets": [],
+      "overlaps": [],
+      "keys": {
+        ".neon-bar": {
+          "x": 0,
+          "y": 0,
+          "w": 1280,
+          "h": 58,
+          "right": 1280,
+          "bottom": 58
+        },
+        ".neon-rail": {
+          "x": 0,
+          "y": 58,
+          "w": 216,
+          "h": 664,
+          "right": 216,
+          "bottom": 722
+        },
+        ".neon-main": {
+          "x": 216,
+          "y": 58,
+          "w": 1064,
+          "h": 664,
+          "right": 1280,
+          "bottom": 722
+        },
+        ".np-workspace": {
+          "x": 238,
+          "y": 270,
+          "w": 1020,
+          "h": 440,
+          "right": 1258,
+          "bottom": 710
+        },
+        ".np-tracks": {
+          "x": 238,
+          "y": 270,
+          "w": 688,
+          "h": 440,
+          "right": 926,
+          "bottom": 710
+        },
+        ".np-lyric-panel": {
+          "x": 940,
+          "y": 270,
+          "w": 318,
+          "h": 440,
+          "right": 1258,
+          "bottom": 710
+        },
+        ".neon-transport": {
+          "x": 0,
+          "y": 722,
+          "w": 1280,
+          "h": 78,
+          "right": 1280,
+          "bottom": 800
+        }
+      }
+    },
+    {
+      "id": "vinyl-library",
+      "rect": {
+        "w": 1280,
+        "h": 800
+      },
+      "offset": {
+        "w": 1280,
+        "h": 800
+      },
+      "zoom": "1",
+      "transform": "none",
+      "scroll": {
+        "w": 1280,
+        "h": 800
+      },
+      "outOfBounds": [],
+      "clippedText": [],
+      "smallText": [
+        {
+          "element": "small",
+          "px": 10,
+          "text": "LISTENING SOCIETY · EST. 2026"
+        },
+        {
+          "element": "kbd",
+          "px": 10,
+          "text": "Ctrl K"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "MY COLLECTION"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "248"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "36"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "12"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "◆"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "Mira Vale"
+        },
+        {
+          "element": "em",
+          "px": 10,
+          "text": "正在播放"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "歌单 · 64 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "歌单 · 32 首"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "LUNE · 2026"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "木星电台 · 2025"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "今夜气候"
+        },
+        {
+          "element": "p",
+          "px": 10.5,
+          "text": "适合 33⅓ 转的慢板"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "SIDE A · TRACK 03"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "NOW SPINNING AT 33⅓ RPM"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "MIRA VALE"
+        },
+        {
+          "element": "small",
+          "px": 10,
+          "text": "STEREO · 1978 / 2026 REMASTER"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "NOCTURNE IN AMBER"
+        },
+        {
+          "element": "small",
+          "px": 10,
+          "text": "33⅓ RPM · SIDE A"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "XM–ATELIER"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "45"
+        },
+        {
+          "element": "b.on",
+          "px": 10.5,
+          "text": "33"
+        },
+        {
+          "element": "p",
+          "px": 10.5,
+          "text": "Nocturne in Amber 1978 / 2026 Remaster Lossless 24bit"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "·"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "01:48"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "04:12"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "LYRIC SHEET"
+        },
+        {
+          "element": "em",
+          "px": 10.5,
+          "text": "03 / 10"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "内嵌 LRC"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "点击歌词跳转"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "译"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "ON"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "UP NEXT"
+        },
+        {
+          "element": "button",
+          "px": 11,
+          "text": "队列"
+        },
+        {
+          "element": "span.va-upno",
+          "px": 10.5,
+          "text": "04"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "陈逾 · 潮湿的房间"
+        },
+        {
+          "element": "em",
+          "px": 10.5,
+          "text": "3:58"
+        },
+        {
+          "element": "span.va-upno",
+          "px": 10.5,
+          "text": "05"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "木星电台 · Soft Orbit"
+        },
+        {
+          "element": "em",
+          "px": 10.5,
+          "text": "4:12"
+        },
+        {
+          "element": "span.va-upno",
+          "px": 10.5,
+          "text": "06"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "SØL · Tidal"
+        }
+      ],
+      "undersizedTargets": [],
+      "overlaps": [],
+      "keys": {
+        ".va-top": {
+          "x": 0,
+          "y": 0,
+          "w": 1280,
+          "h": 58,
+          "right": 1280,
+          "bottom": 58
+        },
+        ".va-layout": {
+          "x": 0,
+          "y": 58,
+          "w": 1280,
+          "h": 684,
+          "right": 1280,
+          "bottom": 742
+        },
+        ".va-side": {
+          "x": 24,
+          "y": 72,
+          "w": 210,
+          "h": 658,
+          "right": 234,
+          "bottom": 730
+        },
+        ".va-main": {
+          "x": 252,
+          "y": 72,
+          "w": 682,
+          "h": 658,
+          "right": 934,
+          "bottom": 730
+        },
+        ".va-lyrics": {
+          "x": 970,
+          "y": 152,
+          "w": 268,
+          "h": 308,
+          "right": 1238,
+          "bottom": 460
+        },
+        ".va-bottom": {
+          "x": 0,
+          "y": 742,
+          "w": 1280,
+          "h": 58,
+          "right": 1280,
+          "bottom": 800
+        }
+      }
+    },
+    {
+      "id": "editorial-create",
+      "rect": {
+        "w": 1280,
+        "h": 800
+      },
+      "offset": {
+        "w": 1280,
+        "h": 800
+      },
+      "zoom": "1",
+      "transform": "none",
+      "scroll": {
+        "w": 1280,
+        "h": 800
+      },
+      "outOfBounds": [],
+      "clippedText": [],
+      "smallText": [
+        {
+          "element": "span.ed-step",
+          "px": 10,
+          "text": "NEW PLAYLIST"
+        },
+        {
+          "element": "span.active",
+          "px": 11,
+          "text": "基本信息"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "1"
+        },
+        {
+          "element": "span.active",
+          "px": 11,
+          "text": "挑选歌曲"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "2"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "完成"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "3"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "01"
+        },
+        {
+          "element": "span.ed-cover-serial",
+          "px": 10,
+          "text": "XM–PL–0026"
+        },
+        {
+          "element": "p",
+          "px": 11,
+          "text": "从已选歌曲自动拼贴，也可以上传一张自定义图片。"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "自动"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "上传"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "随机"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "歌单名称"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "NAME"
+        },
+        {
+          "element": "b",
+          "px": 10,
+          "text": "11 / 40"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "写一句介绍"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "DESCRIPTION"
+        },
+        {
+          "element": "b",
+          "px": 10,
+          "text": "39 / 120"
+        },
+        {
+          "element": "p",
+          "px": 11,
+          "text": "把城市甩在后视镜里。合成器、慢拍、潮湿的柏油路，以及一辆没有目的地的车。"
+        },
+        {
+          "element": "label",
+          "px": 11,
+          "text": "标签 / TAGS"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "# 夜晚"
+        },
+        {
+          "element": "span",
+          "px": 11,
+          "text": "# 合成器"
+        },
+        {
+          "element": "button.ed-addtag",
+          "px": 10.5,
+          "text": "+ 添加标签"
+        },
+        {
+          "element": "label",
+          "px": 11,
+          "text": "可见范围 / VISIBILITY"
+        },
+        {
+          "element": "button.active",
+          "px": 10.5,
+          "text": "仅自己"
+        },
+        {
+          "element": "button",
+          "px": 10.5,
+          "text": "公开"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "草稿已自动保存至本地"
+        },
+        {
+          "element": "i",
+          "px": 10,
+          "text": "12:46"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "02"
+        },
+        {
+          "element": "b",
+          "px": 10.5,
+          "text": "已选 5 首"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "18 首匹配 按相关度"
+        },
+        {
+          "element": "i",
+          "px": 10.5,
+          "text": "·"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "搜索结果"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "专辑"
+        },
+        {
+          "element": "span",
+          "px": 10,
+          "text": "时长"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "霓虹脉冲 · FM 88.8"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "FM 88.8"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "3:56"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "陈逾 · 潮湿的房间"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "潮湿的房间"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "3:58"
+        },
+        {
+          "element": "small",
+          "px": 10.5,
+          "text": "木星电台 · Soft Orbit"
+        },
+        {
+          "element": "span",
+          "px": 10.5,
+          "text": "Soft Orbit"
+        }
+      ],
+      "undersizedTargets": [],
+      "overlaps": [],
+      "keys": {
+        ".ed-top": {
+          "x": 0,
+          "y": 0,
+          "w": 1280,
+          "h": 68,
+          "right": 1280,
+          "bottom": 68
+        },
+        ".ed-rail": {
+          "x": 0,
+          "y": 68,
+          "w": 232,
+          "h": 732,
+          "right": 232,
+          "bottom": 800
+        },
+        ".ed-base": {
+          "x": 232,
+          "y": 68,
+          "w": 1048,
+          "h": 732,
+          "right": 1280,
+          "bottom": 800
+        },
+        ".ed-modal": {
+          "x": 24,
+          "y": 24,
+          "w": 1232,
+          "h": 752,
+          "right": 1256,
+          "bottom": 776
+        },
+        ".ed-modal-head": {
+          "x": 25,
+          "y": 29,
+          "w": 1230,
+          "h": 76,
+          "right": 1255,
+          "bottom": 105
+        },
+        ".ed-modal-body": {
+          "x": 25,
+          "y": 105,
+          "w": 1230,
+          "h": 602,
+          "right": 1255,
+          "bottom": 707
+        },
+        ".ed-left": {
+          "x": 47,
+          "y": 119,
+          "w": 378,
+          "h": 576,
+          "right": 425,
+          "bottom": 695
+        },
+        ".ed-right": {
+          "x": 445,
+          "y": 119,
+          "w": 792,
+          "h": 576,
+          "right": 1237,
+          "bottom": 695
+        },
+        ".ed-modal-foot": {
+          "x": 25,
+          "y": 707,
+          "w": 1230,
+          "h": 68,
+          "right": 1255,
+          "bottom": 775
+        },
+        ".ed-cover-builder": {
+          "x": 47,
+          "y": 151,
+          "w": 357,
+          "h": 176,
+          "right": 404,
+          "bottom": 327
+        },
+        ".ed-selected-list": {
+          "x": 445,
+          "y": 425,
+          "w": 792,
+          "h": 210,
+          "right": 1237,
+          "bottom": 635
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,667 @@
+/* Typography & interaction polish · final cascade layer */
+
+/* 1. Font rendering foundation */
+body,
+.board {
+  font-synthesis: none;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+}
+
+/* 2. Mixed-script display headings */
+.an-copy h1 {
+  letter-spacing: -.02em;
+  line-height: 1.10;
+}
+
+.as-title h1 {
+  letter-spacing: -.02em;
+}
+
+.plf-copy h3 {
+  letter-spacing: -.02em;
+}
+
+.np-title h1 {
+  letter-spacing: -.03em;
+}
+
+.ed-base-head h1 {
+  letter-spacing: -.02em;
+}
+
+.editorial-board .ed-modal-head strong {
+  letter-spacing: -.02em;
+}
+
+.editorial-board .ed-left-title h2,
+.editorial-board .ed-right-title h2 {
+  letter-spacing: -.015em;
+}
+
+/* 3. Editorial serif side labels */
+.editorial-board .ed-left-title i,
+.editorial-board .ed-right-title i {
+  font-family: "Instrument Serif", "Cormorant Garamond", serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: .02em;
+  line-height: 1;
+}
+
+.editorial-board .ed-right-title i {
+  margin-left: auto;
+}
+
+/* 4. Tabular lining numerals */
+.gp-progress,
+.tr-num,
+.library-card > strong,
+.library-card p,
+.side-nav a > span,
+.plr-stat,
+.cover-badge,
+.plf-meta {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.neon-board .np-row,
+.np-num,
+.np-count b,
+.np-no,
+.nt-line,
+.nt-right > span,
+.np-tablefoot,
+.np-hq {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.va-progress,
+.va-label,
+.va-up-rows em,
+.va-bottom-mid,
+.va-bottom-right b,
+.va-shelf em,
+.va-plinth b,
+.va-nowline {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.editorial-board .ed-field label b,
+.editorial-board .ed-results > div > span:nth-child(4),
+.editorial-board .ed-dur,
+.editorial-board .ed-summary,
+.editorial-board .ed-cover-serial,
+.editorial-board .ed-order,
+.editorial-board .ed-modal-progress span i,
+.editorial-board .ed-selected-head b {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* 5. Cursors & restrained transitions */
+button,
+a,
+select,
+[role="button"],
+.board button,
+.board a,
+.editorial-board button,
+.editorial-board a {
+  cursor: pointer;
+}
+
+input,
+textarea {
+  cursor: text;
+}
+
+[disabled],
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.board button,
+.board a {
+  transition:
+    color .18s ease,
+    background-color .18s ease,
+    border-color .18s ease,
+    box-shadow .18s ease,
+    opacity .18s ease;
+}
+
+/* 6. Theme hover feedback */
+
+/* Aurora Glass */
+.aurora-board .winbar .icon-btn:hover {
+  color: #f5fffc;
+  border-color: rgba(255,255,255,.17);
+  background: rgba(255,255,255,.09);
+}
+
+.aurora-board .side-nav a:not(.active):hover {
+  color: rgba(246,255,252,.94);
+  background: rgba(255,255,255,.055);
+}
+
+.aurora-board .side-nav a:not(.active):hover .ic {
+  color: #8ff9e3;
+}
+
+.aurora-board .playlist-nav a:not(.active):hover {
+  background: rgba(255,255,255,.05);
+  border-color: rgba(255,255,255,.085);
+}
+
+.aurora-board .side-more-link:hover {
+  color: #8ff9e3;
+  background: rgba(255,255,255,.045);
+}
+
+.aurora-board .new-playlist:hover {
+  border-color: rgba(108,255,225,.3);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.1),
+    0 16px 30px -22px rgba(0,0,0,.95),
+    0 0 0 1px rgba(102,255,220,.08);
+}
+
+.aurora-board .round-action:not(.primary):not(.liked):hover {
+  color: #f5fffc;
+  border-color: rgba(102,255,220,.32);
+  background: rgba(102,255,220,.09);
+}
+
+.aurora-board .round-action.primary:hover {
+  filter: brightness(1.06);
+  box-shadow:
+    0 16px 34px -10px rgba(91,255,221,.64),
+    inset 0 1px 0 rgba(255,255,255,.7);
+}
+
+.aurora-board .lyr-tabs button:not(.active):hover {
+  color: rgba(245,255,252,.84);
+  background: rgba(255,255,255,.055);
+}
+
+.aurora-board .immersive:hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .gp-like:hover {
+  color: #ffa5cd;
+}
+
+.aurora-board .gp-controls button:not(.on):not(.gp-play):hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .gp-play:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 8px 22px rgba(0,0,0,.4);
+}
+
+.aurora-board .gp-tools button:not(.on):hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .filter-pills button:not(.active):hover {
+  color: #f5fffc;
+  border-color: rgba(255,255,255,.16);
+  background: rgba(255,255,255,.075);
+}
+
+.aurora-board .sec-head button:hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .track-row > span:last-child button:not(.liked):not(.on):hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .plf-play:hover {
+  filter: brightness(1.06);
+  box-shadow:
+    0 15px 30px -8px rgba(85,255,218,.86),
+    inset 0 1px 0 rgba(255,255,255,.8);
+}
+
+.aurora-board .plf-cta:hover {
+  filter: brightness(1.05);
+  box-shadow:
+    0 13px 26px -12px rgba(90,255,221,.9),
+    inset 0 1px 0 rgba(255,255,255,.78);
+}
+
+.aurora-board .plf-icon:not(.liked):hover {
+  color: #f5fffc;
+  border-color: rgba(102,255,220,.3);
+  background: rgba(102,255,220,.09);
+}
+
+.aurora-board .plr-play:hover {
+  border-color: rgba(102,255,220,.4);
+  background: rgba(102,255,220,.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.12),
+    0 0 14px -6px rgba(102,255,220,.7);
+}
+
+.aurora-board .plr-more:hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .sl-actions button:not(.on):hover {
+  color: #8ff9e3;
+  border-color: rgba(102,255,220,.28);
+  background: rgba(102,255,220,.08);
+}
+
+.aurora-board .pl-head-actions button:hover {
+  color: #f5fffc;
+}
+
+.aurora-board .pl-head .pl-scope button:not(.active):hover {
+  color: rgba(245,255,252,.82);
+  background: rgba(255,255,255,.06);
+}
+
+.aurora-board .pl-head .pl-create:hover {
+  color: #b6fff1;
+  border-color: rgba(108,255,225,.42);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.1),
+    0 12px 22px -15px rgba(86,255,219,.9);
+}
+
+.aurora-board .recent-searches button:hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .pl-list-head button:hover {
+  color: #8ff9e3;
+}
+
+.aurora-board .as-songs .sec-head button:hover {
+  color: #f5fffc;
+  border-color: rgba(102,255,220,.28);
+  background: rgba(102,255,220,.07);
+}
+
+/* Neon Pulse */
+.neon-board .nr-nav a:not(.active):hover {
+  color: #fff;
+  background: rgba(22,242,255,.055);
+}
+
+.neon-board .nr-nav a:not(.active):hover span {
+  color: #ff8ac5;
+}
+
+.neon-board .nr-lists a:not(.active):hover {
+  background: rgba(22,242,255,.045);
+  border-color: rgba(22,242,255,.14);
+}
+
+.neon-board .nr-create:hover {
+  color: #ff92c9;
+  border-color: rgba(255,70,178,.7);
+  background: rgba(255,46,154,.08);
+}
+
+.neon-board .np-actions button:not(.np-play):hover {
+  color: #16f2ff;
+  border-color: rgba(22,242,255,.48);
+  background: rgba(22,242,255,.075);
+}
+
+.neon-board .np-actions .np-play:hover {
+  filter: brightness(1.08);
+}
+
+.neon-board .np-toolbar > button:hover {
+  color: #16f2ff;
+  border-color: rgba(22,242,255,.4);
+}
+
+.neon-board .np-row > span:last-child button:hover {
+  color: #16f2ff;
+}
+
+.neon-board .np-tablefoot button:not(.on):hover {
+  color: #16f2ff;
+  border-color: rgba(22,242,255,.36);
+  background: rgba(22,242,255,.06);
+}
+
+.neon-board .nl-top button:hover {
+  color: #16f2ff;
+}
+
+.neon-board .nt-controls button:not(.nt-play):hover {
+  color: #16f2ff;
+}
+
+.neon-board .nt-play:hover {
+  filter: brightness(1.08);
+}
+
+/* Vinyl Atelier */
+.vinyl-board .va-topnav a:not(.active):hover {
+  color: #f5eadb;
+}
+
+.vinyl-board .icon-btn:hover {
+  color: #f0d2a2;
+  border-color: rgba(207,168,111,.42);
+  background: rgba(201,153,93,.08);
+}
+
+.vinyl-board .va-nav a:not(.active):hover {
+  color: #f5eadb;
+  background: rgba(201,153,93,.06);
+}
+
+.vinyl-board .va-shelf a:not(.active):hover {
+  background: rgba(201,153,93,.06);
+  border-left-color: rgba(201,153,93,.5);
+}
+
+.vinyl-board .va-shelf-title button:hover {
+  color: #f0d2a2;
+  border-color: rgba(201,153,93,.55);
+  background: rgba(201,153,93,.08);
+}
+
+.vinyl-board .va-new:hover {
+  border-color: rgba(204,158,98,.5);
+  background: rgba(200,150,88,.11);
+}
+
+.vinyl-board .va-like button:not(:first-child):hover {
+  color: #e6c28e;
+  border-color: rgba(208,169,113,.45);
+  background: rgba(201,153,93,.08);
+}
+
+.vinyl-board .va-controls > button:not(.va-play):hover {
+  color: #e6c28e;
+}
+
+.vinyl-board .va-controls .va-play:hover {
+  filter: brightness(1.06);
+  box-shadow:
+    0 13px 27px -8px rgba(204,151,82,.76),
+    inset 0 1px 0 rgba(255,244,218,.7),
+    inset 0 -2px 4px rgba(84,45,20,.26);
+}
+
+.vinyl-board .va-uphead button:hover {
+  color: #e6c28e;
+}
+
+.vinyl-board .va-bottom-right button:hover {
+  color: #e6c28e;
+}
+
+/* Editorial Mono */
+.editorial-board .ed-close:hover {
+  color: var(--ed-paper-hi);
+  background: var(--ed-ink);
+  border-color: var(--ed-ink);
+}
+
+.editorial-board .ed-cover-thumbs button:not(.active):hover > span {
+  border-color: var(--ed-blue);
+  box-shadow: 0 0 0 1px rgba(23,70,245,.2);
+}
+
+.editorial-board .ed-cover-thumbs button:not(.active):hover b {
+  color: var(--ed-ink);
+}
+
+.editorial-board .ed-tags > span button:hover {
+  color: #fff;
+  background: rgba(255,255,255,.1);
+}
+
+.editorial-board .ed-addtag:hover {
+  color: var(--ed-blue);
+  border-color: var(--ed-blue);
+  background: rgba(23,70,245,.05);
+}
+
+.editorial-board .ed-visibility button:not(.active):hover {
+  color: var(--ed-ink);
+  background: rgba(17,18,18,.065);
+}
+
+.editorial-board .ed-song-search button:hover {
+  color: var(--ed-blue);
+  background: rgba(23,70,245,.08);
+}
+
+.editorial-board .ed-results > div > button:not(.added):hover {
+  color: var(--ed-blue);
+  border-color: var(--ed-blue);
+  background: rgba(23,70,245,.07);
+}
+
+.editorial-board .ed-result-more button:hover {
+  color: var(--ed-blue);
+}
+
+.editorial-board .ed-selected-head > button:hover {
+  color: var(--ed-blue);
+}
+
+.editorial-board .ed-picked .remove:hover {
+  color: var(--ed-blue);
+  background: rgba(23,70,245,.07);
+}
+
+.editorial-board .ed-ghost:hover {
+  color: var(--ed-paper-hi);
+  background: var(--ed-ink);
+  border-color: var(--ed-ink);
+}
+
+.editorial-board .ed-submit:hover {
+  background: #123bd8;
+  border-color: #123bd8;
+  box-shadow: 5px 5px 0 var(--ed-ink);
+}
+
+/* 7. Keyboard focus rings */
+.aurora-board :is(button, a, input, textarea, select, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid rgba(102,255,220,.9);
+  outline-offset: 2px;
+}
+
+.neon-board :is(button, a, input, textarea, select, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid #16f2ff;
+  outline-offset: 2px;
+}
+
+.vinyl-board :is(button, a, input, textarea, select, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid #c9995d;
+  outline-offset: 2px;
+}
+
+.editorial-board :is(button, a, input, textarea, select, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid #1746f5;
+  outline-offset: 2px;
+}
+
+/* 8. Text selection */
+.aurora-board::selection,
+.aurora-board ::selection {
+  background: rgba(102,255,220,.28);
+}
+
+.aurora-board::-moz-selection,
+.aurora-board ::-moz-selection {
+  background: rgba(102,255,220,.28);
+}
+
+.neon-board::selection,
+.neon-board ::selection {
+  background: rgba(255,62,165,.35);
+}
+
+.neon-board::-moz-selection,
+.neon-board ::-moz-selection {
+  background: rgba(255,62,165,.35);
+}
+
+.vinyl-board::selection,
+.vinyl-board ::selection {
+  background: rgba(201,153,93,.32);
+}
+
+.vinyl-board::-moz-selection,
+.vinyl-board ::-moz-selection {
+  background: rgba(201,153,93,.32);
+}
+
+.editorial-board::selection,
+.editorial-board ::selection {
+  background: rgba(23,70,245,.22);
+}
+
+.editorial-board::-moz-selection,
+.editorial-board ::-moz-selection {
+  background: rgba(23,70,245,.22);
+}
+
+/* 9. Keycaps */
+kbd {
+  font-weight: 400;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.editorial-board kbd {
+  font-family: "Archivo", sans-serif;
+}
+
+.editorial-board .ed-search kbd,
+.editorial-board .ed-foot-hint kbd {
+  font-weight: 400;
+}
+
+/* 10. Fine scrollbars on existing containers only */
+.playlist-nav,
+.track-table {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(102,255,220,.28) transparent;
+}
+
+.playlist-nav::-webkit-scrollbar,
+.track-table::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.playlist-nav::-webkit-scrollbar-track,
+.track-table::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.playlist-nav::-webkit-scrollbar-thumb,
+.track-table::-webkit-scrollbar-thumb {
+  background: rgba(102,255,220,.22);
+  border-radius: 999px;
+}
+
+.playlist-nav::-webkit-scrollbar-thumb:hover,
+.track-table::-webkit-scrollbar-thumb:hover {
+  background: rgba(102,255,220,.4);
+}
+
+.np-table {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(22,242,255,.3) transparent;
+}
+
+.np-table::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.np-table::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.np-table::-webkit-scrollbar-thumb {
+  background: rgba(22,242,255,.24);
+  border-radius: 999px;
+}
+
+.np-table::-webkit-scrollbar-thumb:hover {
+  background: rgba(22,242,255,.44);
+}
+
+.va-shelf {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(201,153,93,.35) transparent;
+}
+
+.va-shelf::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.va-shelf::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.va-shelf::-webkit-scrollbar-thumb {
+  background: rgba(201,153,93,.28);
+  border-radius: 999px;
+}
+
+.va-shelf::-webkit-scrollbar-thumb:hover {
+  background: rgba(201,153,93,.48);
+}
+
+.ed-results,
+.ed-selected-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(17,18,18,.24) transparent;
+}
+
+.ed-results::-webkit-scrollbar,
+.ed-selected-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ed-results::-webkit-scrollbar-track,
+.ed-selected-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ed-results::-webkit-scrollbar-thumb,
+.ed-selected-list::-webkit-scrollbar-thumb {
+  background: rgba(17,18,18,.2);
+  border-radius: 999px;
+}
+
+.ed-results::-webkit-scrollbar-thumb:hover,
+.ed-selected-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(17,18,18,.36);
+}
+
+/* 11. Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .board *,
+  .board *::before,
+  .board *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

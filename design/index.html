@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>X-MUSIC · UI Design Studies</title>
+  <link rel="stylesheet" href="assets/fonts.css">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles-aurora.css">
+  <link rel="stylesheet" href="styles-neon.css">
+  <link rel="stylesheet" href="styles-vinyl.css">
+  <link rel="stylesheet" href="styles-editorial.css">
+  <link rel="stylesheet" href="reflow.css">
+  <link rel="stylesheet" href="typography.css">
+</head>
+<body>
+  <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.6 4.6"/></symbol>
+      <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.8 8.2-2.2 5.4-5.4 2.2 2.2-5.4z"/></symbol>
+      <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 5.5h4v13H4zM10 5.5h4v13h-4z"/><path d="m16.2 6.2 3.3-.9 3 12.2-3.3.8z" transform="translate(-1.5 -1)"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.2v5l3.3 2"/></symbol>
+      <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.2s-7.8-4.5-7.8-10.2A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 7.8 2.8c0 5.7-7.8 10.2-7.8 10.2Z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+      <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+      <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+      <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.53.85l10.1-6.4a1 1 0 0 0 0-1.7L9.53 4.75A1 1 0 0 0 8 5.6Z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></symbol>
+      <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6v12M19 6.7v10.6a.8.8 0 0 1-1.25.67L9.4 12.67a.8.8 0 0 1 0-1.34l8.35-5.3A.8.8 0 0 1 19 6.7Z"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 6v12M5 6.7v10.6a.8.8 0 0 0 1.25.67l8.35-5.3a.8.8 0 0 0 0-1.34l-8.35-5.3A.8.8 0 0 0 5 6.7Z"/></symbol>
+      <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3.5 7h3.2c4.5 0 6 10 10.6 10h3.2M3.5 17h3.2c1.5 0 2.6-1.1 3.7-2.6M13.9 9.2C14.9 8 16 7 17.3 7h3.2M18.5 4.5 21 7l-2.5 2.5M18.5 14.5 21 17l-2.5 2.5"/></symbol>
+      <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 3.5 20 6.5l-3 3M4 11.5V10a3.5 3.5 0 0 1 3.5-3.5H20M7 20.5l-3-3 3-3M20 12.5V14a3.5 3.5 0 0 1-3.5 3.5H4"/></symbol>
+      <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path d="M15.6 9.2a4 4 0 0 1 0 5.6M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/></symbol>
+      <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6.5h12M4 11.5h12M4 16.5h7"/><path d="m16.5 14 4 2.5-4 2.5z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8.5" y="3.5" width="7" height="11" rx="3.5"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.8 21h6.4"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.4 0 2-.8 2-1.7 0-.9-.6-1.4-.6-2.3 0-1 .8-1.8 1.9-1.8h1.4a3.2 3.2 0 0 0 3.2-3.2c0-4.3-3.6-8-7.9-8Z"/><circle cx="7.8" cy="11" r="1" fill="currentColor" stroke="none"/><circle cx="10.2" cy="7.6" r="1" fill="currentColor" stroke="none"/><circle cx="14.2" cy="7.6" r="1" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-min" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
+      <symbol id="i-max" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="1.5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+      <symbol id="i-arrow-ur" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+      <symbol id="i-drag" viewBox="0 0 24 24"><circle cx="9" cy="7" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="7" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="17" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="1.2" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v8.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.3M12 18.9v2.3M2.8 12h2.3M18.9 12h2.3M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M5 6.5h14M5 12h14M5 17.5h14"/><circle cx="9" cy="6.5" r="2" fill="var(--bg, #060916)"/><circle cx="15.5" cy="12" r="2" fill="var(--bg, #060916)"/><circle cx="8" cy="17.5" r="2" fill="var(--bg, #060916)"/></symbol>
+      <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l10-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
+      <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.3"/><path d="M12 5.2a6.8 6.8 0 0 1 6.8 6.8"/></symbol>
+      <symbol id="i-radio" viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="11.5" rx="2"/><circle cx="8" cy="13.7" r="2.2"/><path d="M13 12h4M13 15.5h4M7 8l9.5-4"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="m4 20 4.2-1 10.6-10.6a1.5 1.5 0 0 0 0-2.1l-1.1-1.1a1.5 1.5 0 0 0-2.1 0L5 15.8z"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9 7V4.8h6V7M6.5 7l.8 12.2h9.4L17.5 7M10 10.5v5M14 10.5v5"/></symbol>
+    </defs>
+
+    <symbol id="cover-polaris" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="pol-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#070A23"/><stop offset=".52" stop-color="#101546"/><stop offset="1" stop-color="#1D0E3F"/></linearGradient>
+        <radialGradient id="pol-halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#8DEBFF" stop-opacity=".86"/><stop offset=".42" stop-color="#5C6CFF" stop-opacity=".36"/><stop offset="1" stop-color="#5C6CFF" stop-opacity="0"/></radialGradient>
+        <radialGradient id="pol-ball" cx=".32" cy=".26" r=".88"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".2" stop-color="#BDF6FF"/><stop offset=".48" stop-color="#7594FF"/><stop offset=".78" stop-color="#6240D8"/><stop offset="1" stop-color="#26145D"/></radialGradient>
+        <linearGradient id="pol-band" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="#8CFFE4" stop-opacity="0"/><stop offset=".35" stop-color="#8CFFE4" stop-opacity=".82"/><stop offset=".65" stop-color="#F4A9FF" stop-opacity=".68"/><stop offset="1" stop-color="#F4A9FF" stop-opacity="0"/></linearGradient>
+        <linearGradient id="pol-ribbon1" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#33F0D0" stop-opacity="0"/><stop offset=".35" stop-color="#44EBD8" stop-opacity=".78"/><stop offset=".68" stop-color="#8B79FF" stop-opacity=".7"/><stop offset="1" stop-color="#FF86B9" stop-opacity="0"/></linearGradient>
+        <filter id="pol-blur40" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="32"/></filter>
+        <filter id="pol-blur10" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
+        <clipPath id="pol-clip"><circle cx="300" cy="282" r="126"/></clipPath>
+      </defs>
+      <rect width="600" height="600" fill="url(#pol-bg)"/>
+      <path d="M-30 380 C110 270 220 430 350 318 C450 235 560 250 650 190" fill="none" stroke="url(#pol-ribbon1)" stroke-width="72" filter="url(#pol-blur40)" opacity=".85"/>
+      <circle cx="398" cy="145" r="205" fill="#3E6EFF" opacity=".28" filter="url(#pol-blur40)"/>
+      <circle cx="160" cy="430" r="190" fill="#B14DFF" opacity=".33" filter="url(#pol-blur40)"/>
+      <g fill="#E9F8FF">
+        <circle cx="74" cy="104" r="1.3" opacity=".7"/><circle cx="142" cy="62" r="1" opacity=".5"/><circle cx="207" cy="124" r="1.7" opacity=".8"/><circle cx="348" cy="81" r="1.1" opacity=".6"/><circle cx="492" cy="108" r="1.5" opacity=".8"/><circle cx="546" cy="186" r="1" opacity=".45"/><circle cx="112" cy="238" r="1.4" opacity=".7"/><circle cx="504" cy="318" r="1.8" opacity=".6"/><circle cx="68" cy="372" r="1.2" opacity=".5"/><circle cx="470" cy="404" r="1.1" opacity=".7"/><circle cx="172" cy="462" r="1.5" opacity=".4"/><circle cx="522" cy="460" r="1.4" opacity=".6"/><circle cx="402" cy="480" r="1" opacity=".5"/><circle cx="256" cy="482" r="1.2" opacity=".6"/>
+      </g>
+      <circle cx="300" cy="282" r="190" fill="url(#pol-halo)" opacity=".86"/>
+      <g transform="rotate(-24 300 282)">
+        <ellipse cx="300" cy="282" rx="206" ry="50" fill="none" stroke="#D6F5FF" stroke-opacity=".48" stroke-width="1.4"/>
+        <ellipse cx="300" cy="282" rx="229" ry="62" fill="none" stroke="#9A8CFF" stroke-opacity=".24" stroke-width="1"/>
+      </g>
+      <circle cx="300" cy="282" r="126" fill="url(#pol-ball)"/>
+      <g clip-path="url(#pol-clip)">
+        <path d="M150 218 C230 168 356 172 468 232 L480 252 C356 190 240 188 160 242 Z" fill="url(#pol-band)" opacity=".9" filter="url(#pol-blur10)"/>
+        <path d="M146 312 C238 270 356 270 462 314 L468 336 C352 292 236 292 150 336 Z" fill="url(#pol-band)" opacity=".68" filter="url(#pol-blur10)"/>
+        <path d="M154 372 C250 336 354 338 446 370 L450 390 C350 354 252 356 160 392 Z" fill="url(#pol-band)" opacity=".5" filter="url(#pol-blur10)"/>
+        <ellipse cx="250" cy="212" rx="74" ry="30" fill="#fff" opacity=".24" transform="rotate(-28 250 212)" filter="url(#pol-blur10)"/>
+      </g>
+      <circle cx="300" cy="282" r="126" fill="none" stroke="#E9FBFF" stroke-opacity=".23" stroke-width="1"/>
+      <circle cx="116" cy="214" r="3" fill="#FFF" opacity=".92"/><circle cx="118" cy="214" r="9" fill="#9EEAFF" opacity=".3"/>
+      <text x="42" y="530" fill="#E8F1FF" font-family="Sora, sans-serif" font-size="20" font-weight="600" letter-spacing="7">LUNE</text>
+      <text x="558" y="530" text-anchor="end" fill="#E8F1FF" fill-opacity=".62" font-family="Sora, sans-serif" font-size="12" letter-spacing="5">POLARIS</text>
+      <line x1="42" y1="550" x2="558" y2="550" stroke="#E8F1FF" stroke-opacity=".18"/>
+      <text x="42" y="572" fill="#E8F1FF" fill-opacity=".46" font-family="Share Tech Mono, monospace" font-size="10" letter-spacing="2">AX-001 / 2026</text>
+    </symbol>
+
+    <symbol id="cover-night" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="ng-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#070416"/><stop offset=".65" stop-color="#160727"/><stop offset="1" stop-color="#05030C"/></linearGradient>
+        <linearGradient id="ng-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF07A"/><stop offset=".42" stop-color="#FF6C8F"/><stop offset=".74" stop-color="#FF2E9A"/><stop offset="1" stop-color="#6B2BFF"/></linearGradient>
+        <radialGradient id="ng-glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FF2E9A" stop-opacity=".62"/><stop offset="1" stop-color="#FF2E9A" stop-opacity="0"/></radialGradient>
+        <linearGradient id="ng-fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B0414" stop-opacity="0"/><stop offset=".35" stop-color="#0B0414" stop-opacity=".85"/><stop offset="1" stop-color="#07030F"/></linearGradient>
+        <filter id="ng-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="34"/></filter>
+        <clipPath id="ng-sunclip"><circle cx="300" cy="242" r="116"/></clipPath>
+      </defs>
+      <rect width="600" height="600" fill="url(#ng-bg)"/>
+      <circle cx="300" cy="242" r="210" fill="url(#ng-glow)"/>
+      <g stroke="#16F2FF" stroke-width="1" opacity=".28"><path d="M300 388 30 580M300 388 140 580M300 388 230 580M300 388 300 580M300 388 370 580M300 388 460 580M300 388 570 580"/></g>
+      <g stroke="#FF2E9A" stroke-width="1" opacity=".35"><path d="M0 416h600M0 450h600M0 496h600M0 556h600"/></g>
+      <rect x="0" y="382" width="600" height="218" fill="url(#ng-fade)" opacity=".72"/>
+      <circle cx="300" cy="242" r="116" fill="url(#ng-sun)"/>
+      <g clip-path="url(#ng-sunclip)" fill="#090416"><rect x="170" y="274" width="260" height="5"/><rect x="170" y="296" width="260" height="8"/><rect x="170" y="322" width="260" height="11"/><rect x="170" y="348" width="260" height="15"/></g>
+      <path d="M0 386h600" stroke="#FF4FAE" stroke-width="2.5" opacity=".9"/>
+      <text x="40" y="58" fill="#16F2FF" font-family="Share Tech Mono, monospace" font-size="12" letter-spacing="4">KIRA / 2026</text>
+      <text x="40" y="508" fill="#FAF7FF" font-family="Chakra Petch, sans-serif" font-size="42" font-weight="700" letter-spacing="3">NIGHT</text>
+      <text x="40" y="548" fill="#FF4FAE" font-family="Chakra Petch, sans-serif" font-size="24" font-weight="600" letter-spacing="9">DISTRICT</text>
+      <rect x="470" y="482" width="92" height="32" fill="none" stroke="#16F2FF" stroke-width="1.5"/>
+      <text x="516" y="503" text-anchor="middle" fill="#16F2FF" font-family="Share Tech Mono, monospace" font-size="12">VOL.01</text>
+      <text x="42" y="576" fill="#FFF" fill-opacity=".38" font-family="Share Tech Mono, monospace" font-size="10" letter-spacing="2">SYNTHWAVE / AFTER DARK</text>
+    </symbol>
+
+    <symbol id="cover-amber" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="am-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F1E5D1"/><stop offset=".55" stop-color="#E5D0B2"/><stop offset="1" stop-color="#C7A682"/></linearGradient>
+        <radialGradient id="am-sun" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#A84543"/><stop offset=".55" stop-color="#70272B"/><stop offset="1" stop-color="#3B1215"/></radialGradient>
+        <radialGradient id="am-vignette" cx=".5" cy=".45" r=".65"><stop offset=".65" stop-color="#3B2417" stop-opacity="0"/><stop offset="1" stop-color="#3B2417" stop-opacity=".32"/></radialGradient>
+        <filter id="am-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+        <clipPath id="am-clip"><circle cx="300" cy="242" r="130"/></clipPath>
+      </defs>
+      <rect width="600" height="600" fill="url(#am-bg)"/>
+      <circle cx="332" cy="274" r="150" fill="#4A1A1A" opacity=".25" filter="url(#am-soft)"/>
+      <circle cx="300" cy="242" r="130" fill="url(#am-sun)"/>
+      <g clip-path="url(#am-clip)" opacity=".3" stroke="#F1D7B5" fill="none"><circle cx="300" cy="242" r="90"/><circle cx="300" cy="242" r="62"/><circle cx="300" cy="242" r="114"/></g>
+      <circle cx="300" cy="242" r="174" fill="none" stroke="#8E5B3B" stroke-opacity=".55" stroke-width="1"/>
+      <circle cx="300" cy="242" r="186" fill="none" stroke="#8E5B3B" stroke-opacity=".45" stroke-dasharray="1 13" stroke-width="3"/>
+      <rect width="600" height="600" fill="url(#am-vignette)"/>
+      <text x="40" y="63" fill="#3B2018" font-family="Manrope, sans-serif" font-size="11" font-weight="700" letter-spacing="5">MIRA VALE</text>
+      <text x="558" y="63" text-anchor="end" fill="#3B2018" fill-opacity=".55" font-family="Manrope, sans-serif" font-size="10" letter-spacing="3">AX-014</text>
+      <text x="300" y="430" text-anchor="middle" fill="#2B1813" font-family="Cormorant Garamond, serif" font-style="italic" font-size="102" font-weight="500">Nocturne</text>
+      <text x="300" y="468" text-anchor="middle" fill="#3B2018" font-family="Manrope, sans-serif" font-size="13" font-weight="700" letter-spacing="10">IN AMBER</text>
+      <line x1="54" y1="520" x2="546" y2="520" stroke="#3B2018" stroke-opacity=".38"/>
+      <text x="300" y="550" text-anchor="middle" fill="#3B2018" fill-opacity=".65" font-family="Manrope, sans-serif" font-size="10" letter-spacing="4">NINE PIECES FOR THE SLOW HOURS</text>
+    </symbol>
+
+    <symbol id="cover-rain" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="rn-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#071C2A"/><stop offset=".55" stop-color="#153D4F"/><stop offset="1" stop-color="#2D6273"/></linearGradient>
+        <linearGradient id="rn-win" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9DDCE8" stop-opacity=".8"/><stop offset=".5" stop-color="#4B8A9D" stop-opacity=".35"/><stop offset="1" stop-color="#1A4456" stop-opacity="0"/></linearGradient>
+        <filter id="rn-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="24"/></filter>
+      </defs>
+      <rect width="600" height="600" fill="url(#rn-bg)"/>
+      <circle cx="120" cy="150" r="120" fill="#FFC477" opacity=".32" filter="url(#rn-blur)"/>
+      <rect x="310" y="40" width="250" height="380" fill="url(#rn-win)" opacity=".62" filter="url(#rn-blur)"/>
+      <rect x="336" y="70" width="10" height="340" fill="#0B2432" opacity=".65"/>
+      <rect x="160" y="60" width="8" height="330" fill="#0B2432" opacity=".35"/>
+      <g stroke="#D5F3FA" stroke-width="1.4" stroke-linecap="round">
+        <line x1="60" y1="72" x2="50" y2="112" opacity=".22"/><line x1="104" y1="140" x2="92" y2="188" opacity=".3"/><line x1="190" y1="82" x2="178" y2="128" opacity=".26"/><line x1="230" y1="188" x2="218" y2="232" opacity=".34"/><line x1="286" y1="104" x2="276" y2="148" opacity=".2"/><line x1="366" y1="112" x2="354" y2="160" opacity=".42"/><line x1="430" y1="84" x2="418" y2="130" opacity=".3"/><line x1="470" y1="198" x2="458" y2="246" opacity=".36"/><line x1="520" y1="126" x2="508" y2="170" opacity=".28"/><line x1="78" y1="290" x2="66" y2="336" opacity=".22"/><line x1="250" y1="304" x2="238" y2="350" opacity=".3"/><line x1="404" y1="302" x2="392" y2="350" opacity=".34"/><line x1="544" y1="276" x2="532" y2="322" opacity=".24"/>
+      </g>
+      <circle cx="447" cy="264" r="4" fill="#D4F3F9" opacity=".55"/><circle cx="142" cy="252" r="3" fill="#D4F3F9" opacity=".4"/>
+      <path d="M0 470 C120 420 200 470 300 452 C420 430 500 480 600 462 V600 H0Z" fill="#071A25"/>
+      <text x="40" y="508" fill="#E9F6F8" font-family="Noto Serif SC, serif" font-size="50" font-weight="600">潮湿的房间</text>
+      <text x="43" y="552" fill="#BFDDE4" font-family="Noto Sans SC, sans-serif" font-size="16" letter-spacing="5">陈逾 / 2026</text>
+    </symbol>
+
+    <symbol id="cover-tidal" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="td-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#05263B"/><stop offset=".55" stop-color="#0C4A56"/><stop offset="1" stop-color="#03151F"/></linearGradient>
+        <linearGradient id="td-w1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#48D9D3" stop-opacity=".74"/><stop offset=".55" stop-color="#1F88A9" stop-opacity=".56"/><stop offset="1" stop-color="#092C42" stop-opacity=".1"/></linearGradient>
+        <linearGradient id="td-w2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#21B2C5" stop-opacity=".5"/><stop offset=".5" stop-color="#74F4E5" stop-opacity=".44"/><stop offset="1" stop-color="#0C3348" stop-opacity=".2"/></linearGradient>
+        <filter id="td-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="30"/></filter>
+      </defs>
+      <rect width="600" height="600" fill="url(#td-bg)"/>
+      <circle cx="430" cy="150" r="120" fill="#A8FFF4" opacity=".32" filter="url(#td-blur)"/>
+      <circle cx="196" cy="190" r="64" fill="none" stroke="#D9FFFA" stroke-width="1.4" opacity=".65"/>
+      <circle cx="196" cy="190" r="82" fill="none" stroke="#D9FFFA" stroke-width="1" opacity=".22"/>
+      <path d="M-40 360 C120 230 280 230 390 340 C460 410 560 400 660 300 L660 640 H-40Z" fill="url(#td-w1)"/>
+      <path d="M-40 460 C140 360 310 360 440 450 C520 505 600 480 660 440 L660 640 H-40Z" fill="url(#td-w2)" opacity=".9"/>
+      <path d="M-40 360 C120 230 280 230 390 340 C460 410 560 400 660 300" fill="none" stroke="#D7FFF9" stroke-width="2" opacity=".6"/>
+      <path d="M-40 460 C140 360 310 360 440 450 C520 505 600 480 660 440" fill="none" stroke="#D7FFF9" stroke-width="1.4" opacity=".35"/>
+      <g fill="#DFFFF9"><circle cx="326" cy="256" r="2.5" opacity=".7"/><circle cx="512" cy="316" r="2" opacity=".5"/><circle cx="118" cy="332" r="2" opacity=".55"/><circle cx="432" cy="410" r="1.5" opacity=".6"/></g>
+      <text x="38" y="108" fill="#E9FFFC" font-family="Sora, sans-serif" font-size="50" font-weight="300" letter-spacing="8">SØL</text>
+      <text x="562" y="546" text-anchor="end" fill="#E9FFFC" fill-opacity=".78" font-family="Sora, sans-serif" font-size="12" letter-spacing="7">TIDAL / 2026</text>
+      <text x="42" y="546" fill="#E9FFFC" fill-opacity=".42" font-family="Share Tech Mono, monospace" font-size="10" letter-spacing="2">01 / GLASS OCEAN</text>
+    </symbol>
+
+    <symbol id="cover-orbit" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="ob-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C9BDD1"/><stop offset=".55" stop-color="#A99DB8"/><stop offset="1" stop-color="#877B99"/></linearGradient>
+        <radialGradient id="ob-orb" cx=".32" cy=".26" r=".85"><stop offset="0" stop-color="#FFE5B9"/><stop offset=".3" stop-color="#FFB16E"/><stop offset=".68" stop-color="#F16342"/><stop offset="1" stop-color="#8E261E"/></radialGradient>
+        <filter id="ob-blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="24"/></filter>
+        <clipPath id="ob-clip"><circle cx="350" cy="246" r="146"/></clipPath>
+      </defs>
+      <rect width="600" height="600" fill="url(#ob-bg)"/>
+      <circle cx="388" cy="314" r="148" fill="#2B1C35" opacity=".32" filter="url(#ob-blur)"/>
+      <circle cx="350" cy="246" r="146" fill="url(#ob-orb)"/>
+      <g clip-path="url(#ob-clip)">
+        <ellipse cx="378" cy="142" rx="122" ry="40" fill="#FFE4C4" opacity=".45" filter="url(#ob-blur)"/>
+        <path d="M200 312 C284 344 418 346 510 304" fill="none" stroke="#FFD9A8" stroke-width="7" opacity=".34" filter="url(#ob-blur)"/>
+      </g>
+      <g transform="rotate(-18 310 280)"><ellipse cx="310" cy="280" rx="250" ry="82" fill="none" stroke="#2A1C33" stroke-width="1.6" opacity=".72"/></g>
+      <circle cx="122" cy="192" r="9" fill="#F4E9D9"/><circle cx="504" cy="384" r="4" fill="#2A1C33"/>
+      <circle cx="92" cy="318" r="2" fill="#F4E9D9" opacity=".8"/><circle cx="506" cy="122" r="3" fill="#2A1C33" opacity=".65"/>
+      <text x="42" y="492" fill="#24172B" font-family="Archivo, sans-serif" font-size="32" font-weight="800" letter-spacing="4">SOFT ORBIT</text>
+      <text x="44" y="532" fill="#24172B" font-family="Noto Sans SC, sans-serif" font-size="18" font-weight="600" letter-spacing="5">木星电台</text>
+      <text x="558" y="532" text-anchor="end" fill="#24172B" font-family="Share Tech Mono, monospace" font-size="11">04:12 / STEREO</text>
+    </symbol>
+
+    <symbol id="cover-static" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="st-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#D9D9D2"/><stop offset=".55" stop-color="#C4C4BC"/><stop offset="1" stop-color="#A6A79F"/></linearGradient>
+        <radialGradient id="st-vig" cx=".5" cy=".42" r=".68"><stop offset=".5" stop-color="#1B1B19" stop-opacity="0"/><stop offset="1" stop-color="#1B1B19" stop-opacity=".24"/></radialGradient>
+      </defs>
+      <rect width="600" height="600" fill="url(#st-bg)"/>
+      <g transform="translate(300 248)" fill="#101110">
+        <ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".94"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".86" transform="rotate(30)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".8" transform="rotate(60)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".72" transform="rotate(90)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".66" transform="rotate(120)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".58" transform="rotate(150)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".5" transform="rotate(180)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".44" transform="rotate(210)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".4" transform="rotate(240)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".34" transform="rotate(270)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".3" transform="rotate(300)"/><ellipse cx="0" cy="-74" rx="20" ry="72" opacity=".24" transform="rotate(330)"/>
+      </g>
+      <circle cx="300" cy="248" r="34" fill="#D4D4CD"/><circle cx="300" cy="248" r="11" fill="#101110"/>
+      <rect width="600" height="600" fill="url(#st-vig)"/>
+      <text x="40" y="526" fill="#0B0C0C" font-family="Archivo, sans-serif" font-size="38" font-weight="900" letter-spacing="1">STATIC BLOOM</text>
+      <text x="42" y="562" fill="#0B0C0C" font-family="Share Tech Mono, monospace" font-size="12" letter-spacing="4">NORTH 47 / 2026</text>
+    </symbol>
+
+    <symbol id="cover-signal" viewBox="0 0 600 600">
+      <defs>
+        <linearGradient id="sg-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#060314"/><stop offset=".55" stop-color="#13062B"/><stop offset="1" stop-color="#05030C"/></linearGradient>
+        <radialGradient id="sg-glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#7D3BFF" stop-opacity=".58"/><stop offset=".55" stop-color="#FF2E9A" stop-opacity=".18"/><stop offset="1" stop-color="#FF2E9A" stop-opacity="0"/></radialGradient>
+        <linearGradient id="sg-ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16F2FF"/><stop offset=".48" stop-color="#7D5BFF"/><stop offset="1" stop-color="#FF2E9A"/></linearGradient>
+        <linearGradient id="sg-tri" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16F2FF"/><stop offset=".55" stop-color="#5B7BFF"/><stop offset="1" stop-color="#FF2E9A"/></linearGradient>
+      </defs>
+      <rect width="600" height="600" fill="url(#sg-bg)"/>
+      <circle cx="300" cy="262" r="230" fill="url(#sg-glow)"/>
+      <g fill="none">
+        <circle cx="300" cy="262" r="198" stroke="#16F2FF" stroke-opacity=".25" stroke-width="1.4"/>
+        <circle cx="300" cy="262" r="162" stroke="#FF2E9A" stroke-opacity=".4" stroke-width="1.4" stroke-dasharray="3 8"/>
+        <circle cx="300" cy="262" r="126" stroke="url(#sg-ring)" stroke-width="2.2"/>
+        <circle cx="300" cy="262" r="88" stroke="#16F2FF" stroke-opacity=".55" stroke-width="1.4"/>
+      </g>
+      <polygon points="300,170 388,320 212,320" fill="none" stroke="#16F2FF" stroke-width="2.6"/>
+      <polygon points="300,214 354,310 246,310" fill="url(#sg-tri)" opacity=".86"/>
+      <circle cx="300" cy="280" r="8" fill="#FFFFFF"/>
+      <g fill="#16F2FF"><rect x="214" y="408" width="4" height="22"/><rect x="224" y="400" width="4" height="38"/><rect x="234" y="410" width="4" height="18"/><rect x="244" y="390" width="4" height="58"/><rect x="254" y="402" width="4" height="34"/><rect x="264" y="380" width="4" height="78"/><rect x="274" y="396" width="4" height="46"/><rect x="284" y="386" width="4" height="66"/><rect x="294" y="368" width="4" height="102" fill="#FF4FAE"/><rect x="304" y="388" width="4" height="62"/><rect x="314" y="398" width="4" height="42"/><rect x="324" y="372" width="4" height="94"/><rect x="334" y="404" width="4" height="30"/><rect x="344" y="392" width="4" height="54"/><rect x="354" y="412" width="4" height="14"/><rect x="364" y="397" width="4" height="44"/><rect x="374" y="382" width="4" height="74"/><rect x="384" y="408" width="4" height="22"/></g>
+      <text x="40" y="58" fill="#16F2FF" font-family="Share Tech Mono, monospace" font-size="14" letter-spacing="3">FM 88.8</text>
+      <text x="560" y="58" text-anchor="end" fill="#FF4FAE" font-family="Share Tech Mono, monospace" font-size="13" letter-spacing="2">● ON AIR</text>
+      <text x="40" y="526" fill="#F7F3FF" font-family="Noto Sans SC, sans-serif" font-size="42" font-weight="700" letter-spacing="4">夜行频率</text>
+      <text x="42" y="566" fill="#16F2FF" fill-opacity=".75" font-family="Noto Sans SC, sans-serif" font-size="15" letter-spacing="4">霓虹脉冲 / SIGNAL 04</text>
+    </symbol>
+  </svg>
+
+  <header class="gallery-bar">
+    <div class="gallery-brand">
+      <span class="gallery-mark">X</span>
+      <div><strong>X–MUSIC</strong><span>Interface Studies · Windows Desktop · 2026</span></div>
+    </div>
+    <nav class="gallery-nav" aria-label="设计稿导航">
+      <a href="#aurora-now">01 极光玻璃 · 播放</a>
+      <a href="#aurora-search">02 极光玻璃 · 搜索</a>
+      <a href="#neon-playlist">03 霓虹脉冲</a>
+      <a href="#vinyl-library">04 黑胶工坊</a>
+      <a href="#editorial-create">05 墨白编辑</a>
+    </nav>
+    <span class="gallery-tip">Rust + GPUI · 1280 × 800</span>
+  </header>
+
+  <main class="gallery">
+    <article class="piece" id="aurora-now">
+      <div class="piece-head">
+        <div><span class="piece-no">01</span><h2>极光玻璃 <i>Aurora Glass</i></h2></div>
+        <p>从封面取色，让界面与音乐一起呼吸。玻璃层负责退后，封面与歌词占据全部注意力。</p>
+      </div>
+      <section class="board aurora-board aurora-now" aria-label="极光玻璃 播放界面">
+        <div class="aurora-scene" aria-hidden="true">
+          <span class="au-blob b1"></span><span class="au-blob b2"></span><span class="au-blob b3"></span>
+          <svg class="au-ribbon" viewBox="0 0 1600 1000" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="rib1" x1="0" y1="0" x2="1" y2=".6"><stop stop-color="#44FFC8" stop-opacity="0"/><stop offset=".35" stop-color="#4CFFCF" stop-opacity=".55"/><stop offset=".68" stop-color="#8D7BFF" stop-opacity=".45"/><stop offset="1" stop-color="#FF6DB3" stop-opacity="0"/></linearGradient>
+              <filter id="blurRib"><feGaussianBlur stdDeviation="18"/></filter>
+            </defs>
+            <path d="M-80 690 C 210 360, 410 770, 690 450 S 1170 300, 1690 570" fill="none" stroke="url(#rib1)" stroke-width="115" filter="url(#blurRib)"/>
+            <path d="M-80 650 C 250 380, 450 730, 740 430 S 1200 330, 1690 520" fill="none" stroke="url(#rib1)" stroke-width="18" opacity=".55"/>
+          </svg>
+          <span class="grain"></span>
+        </div>
+
+        <header class="winbar">
+          <div class="wb-brand"><span class="x-mark">X</span><strong>X–MUSIC</strong><span class="wb-slash">/</span><span>发现</span></div>
+          <div class="wb-history"><svg class="ic"><use href="#i-chev-left"/></svg><svg class="ic dim"><use href="#i-chev-right"/></svg></div>
+          <div class="wb-search"><svg class="ic"><use href="#i-search"/></svg><span>搜索歌曲、歌手、歌单</span><kbd>Ctrl K</kbd></div>
+          <div class="wb-right">
+            <span class="theme-chip"><i></i>极光玻璃</span>
+            <button class="icon-btn"><svg class="ic"><use href="#i-palette"/></svg></button>
+            <button class="icon-btn"><svg class="ic"><use href="#i-settings"/></svg></button>
+            <span class="avatar">林</span>
+            <div class="win-controls"><svg class="ic"><use href="#i-min"/></svg><svg class="ic"><use href="#i-max"/></svg><svg class="ic"><use href="#i-close"/></svg></div>
+          </div>
+        </header>
+
+        <div class="an-stage">
+          <aside class="an-side">
+            <nav class="side-nav">
+              <a class="active"><svg class="ic"><use href="#i-compass"/></svg>发现</a>
+              <a><svg class="ic"><use href="#i-library"/></svg>音乐库<span>1,284</span></a>
+              <a><svg class="ic"><use href="#i-clock"/></svg>最近播放</a>
+              <a><svg class="ic"><use href="#i-heart"/></svg>已收藏<span>86</span></a>
+            </nav>
+            <div class="side-label">
+              <span>歌单库 <i>12</i></span>
+              <div class="sl-actions"><button aria-label="搜索歌单"><svg class="ic"><use href="#i-search"/></svg></button><button aria-label="筛选歌单"><svg class="ic"><use href="#i-sliders"/></svg></button></div>
+            </div>
+            <div class="playlist-nav">
+              <a class="active">
+                <span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span>
+                <span class="pn-copy"><strong>深夜漫游</strong><small>128 首 · 正在播放</small></span>
+                <span class="pn-state playing"><span class="eq"><i></i><i></i><i></i></span></span>
+              </a>
+              <a><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></span><span class="pn-copy"><strong>凌晨两点的公路</strong><small>林屿 · 32 首</small></span><span class="pn-state"><svg class="ic fill"><use href="#i-play"/></svg></span></a>
+              <a><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-static"/></svg></span><span class="pn-copy"><strong>雨夜书房</strong><small>林屿 · 64 首</small></span><span class="pn-state"><svg class="ic fill"><use href="#i-play"/></svg></span></a>
+              <a><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg><svg viewBox="0 0 600 600"><use href="#cover-static"/></svg></span><span class="pn-copy"><strong>霓虹夜行</strong><small>已收藏 · 42 首</small></span><span class="pn-state"><svg class="ic fill"><use href="#i-play"/></svg></span></a>
+            </div>
+            <button class="side-more-link"><span>查看全部 12 个歌单</span><svg class="ic"><use href="#i-chev-right"/></svg></button>
+            <button class="new-playlist"><span class="np-plus"><svg class="ic"><use href="#i-plus"/></svg></span><span><strong>新建歌单</strong><small>从歌曲或空白开始</small></span><svg class="ic np-arrow"><use href="#i-arrow-ur"/></svg></button>
+            <div class="library-card">
+              <div class="lc-top"><svg class="ic"><use href="#i-folder"/></svg><span>本地音乐</span><i>已同步</i></div>
+              <strong>1,284 <small>首歌曲</small></strong>
+              <div class="storage"><span></span></div>
+              <p>46.2 GB <span>/ 128 GB</span></p>
+            </div>
+          </aside>
+
+          <main class="an-main">
+            <section class="an-hero">
+              <div class="an-cover-wrap">
+                <div class="cover-halo"></div>
+                <div class="album-cover an-cover"><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg><span class="cover-glass"></span></div>
+                <div class="cover-badge"><span>NOW PLAYING</span><b>01</b><i>/ 08</i></div>
+              </div>
+              <div class="an-copy">
+                <div class="eyebrow"><span>正在播放</span><i></i><span>来自歌单「深夜漫游」</span></div>
+                <h1>极光之后</h1>
+                <p class="artist">LUNE <span>·</span> <em>After the Aurora</em></p>
+                <div class="tag-row"><span>氛围电子</span><span>Dream Pop</span><span class="quality">FLAC · 24bit / 96kHz</span></div>
+                <div class="an-actions">
+                  <button class="round-action primary"><svg class="ic"><use href="#i-pause"/></svg></button>
+                  <button class="round-action liked"><svg class="ic"><use href="#i-heart"/></svg></button>
+                  <button class="round-action"><svg class="ic"><use href="#i-plus"/></svg></button>
+                  <button class="round-action"><svg class="ic"><use href="#i-more"/></svg></button>
+                </div>
+              </div>
+            </section>
+
+            <section class="an-lyrics glass">
+              <div class="lyr-head">
+                <div class="lyr-tabs"><button class="active">歌词</button><button>歌曲信息</button><button>相似歌曲</button></div>
+                <button class="immersive"><svg class="ic"><use href="#i-expand"/></svg>沉浸模式</button>
+              </div>
+              <div class="lyric-body">
+                <div class="lyric-line"><p>风穿过静默的站台</p><span>Wind drifts across the silent platform</span></div>
+                <div class="lyric-line active"><p>我们在极光里醒来</p><span>We wake beneath the aurora</span></div>
+                <div class="lyric-line next"><p>把整片夜空，唱成海</p><span>And sing the whole night sky into an ocean</span></div>
+                <div class="lyric-line"><p>所有的光，都向你而来</p><span>Every light is moving toward you</span></div>
+                <div class="lyric-line"><p>别急着许愿，夜还很长</p><span>Don’t wish too soon, the night is young</span></div>
+                <div class="lyric-line"><p>等风把答案，轻轻送回来</p><span>Let the wind bring the answer home</span></div>
+              </div>
+              <div class="lyr-foot">
+                <div><strong>歌词来源：内嵌 LRC</strong><span>点击歌词跳转 · 按住 Ctrl 拖动校准时间</span></div>
+                <div class="sound-orb"><i></i><i></i><i></i><b>ATMOS</b></div>
+              </div>
+            </section>
+          </main>
+        </div>
+
+        <footer class="glass-player">
+          <div class="gp-track">
+            <div class="gp-cover"><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg></div>
+            <div><strong>极光之后</strong><span>LUNE · After the Aurora</span></div>
+            <button class="gp-like"><svg class="ic"><use href="#i-heart"/></svg></button>
+          </div>
+          <div class="gp-center">
+            <div class="gp-controls"><button><svg class="ic"><use href="#i-shuffle"/></svg></button><button><svg class="ic"><use href="#i-prev"/></svg></button><button class="gp-play"><svg class="ic fill"><use href="#i-pause"/></svg></button><button><svg class="ic"><use href="#i-next"/></svg></button><button class="on"><svg class="ic"><use href="#i-repeat"/></svg></button></div>
+            <div class="gp-progress"><span>1:42</span><div class="wave-bars" data-bars="72" data-progress="41" data-seed="12"></div><span>4:08</span></div>
+          </div>
+          <div class="gp-tools"><button class="on"><svg class="ic"><use href="#i-mic"/></svg></button><button><svg class="ic"><use href="#i-volume"/></svg></button><div class="vol"><i></i></div><button><svg class="ic"><use href="#i-queue"/></svg></button></div>
+        </footer>
+      </section>
+    </article>
+
+    <article class="piece" id="aurora-search">
+      <div class="piece-head">
+        <div><span class="piece-no">02</span><h2>极光玻璃 · 搜索 <i>Search & Discover</i></h2></div>
+        <p>沿用同一套玻璃材质，让搜索成为界面主角；歌单以编辑式主歌单与资料库行呈现，歌曲结果与新建入口保持在同一视线内。</p>
+      </div>
+      <section class="board aurora-board aurora-search" aria-label="极光玻璃 搜索界面">
+        <div class="aurora-scene rose" aria-hidden="true">
+          <span class="au-blob b1"></span><span class="au-blob b2"></span><span class="au-blob b3"></span>
+          <svg class="au-ribbon" viewBox="0 0 1600 1000" preserveAspectRatio="none">
+            <defs><linearGradient id="rib2" x1="0" y1=".3" x2="1" y2=".8"><stop stop-color="#FF77BD" stop-opacity="0"/><stop offset=".35" stop-color="#FF6AB2" stop-opacity=".48"/><stop offset=".7" stop-color="#786BFF" stop-opacity=".42"/><stop offset="1" stop-color="#4CFFCF" stop-opacity="0"/></linearGradient><filter id="blurRib2"><feGaussianBlur stdDeviation="22"/></filter></defs>
+            <path d="M-100 250 C 280 90, 420 540, 800 360 S 1320 90, 1700 250" fill="none" stroke="url(#rib2)" stroke-width="140" filter="url(#blurRib2)"/>
+          </svg><span class="grain"></span>
+        </div>
+        <header class="winbar">
+          <div class="wb-brand"><span class="x-mark">X</span><strong>X–MUSIC</strong><span class="wb-slash">/</span><span>搜索</span></div>
+          <div class="wb-history"><svg class="ic"><use href="#i-chev-left"/></svg><svg class="ic dim"><use href="#i-chev-right"/></svg></div>
+          <div class="wb-search focused"><svg class="ic"><use href="#i-search"/></svg><strong>夜</strong><span class="caret"></span><span class="clear">×</span></div>
+          <div class="wb-right"><span class="theme-chip rose"><i></i>极光玫瑰</span><button class="icon-btn"><svg class="ic"><use href="#i-palette"/></svg></button><button class="icon-btn"><svg class="ic"><use href="#i-settings"/></svg></button><span class="avatar">林</span><div class="win-controls"><svg class="ic"><use href="#i-min"/></svg><svg class="ic"><use href="#i-max"/></svg><svg class="ic"><use href="#i-close"/></svg></div></div>
+        </header>
+        <div class="as-stage">
+          <aside class="an-side as-side">
+            <nav class="side-nav">
+              <a><svg class="ic"><use href="#i-compass"/></svg>发现</a>
+              <a class="active"><svg class="ic"><use href="#i-search"/></svg>搜索</a>
+              <a><svg class="ic"><use href="#i-library"/></svg>音乐库<span>1,284</span></a>
+              <a><svg class="ic"><use href="#i-clock"/></svg>最近播放</a>
+              <a><svg class="ic"><use href="#i-heart"/></svg>已收藏<span>86</span></a>
+            </nav>
+            <div class="side-label">
+              <span>歌单库 <i>12</i></span>
+              <div class="sl-actions"><button class="on" aria-label="搜索歌单"><svg class="ic"><use href="#i-search"/></svg></button><button aria-label="筛选歌单"><svg class="ic"><use href="#i-sliders"/></svg></button></div>
+            </div>
+            <div class="playlist-nav">
+              <a class="active"><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg></span><span class="pn-copy"><strong>夜行公路</strong><small>林屿 · 128 首</small></span><span class="pn-state matched"><i></i></span></a>
+              <a><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span><span class="pn-copy"><strong>深夜漫游</strong><small>正在播放 · 128 首</small></span><span class="pn-state playing"><span class="eq"><i></i><i></i><i></i></span></span></a>
+              <a><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></span><span class="pn-copy"><strong>凌晨两点的公路</strong><small>林屿 · 32 首</small></span><span class="pn-state"><svg class="ic fill"><use href="#i-play"/></svg></span></a>
+              <a><span class="mini-mosaic"><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-static"/></svg></span><span class="pn-copy"><strong>雨夜书房</strong><small>林屿 · 64 首</small></span><span class="pn-state"><svg class="ic fill"><use href="#i-play"/></svg></span></a>
+            </div>
+            <button class="side-more-link"><span>全部 12 个歌单</span><svg class="ic"><use href="#i-chev-right"/></svg></button>
+            <button class="new-playlist"><span class="np-plus"><svg class="ic"><use href="#i-plus"/></svg></span><span><strong>新建歌单</strong><small>从歌曲或空白开始</small></span><svg class="ic np-arrow"><use href="#i-arrow-ur"/></svg></button>
+            <div class="recent-searches"><span>最近搜索</span><button>夜行公路<i>×</i></button><button>LUNE<i>×</i></button><button>雨夜<i>×</i></button></div>
+          </aside>
+          <main class="as-content">
+            <div class="as-heading">
+              <div class="as-title"><h1>搜索「夜」</h1><p>为你找到 <strong>18</strong> 首歌曲与 <strong>4</strong> 个歌单</p></div>
+              <div class="filter-pills"><button class="active">全部 <i>22</i></button><button>歌单 <i>4</i></button><button>歌曲 <i>18</i></button><button>专辑 <i>2</i></button><button>歌手 <i>1</i></button></div>
+            </div>
+            <section class="as-playlists">
+              <div class="sec-head pl-head">
+                <div class="pl-title"><h2>匹配歌单 <span>4 个结果</span></h2><p>来自你的音乐库与关注的策展人</p></div>
+                <div class="pl-head-actions">
+                  <div class="pl-scope"><button class="active">最佳匹配</button><button>最近更新</button></div>
+                  <button class="pl-create"><svg class="ic"><use href="#i-plus"/></svg>新建歌单</button>
+                </div>
+              </div>
+              <div class="pl-desk">
+                <article class="pl-feature glass">
+                  <div class="plf-cover-wrap">
+                    <i class="plf-sleeve sl-a"></i><i class="plf-sleeve sl-b"></i>
+                    <div class="plf-art">
+                      <svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg>
+                      <span class="plf-art-note">CURATED BY 林屿</span>
+                    </div>
+                    <button class="plf-play" aria-label="播放夜行公路歌单"><svg class="ic fill"><use href="#i-play"/></svg></button>
+                  </div>
+                  <div class="plf-copy">
+                    <div class="plf-kicker"><span>编辑精选</span><i></i><b>你的置顶歌单</b></div>
+                    <h3><mark>夜</mark>行公路</h3>
+                    <p class="plf-desc">给凌晨还不想睡的人。合成器、城市余光，和一段没有目的地的路。</p>
+                    <div class="plf-meta"><span class="tiny-avatar">林</span><strong>林屿 策展</strong><i></i><span>128 首</span><i></i><span>4 小时 12 分</span></div>
+                    <div class="plf-tags"><span>合成器浪潮</span><span>夜间行驶</span><em>FLAC</em></div>
+                    <div class="plf-actions">
+                      <button class="plf-cta"><svg class="ic fill"><use href="#i-play"/></svg>播放歌单</button>
+                      <button class="plf-icon liked" aria-label="已收藏"><svg class="ic fill"><use href="#i-heart"/></svg></button>
+                      <button class="plf-icon" aria-label="更多操作"><svg class="ic"><use href="#i-more"/></svg></button>
+                      <span class="plf-updated">周五更新</span>
+                    </div>
+                  </div>
+                </article>
+                <div class="pl-list glass">
+                  <div class="pl-list-head">
+                    <div><strong>更多匹配歌单</strong><span>3 个结果</span></div>
+                    <button>按匹配度 <svg class="ic"><use href="#i-chev-down"/></svg></button>
+                  </div>
+                  <article class="pl-row">
+                    <div class="plr-cover"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></div>
+                    <div class="plr-copy">
+                      <div class="plr-title"><h3>凌晨两点的公路</h3><span class="plr-badge mine">我创建的</span></div>
+                      <p>林屿 · 2 小时 08 分</p>
+                      <div class="plr-tags"><span>夜行</span><span>合成器</span></div>
+                    </div>
+                    <div class="plr-stat"><strong>32 首</strong><small>更新于 2 天前</small></div>
+                    <div class="plr-actions"><button class="plr-play" aria-label="播放凌晨两点的公路"><svg class="ic fill"><use href="#i-play"/></svg></button><button class="plr-more" aria-label="更多操作"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                  </article>
+                  <article class="pl-row">
+                    <div class="plr-cover"><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-static"/></svg></div>
+                    <div class="plr-copy">
+                      <div class="plr-title"><h3>雨<mark>夜</mark>书房</h3><span class="plr-badge saved">已收藏</span></div>
+                      <p>林屿 · 3 小时 46 分</p>
+                      <div class="plr-tags"><span>雨声</span><span>氛围</span></div>
+                    </div>
+                    <div class="plr-stat"><strong>64 首</strong><small>更新于 5 天前</small></div>
+                    <div class="plr-actions"><button class="plr-play" aria-label="播放雨夜书房"><svg class="ic fill"><use href="#i-play"/></svg></button><button class="plr-more" aria-label="更多操作"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                  </article>
+                  <article class="pl-row">
+                    <div class="plr-cover"><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg></div>
+                    <div class="plr-copy">
+                      <div class="plr-title"><h3>午<mark>夜</mark>公路电台</h3><span class="plr-badge curator">来自关注</span></div>
+                      <p>LUNE 策展 · 4 小时 02 分</p>
+                      <div class="plr-tags"><span>Dream Pop</span><span>驾驶</span></div>
+                    </div>
+                    <div class="plr-stat"><strong>89 首</strong><small>更新于 3 周前</small></div>
+                    <div class="plr-actions"><button class="plr-play" aria-label="播放午夜公路电台"><svg class="ic fill"><use href="#i-play"/></svg></button><button class="plr-more" aria-label="更多操作"><svg class="ic"><use href="#i-more"/></svg></button></div>
+                  </article>
+                </div>
+              </div>
+            </section>
+            <section class="as-songs glass">
+              <div class="sec-head"><h2>歌曲 <span>18 首匹配</span></h2><button>按相关度 <svg class="ic"><use href="#i-chev-down"/></svg></button></div>
+              <div class="track-table">
+                <div class="track-row head"><span>#</span><span>歌曲</span><span>专辑</span><span>音质</span><span>时长</span><span></span></div>
+                <div class="track-row playing"><span class="tr-num"><i class="eq"><b></b><b></b><b></b></i></span><span class="tr-song"><span class="tr-cover"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg></span><span><strong><mark>夜</mark>行公路</strong><small>KIRA</small></span></span><span>After Dark</span><span><em class="fmt">FLAC</em></span><span>3:42</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                <div class="track-row"><span class="tr-num">02</span><span class="tr-song"><span class="tr-cover"><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg></span><span><strong><mark>夜</mark>航星</strong><small>陈逾</small></span></span><span>潮湿的房间</span><span><em class="fmt">FLAC</em></span><span>3:58</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                <div class="track-row"><span class="tr-num">03</span><span class="tr-song"><span class="tr-cover"><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span><span><strong>午<mark>夜</mark>电台</strong><small>木星电台</small></span></span><span>Soft Orbit</span><span><em class="fmt alt">ALAC</em></span><span>4:12</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                <div class="track-row"><span class="tr-num">04</span><span class="tr-song"><span class="tr-cover"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></span><span><strong><mark>夜</mark>行频率</strong><small>霓虹脉冲</small></span></span><span>FM 88.8</span><span><em class="fmt">FLAC</em></span><span>3:56</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                <div class="track-row"><span class="tr-num">05</span><span class="tr-song"><span class="tr-cover"><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg></span><span><strong>雨<mark>夜</mark>之前</strong><small>SØL</small></span></span><span>Tidal</span><span><em class="fmt">FLAC</em></span><span>3:31</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+              </div>
+            </section>
+          </main>
+        </div>
+        <footer class="glass-player">
+          <div class="gp-track"><div class="gp-cover"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg></div><div><strong>夜行公路</strong><span>KIRA · After Dark</span></div><button class="gp-like"><svg class="ic fill"><use href="#i-heart"/></svg></button></div>
+          <div class="gp-center"><div class="gp-controls"><button><svg class="ic"><use href="#i-shuffle"/></svg></button><button><svg class="ic"><use href="#i-prev"/></svg></button><button class="gp-play"><svg class="ic fill"><use href="#i-pause"/></svg></button><button><svg class="ic"><use href="#i-next"/></svg></button><button><svg class="ic"><use href="#i-repeat"/></svg></button></div><div class="gp-progress"><span>0:54</span><div class="wave-bars" data-bars="72" data-progress="24" data-seed="23"></div><span>3:42</span></div></div>
+          <div class="gp-tools"><button class="on"><svg class="ic"><use href="#i-mic"/></svg></button><button><svg class="ic"><use href="#i-volume"/></svg></button><div class="vol"><i style="width:68%"></i></div><button><svg class="ic"><use href="#i-queue"/></svg></button></div>
+        </footer>
+      </section>
+    </article>
+
+    <article class="piece" id="neon-playlist">
+      <div class="piece-head">
+        <div><span class="piece-no">03</span><h2>霓虹脉冲 <i>Neon Pulse</i></h2></div>
+        <p>合成器浪潮与东京午夜电台的混合体。斜切边缘、扫描线、硬朗大字，把歌单变成一张会发声的电子海报。</p>
+      </div>
+      <section class="board neon-board" aria-label="霓虹脉冲 歌单界面">
+        <div class="neon-bg" aria-hidden="true"><div class="neon-grid"></div><div class="neon-sun"></div><div class="neon-scan"></div><div class="neon-noise"></div></div>
+        <header class="neon-bar">
+          <div class="nb-id"><span class="nb-logo">XM<span>//</span>26</span><i>SYSTEM ONLINE</i></div>
+          <div class="nb-crumb"><span>LIBRARY</span><b>/</b><span>PLAYLISTS</span><b>/</b><strong>NIGHT_DRIVE_02</strong></div>
+          <div class="nb-search"><span>SEARCH</span><svg class="ic"><use href="#i-search"/></svg><strong>搜索歌曲 / 艺人 / 歌单</strong><kbd>CTRL K</kbd></div>
+          <div class="nb-right"><span class="nb-theme">NEON PULSE <i>04</i></span><span class="nb-avatar">LIN_</span><div class="win-controls"><svg class="ic"><use href="#i-min"/></svg><svg class="ic"><use href="#i-max"/></svg><svg class="ic"><use href="#i-close"/></svg></div></div>
+        </header>
+        <div class="neon-shell">
+          <aside class="neon-rail">
+            <div class="nr-index">INDEX_<b>07</b></div>
+            <nav class="nr-nav">
+              <a><span>01</span>DISCOVER<svg class="ic"><use href="#i-arrow-ur"/></svg></a>
+              <a><span>02</span>SEARCH<svg class="ic"><use href="#i-search"/></svg></a>
+              <a class="active"><span>03</span>PLAYLISTS<svg class="ic"><use href="#i-arrow-ur"/></svg></a>
+              <a><span>04</span>LOCAL FILES<svg class="ic"><use href="#i-folder"/></svg></a>
+              <a><span>05</span>FAVORITES<svg class="ic"><use href="#i-heart"/></svg></a>
+            </nav>
+            <div class="nr-label"><span>SAVED PLAYLISTS</span><b>05</b></div>
+            <div class="nr-lists">
+              <a class="active"><i>01</i><span><strong>NIGHT DRIVE</strong><small>凌晨两点 · 32 TRACKS</small></span></a>
+              <a><i>02</i><span><strong>AFTER HOURS</strong><small>下班以后 · 48 TRACKS</small></span></a>
+              <a><i>03</i><span><strong>NEON RAIN</strong><small>霓虹雨夜 · 26 TRACKS</small></span></a>
+              <a><i>04</i><span><strong>LOW ORBIT</strong><small>低空轨道 · 41 TRACKS</small></span></a>
+              <a><i>05</i><span><strong>SLOW SIGNAL</strong><small>慢速信号 · 19 TRACKS</small></span></a>
+            </div>
+            <button class="nr-create"><span>+</span>NEW PLAYLIST / 新建歌单</button>
+            <div class="nr-status"><div><span>LOCAL LIBRARY</span><b>1,284</b></div><div class="nr-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><small>46.2 GB / SYNCED 12:44</small></div>
+          </aside>
+          <main class="neon-main">
+            <section class="np-hero">
+              <div class="np-cover-stack">
+                <div class="np-cover-back"></div>
+                <div class="np-cover"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg><span class="np-crt"></span></div>
+                <span class="np-cover-tag">COLLECTION / 02</span>
+              </div>
+              <div class="np-title">
+                <div class="np-kicker"><span>● USER PLAYLIST</span><i>CREATED 2026.08.14</i></div>
+                <h1>NIGHT <span>DRIVE</span><b>//</b></h1>
+                <div class="np-sub"><strong>凌晨两点</strong><p>把城市甩在后视镜里。合成器、慢拍、潮湿的柏油路，以及一辆没有目的地的车。</p></div>
+              </div>
+              <div class="np-stats">
+                <div class="np-no">02</div>
+                <div class="np-count"><b>32</b><span>TRACKS</span><b>2H 08M</b><span>RUNTIME</span></div>
+                <div class="np-actions"><button class="np-play"><svg class="ic fill"><use href="#i-play"/></svg>PLAY ALL</button><button><svg class="ic"><use href="#i-shuffle"/></svg>SHUFFLE</button><button><svg class="ic"><use href="#i-edit"/></svg>EDIT</button><button><svg class="ic"><use href="#i-more"/></svg></button></div>
+              </div>
+            </section>
+            <div class="np-workspace">
+              <section class="np-tracks">
+                <div class="np-toolbar">
+                  <div class="np-search"><svg class="ic"><use href="#i-search"/></svg><span>在歌单内搜索</span><kbd>F</kbd></div>
+                  <button>TRACK ORDER <svg class="ic"><use href="#i-chev-down"/></svg></button>
+                  <button><svg class="ic"><use href="#i-plus"/></svg>ADD TRACKS</button>
+                  <button><svg class="ic"><use href="#i-trash"/></svg></button>
+                </div>
+                <div class="np-table">
+                  <div class="np-row head"><span>#</span><span>TITLE</span><span>ALBUM</span><span>BPM</span><span>FORMAT</span><span>TIME</span><span></span></div>
+                  <div class="np-row active"><span class="np-num">01<span class="np-playing"><i></i><i></i><i></i></span></span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></span><span><strong>夜行频率</strong><small>霓虹脉冲 / NEON PULSE</small></span><b class="np-hq">HQ</b></span><span>FM 88.8</span><span>118</span><span><em>FLAC</em></span><span>3:56</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                  <div class="np-row"><span class="np-num">02</span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg></span><span><strong>夜行公路</strong><small>KIRA / After Dark</small></span></span><span>After Dark</span><span>104</span><span><em>FLAC</em></span><span>3:42</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                  <div class="np-row"><span class="np-num">03</span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span><span><strong>午夜电台</strong><small>木星电台 / Soft Orbit</small></span></span><span>Soft Orbit</span><span>92</span><span><em>ALAC</em></span><span>4:12</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                  <div class="np-row"><span class="np-num">04</span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg></span><span><strong>霓虹退潮</strong><small>SØL / Tidal</small></span></span><span>Tidal</span><span>110</span><span><em>FLAC</em></span><span>3:31</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                  <div class="np-row"><span class="np-num">05</span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-static"/></svg></span><span><strong>失真海岸</strong><small>NORTH 47 / Static Bloom</small></span></span><span>Static Bloom</span><span>126</span><span><em>FLAC</em></span><span>3:18</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                  <div class="np-row"><span class="np-num">06</span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg></span><span><strong>零点以后</strong><small>岛雾 / 琥珀旅馆</small></span></span><span>琥珀旅馆</span><span>88</span><span><em>FLAC</em></span><span>4:06</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                  <div class="np-row dimmed"><span class="np-num">07</span><span class="np-song"><span class="np-art"><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg></span><span><strong>雨刷器</strong><small>陈逾 / 潮湿的房间</small></span></span><span>潮湿的房间</span><span>98</span><span><em>MP3</em></span><span>3:49</span><span><button><svg class="ic"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></span></div>
+                </div>
+                <div class="np-tablefoot"><span>SHOWING 07 / 32 TRACKS</span><div><button class="on">1</button><button>2</button><button>3</button><button>4</button><button>5</button></div><span>LAST SYNCED 02:14</span></div>
+              </section>
+              <aside class="np-lyric-panel">
+                <div class="nl-top"><span>LIVE LYRICS</span><b>歌词 / 同步中</b><button><svg class="ic"><use href="#i-expand"/></svg></button></div>
+                <div class="nl-track"><div><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></div><span><strong>夜行频率</strong><small>霓虹脉冲 · FM 88.8</small></span><em>03:56</em></div>
+                <div class="nl-lines">
+                  <div><p>信号穿过凌晨的隧道</p><span>SIGNAL THROUGH THE MIDNIGHT TUNNEL</span></div>
+                  <div class="past"><p>霓虹在后视镜里燃烧</p><span>NEON BURNING IN THE REARVIEW</span></div>
+                  <div class="current"><i>NOW</i><p>把心跳，调到同一个频率</p><span>TUNE MY HEARTBEAT TO YOUR FREQUENCY</span><b></b></div>
+                  <div><p>城市睡去，我们还醒着</p><span>THE CITY SLEEPS, WE STAY AWAKE</span></div>
+                  <div><p>沿着光，一直开下去</p><span>KEEP DRIVING ALONG THE LIGHT</span></div>
+                </div>
+                <div class="nl-viz"><div class="wave-bars" data-bars="46" data-progress="19" data-seed="31"></div><small>88.8 MHz</small></div>
+                <div class="nl-foot"><span>内嵌 LRC</span><span>校准 <b>-0.2s</b></span><span>翻译 ON</span></div>
+              </aside>
+            </div>
+          </main>
+        </div>
+        <footer class="neon-transport">
+          <div class="nt-now"><div class="nt-cover"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></div><div><span>NOW PLAYING // 01</span><strong>夜行频率</strong><small>霓虹脉冲 · FM 88.8</small></div><svg class="ic fill"><use href="#i-heart"/></svg></div>
+          <div class="nt-center"><div class="nt-controls"><button><svg class="ic"><use href="#i-shuffle"/></svg></button><button><svg class="ic"><use href="#i-prev"/></svg></button><button class="nt-play"><svg class="ic fill"><use href="#i-pause"/></svg></button><button><svg class="ic"><use href="#i-next"/></svg></button><button><svg class="ic"><use href="#i-repeat"/></svg></button></div><div class="nt-line"><span>01:22</span><div><i style="width:34%"></i><b style="left:34%"></b></div><span>03:56</span></div></div>
+          <div class="nt-right"><span>∞ FM</span><div class="nt-viz"><div class="wave-bars" data-bars="18" data-progress="12" data-seed="5"></div></div><svg class="ic"><use href="#i-volume"/></svg><div class="nt-vol"><i></i></div><svg class="ic"><use href="#i-queue"/></svg></div>
+        </footer>
+      </section>
+    </article>
+
+    <article class="piece" id="vinyl-library">
+      <div class="piece-head">
+        <div><span class="piece-no">04</span><h2>黑胶工坊 <i>Vinyl Atelier</i></h2></div>
+        <p>像一件摆在胡桃木桌上的高级唱机。暖黑、黄铜、纸张与旋转的黑胶，让数字播放拥有模拟时代的触感与仪式感。</p>
+      </div>
+      <section class="board vinyl-board" aria-label="黑胶工坊 播放界面">
+        <div class="va-paper-noise" aria-hidden="true"></div>
+        <div class="va-top">
+          <div class="va-brand"><span class="va-seal">X</span><div><strong>ATELIER</strong><small>LISTENING SOCIETY · EST. 2026</small></div></div>
+          <nav class="va-topnav"><a class="active">聆听室</a><a>唱片库</a><a>歌单</a><a>收藏家</a></nav>
+          <div class="va-search"><svg class="ic"><use href="#i-search"/></svg><span>搜索唱片、艺人与歌单</span><kbd>Ctrl K</kbd></div>
+          <div class="va-topright"><span class="va-theme">黑胶工坊</span><button class="icon-btn"><svg class="ic"><use href="#i-palette"/></svg></button><span class="va-avatar">L</span><div class="win-controls"><svg class="ic"><use href="#i-min"/></svg><svg class="ic"><use href="#i-max"/></svg><svg class="ic"><use href="#i-close"/></svg></div></div>
+        </div>
+        <div class="va-layout">
+          <aside class="va-side">
+            <div class="va-side-head"><span>MY COLLECTION</span><h2>唱片架</h2></div>
+            <nav class="va-nav">
+              <a class="active"><svg class="ic"><use href="#i-disc"/></svg>全部唱片 <span>248</span></a>
+              <a><svg class="ic"><use href="#i-clock"/></svg>最近聆听</a>
+              <a><svg class="ic"><use href="#i-heart"/></svg>心爱唱片 <span>36</span></a>
+              <a><svg class="ic"><use href="#i-library"/></svg>我的歌单 <span>12</span></a>
+            </nav>
+            <div class="va-rule"><i>◆</i></div>
+            <div class="va-shelf-title"><span>收藏精选</span><button><svg class="ic"><use href="#i-plus"/></svg></button></div>
+            <div class="va-shelf">
+              <a class="active"><span><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg></span><div><strong>琥珀色的下午</strong><small>Mira Vale</small></div><em>正在播放</em></a>
+              <a><span><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg></span><div><strong>雨夜书房</strong><small>歌单 · 64 首</small></div></a>
+              <a><span><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg></span><div><strong>凌晨两点的公路</strong><small>歌单 · 32 首</small></div></a>
+              <a><span><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg></span><div><strong>极光之后</strong><small>LUNE · 2026</small></div></a>
+              <a><span><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span><div><strong>Soft Orbit</strong><small>木星电台 · 2025</small></div></a>
+            </div>
+            <button class="va-new"><svg class="ic"><use href="#i-plus"/></svg>新建歌单</button>
+            <div class="va-note"><span>今夜气候</span><strong>有雾 · 18°C</strong><p>适合 33⅓ 转的慢板</p></div>
+          </aside>
+
+          <main class="va-main">
+            <div class="va-nowline"><span>SIDE A · TRACK 03</span><i></i><span>NOW SPINNING AT 33⅓ RPM</span></div>
+            <div class="va-deck">
+              <div class="va-deck-shadow"></div>
+              <div class="va-sleeve">
+                <svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg>
+                <div class="va-sleeve-copy"><span>MIRA VALE</span><strong>NOCTURNE IN AMBER</strong><small>STEREO · 1978 / 2026 REMASTER</small></div>
+                <i class="va-wear w1"></i><i class="va-wear w2"></i>
+              </div>
+              <div class="va-record"><div class="va-grooves"></div><div class="va-sheen"></div><div class="va-label"><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><i></i><span>NOCTURNE IN AMBER</span><small>33⅓ RPM · SIDE A</small></div></div>
+              <div class="va-tonearm">
+                <svg viewBox="0 0 210 500">
+                  <defs><linearGradient id="brass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F4D9A4"/><stop offset=".35" stop-color="#BE8742"/><stop offset=".7" stop-color="#6F4B25"/><stop offset="1" stop-color="#DAB579"/></linearGradient><radialGradient id="pivot" cx=".35" cy=".3"><stop stop-color="#F8E4B9"/><stop offset=".5" stop-color="#B67B38"/><stop offset="1" stop-color="#4A3019"/></radialGradient></defs>
+                  <circle cx="150" cy="72" r="43" fill="#261912" stroke="#8C6335" stroke-width="3"/><circle cx="150" cy="72" r="30" fill="url(#pivot)"/><circle cx="150" cy="72" r="9" fill="#2B1D14"/>
+                  <path d="M144 94 L68 364" stroke="#231811" stroke-width="20" stroke-linecap="round" opacity=".55"/><path d="M140 92 L62 362" stroke="url(#brass)" stroke-width="12" stroke-linecap="round"/><path d="M138 94 L60 360" stroke="#F7DDAE" stroke-width="2" stroke-linecap="round" opacity=".65"/>
+                  <g transform="translate(62 365) rotate(31)"><rect x="-21" y="-8" width="58" height="25" rx="8" fill="url(#brass)"/><rect x="-27" y="6" width="30" height="36" rx="5" fill="#2A1C13" stroke="#B98A4B" stroke-width="2"/><path d="M-12 18h4M-12 25h8" stroke="#D9B478" stroke-width="2"/></g>
+                  <circle cx="52" cy="390" r="4" fill="#FFF0CD"/><path d="M150 72 L178 38" stroke="#9D6D35" stroke-width="5" stroke-linecap="round"/><circle cx="181" cy="34" r="11" fill="url(#pivot)"/>
+                </svg>
+              </div>
+              <div class="va-plinth"><span>XM–ATELIER</span><i></i><b>45</b><b class="on">33</b></div>
+            </div>
+            <div class="va-info">
+              <div class="va-title"><span>Mira Vale</span><h1>琥珀色的下午</h1><p>Nocturne in Amber <i>·</i> 1978 / 2026 Remaster <i>·</i> Lossless 24bit</p></div>
+              <div class="va-like"><button><svg class="ic fill"><use href="#i-heart"/></svg></button><button><svg class="ic"><use href="#i-plus"/></svg></button><button><svg class="ic"><use href="#i-more"/></svg></button></div>
+            </div>
+            <div class="va-progress"><span>01:48</span><div><i style="width:43%"></i><b style="left:43%"></b></div><span>04:12</span></div>
+            <div class="va-controls">
+              <button><svg class="ic"><use href="#i-shuffle"/></svg></button><button><svg class="ic"><use href="#i-prev"/></svg></button><button class="va-play"><svg class="ic fill"><use href="#i-pause"/></svg></button><button><svg class="ic"><use href="#i-next"/></svg></button><button><svg class="ic"><use href="#i-repeat"/></svg></button>
+              <div class="va-volume"><svg class="ic"><use href="#i-volume"/></svg><i><b></b></i></div><button><svg class="ic"><use href="#i-queue"/></svg></button>
+            </div>
+          </main>
+
+          <aside class="va-right">
+            <section class="va-sheet">
+              <div class="va-sheet-head"><span>LYRIC SHEET</span><b>歌词</b><em>03 / 10</em></div>
+              <div class="va-quote">“</div>
+              <div class="va-lyrics">
+                <p>窗外的雨，把午后擦得很慢</p><p>旧唱针落在一九七八年</p><p class="past">我们坐在琥珀色的光里</p><p class="active">等一杯咖啡，凉成傍晚</p><span>We sit inside the amber light<br>and let the evening take its time.</span><p>门铃没有响，风也忘了来</p><p>只有那段旋律，还舍不得翻面</p>
+              </div>
+              <div class="va-sheet-foot"><span>内嵌 LRC</span><span>点击歌词跳转</span><span>译 <i>ON</i></span></div>
+            </section>
+            <section class="va-upnext">
+              <div class="va-uphead"><span>UP NEXT</span><b>接下来</b><button>队列 <svg class="ic"><use href="#i-arrow-ur"/></svg></button></div>
+              <div class="va-up-rows">
+                <div class="active"><span class="va-upno">04</span><span><strong>雨夜之前</strong><small>陈逾 · 潮湿的房间</small></span><em>3:58</em></div>
+                <div><span class="va-upno">05</span><span><strong>Midnight Radio</strong><small>木星电台 · Soft Orbit</small></span><em>4:12</em></div>
+                <div><span class="va-upno">06</span><span><strong>霓虹退潮</strong><small>SØL · Tidal</small></span><em>3:31</em></div>
+                <div><span class="va-upno">07</span><span><strong>零点以后</strong><small>岛雾 · 琥珀旅馆</small></span><em>4:06</em></div>
+              </div>
+            </section>
+          </aside>
+        </div>
+        <footer class="va-bottom">
+          <div class="va-bottom-left"><span class="va-mini-vinyl"><i></i></span><div><small>ON THE TURNTABLE</small><strong>琥珀色的下午 <i>—</i> Mira Vale</strong></div></div>
+          <div class="va-bottom-mid"><span>STEREO</span><div class="wave-bars" data-bars="86" data-progress="43" data-seed="44"></div><span>24BIT / 96KHZ</span></div>
+          <div class="va-bottom-right"><span>今日已聆听 <b>2h 17m</b></span><i></i><button><svg class="ic"><use href="#i-sliders"/></svg>播放设置</button></div>
+        </footer>
+      </section>
+    </article>
+
+    <article class="piece" id="editorial-create">
+      <div class="piece-head">
+        <div><span class="piece-no">05</span><h2>墨白编辑 <i>Editorial Mono</i></h2></div>
+        <p>瑞士网格、超大字号与钴蓝强调色。没有常规圆角卡片，只有精确的版面、清晰的层级和有节奏的编辑感。</p>
+      </div>
+      <section class="board editorial-board" aria-label="墨白编辑 创建歌单界面">
+        <div class="ed-page">
+          <header class="ed-top">
+            <div class="ed-logo"><span>XM</span><b>.</b><i>MUSIC FOR WINDOWS</i></div>
+            <nav><a class="active">音乐库</a><a>发现</a><a>歌单</a><a>电台</a></nav>
+            <div class="ed-search"><svg class="ic"><use href="#i-search"/></svg><span>搜索歌曲、专辑或歌单</span><kbd>Ctrl K</kbd></div>
+            <span class="ed-theme">墨白编辑 <i>05</i></span><span class="ed-avatar">L</span><div class="win-controls"><svg class="ic"><use href="#i-min"/></svg><svg class="ic"><use href="#i-max"/></svg><svg class="ic"><use href="#i-close"/></svg></div>
+          </header>
+          <aside class="ed-rail">
+            <nav><a class="active"><span>01</span>全部音乐</a><a><span>02</span>最近添加</a><a><span>03</span>已收藏</a><a><span>04</span>本地文件</a></nav>
+            <div class="ed-rail-title"><span>PLAYLISTS</span><b>12</b></div>
+            <a class="ed-rail-pl active">深夜漫游 <i>128</i></a><a class="ed-rail-pl">凌晨两点的公路 <i>32</i></a><a class="ed-rail-pl">雨夜书房 <i>64</i></a><a class="ed-rail-pl">霓虹夜行 <i>42</i></a>
+            <div class="ed-rail-bottom"><strong>XM</strong><span>COLLECTION<br>VOL. 2026</span></div>
+          </aside>
+          <main class="ed-base">
+            <div class="ed-base-head"><div><span>LIBRARY / 音乐库</span><h1>全部歌曲</h1></div><p>1,284 首歌曲 · 46.2 GB</p></div>
+            <div class="ed-base-grid"><div></div><div></div><div></div></div>
+          </main>
+          <div class="ed-dim"></div>
+        </div>
+
+        <section class="ed-modal">
+          <header class="ed-modal-head">
+            <div><span class="ed-step">NEW PLAYLIST</span><strong>新建歌单</strong><small>把散落的声音，编排成一段只属于你的叙事。</small></div>
+            <div class="ed-modal-progress"><span class="active"><i>1</i>基本信息</span><b></b><span class="active"><i>2</i>挑选歌曲</span><b></b><span><i>3</i>完成</span></div>
+            <button class="ed-close"><svg class="ic"><use href="#i-close"/></svg></button>
+          </header>
+          <div class="ed-modal-body">
+            <section class="ed-left">
+              <div class="ed-left-title"><span>01</span><h2>封面与信息</h2><i>COVER &amp; DETAILS</i></div>
+              <div class="ed-cover-builder">
+                <div class="ed-cover-main">
+                  <svg viewBox="0 0 600 600"><use href="#cover-night"/></svg><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg>
+                  <span class="ed-cover-serial">XM–PL–0026</span>
+                </div>
+                <div class="ed-cover-options">
+                  <strong>选择封面</strong>
+                  <p>从已选歌曲自动拼贴，也可以上传一张自定义图片。</p>
+                  <div class="ed-cover-thumbs">
+                    <button class="active"><span class="mosaic-sm"><i><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg></i><i><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></i><i><svg viewBox="0 0 600 600"><use href="#cover-amber"/></svg></i><i><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg></i></span><b>自动</b></button>
+                    <button><span class="ed-upload"><svg class="ic"><use href="#i-plus"/></svg></span><b>上传</b></button>
+                    <button><span class="ed-shufflecover"><svg class="ic"><use href="#i-shuffle"/></svg></span><b>随机</b></button>
+                  </div>
+                </div>
+              </div>
+              <div class="ed-field">
+                <label><span>歌单名称</span><i>NAME</i><b>11 / 40</b></label>
+                <div class="ed-input filled"><strong>凌晨两点的公路</strong><span class="ed-caret"></span></div>
+              </div>
+              <div class="ed-field">
+                <label><span>写一句介绍</span><i>DESCRIPTION</i><b>39 / 120</b></label>
+                <div class="ed-textarea"><p>把城市甩在后视镜里。合成器、慢拍、潮湿的柏油路，以及一辆没有目的地的车。</p><span></span></div>
+              </div>
+              <div class="ed-meta-row">
+                <div><label>标签 / TAGS</label><div class="ed-tags"><span># 夜晚 <button>×</button></span><span># 合成器 <button>×</button></span><button class="ed-addtag">+ 添加标签</button></div></div>
+                <div><label>可见范围 / VISIBILITY</label><div class="ed-visibility"><button class="active"><svg class="ic"><use href="#i-library"/></svg>仅自己</button><button><svg class="ic"><use href="#i-radio"/></svg>公开</button></div></div>
+              </div>
+              <div class="ed-left-note"><svg class="ic"><use href="#i-check"/></svg><span>草稿已自动保存至本地</span><i>12:46</i></div>
+            </section>
+
+            <section class="ed-right">
+              <div class="ed-right-title"><span>02</span><h2>挑选歌曲</h2><i>ADD TRACKS</i><b>已选 5 首</b></div>
+              <div class="ed-song-search">
+                <div><svg class="ic"><use href="#i-search"/></svg><strong>夜</strong><span class="ed-caret"></span><button>×</button></div>
+                <span>18 首匹配 <i>·</i> 按相关度</span>
+              </div>
+              <div class="ed-results-head"><span>搜索结果</span><span>专辑</span><span>时长</span><span></span></div>
+              <div class="ed-results">
+                <div class="selected"><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></span><span><strong><mark>夜</mark>行频率</strong><small>霓虹脉冲 · FM 88.8</small></span><span>FM 88.8</span><span>3:56</span><button class="added"><svg class="ic"><use href="#i-check"/></svg></button></div>
+                <div><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-polaris"/></svg></span><span><strong><mark>夜</mark>航星</strong><small>陈逾 · 潮湿的房间</small></span><span>潮湿的房间</span><span>3:58</span><button><svg class="ic"><use href="#i-plus"/></svg></button></div>
+                <div><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span><span><strong>午<mark>夜</mark>电台</strong><small>木星电台 · Soft Orbit</small></span><span>Soft Orbit</span><span>4:12</span><button><svg class="ic"><use href="#i-plus"/></svg></button></div>
+                <div class="ed-result-more"><span>还有 15 首匹配歌曲</span><button>加载更多 <svg class="ic"><use href="#i-chev-down"/></svg></button></div>
+              </div>
+              <div class="ed-selected-head"><div><span>已选歌曲</span><b>05</b></div><i>拖动左侧圆点可调整播放顺序</i><button>清空</button></div>
+              <div class="ed-selected-list">
+                <div class="ed-picked"><i class="ed-drag"><svg class="ic"><use href="#i-drag"/></svg></i><span class="ed-order">01</span><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-signal"/></svg></span><span><strong>夜行频率</strong><small>霓虹脉冲 · FM 88.8</small></span><span class="ed-dur">3:56</span><button class="remove">×</button></div>
+                <div class="ed-picked"><i class="ed-drag"><svg class="ic"><use href="#i-drag"/></svg></i><span class="ed-order">02</span><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-night"/></svg></span><span><strong>夜行公路</strong><small>KIRA · After Dark</small></span><span class="ed-dur">3:42</span><button class="remove">×</button></div>
+                <div class="ed-picked"><i class="ed-drag"><svg class="ic"><use href="#i-drag"/></svg></i><span class="ed-order">03</span><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-orbit"/></svg></span><span><strong>午夜电台</strong><small>木星电台 · Soft Orbit</small></span><span class="ed-dur">4:12</span><button class="remove">×</button></div>
+                <div class="ed-picked"><i class="ed-drag"><svg class="ic"><use href="#i-drag"/></svg></i><span class="ed-order">04</span><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-tidal"/></svg></span><span><strong>霓虹退潮</strong><small>SØL · Tidal</small></span><span class="ed-dur">3:31</span><button class="remove">×</button></div>
+                <div class="ed-picked"><i class="ed-drag"><svg class="ic"><use href="#i-drag"/></svg></i><span class="ed-order">05</span><span class="ed-art"><svg viewBox="0 0 600 600"><use href="#cover-rain"/></svg></span><span><strong>雨夜之前</strong><small>SØL · Tidal</small></span><span class="ed-dur">3:45</span><button class="remove">×</button></div>
+              </div>
+              <div class="ed-summary"><span><b>5</b> 首歌曲</span><span>总时长 <b>19:06</b></span><span>无损音质 <b>4</b> 首</span></div>
+            </section>
+          </div>
+          <footer class="ed-modal-foot">
+            <div><button class="ed-ghost">取消</button><button class="ed-ghost"><svg class="ic"><use href="#i-edit"/></svg>保存为草稿</button></div>
+            <div class="ed-foot-hint"><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>快速创建</div>
+            <button class="ed-submit"><span>创建歌单</span><i>5 首歌曲 · 19:06</i><svg class="ic"><use href="#i-arrow-ur"/></svg></button>
+          </footer>
+        </section>
+      </section>
+    </article>
+  </main>
+  <script src="assets/app.js"></script>
+</body>
+</html>

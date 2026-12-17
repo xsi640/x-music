@@ -1,0 +1,275 @@
+/* 04 · VINYL ATELIER */
+.vinyl-board {
+  color: #f0e5d5;
+  font-family: "Manrope", "Noto Sans SC", sans-serif;
+  background:
+    radial-gradient(ellipse at 54% 34%, rgba(105, 75, 45, .3), transparent 42%),
+    radial-gradient(ellipse at 95% 80%, rgba(102, 49, 31, .17), transparent 38%),
+    linear-gradient(135deg, #1b150f 0%, #120e0b 46%, #0d0a08 100%);
+}
+.vinyl-board::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(104deg, transparent 39%, rgba(255, 229, 188, .045) 48%, transparent 58%);
+  mix-blend-mode: screen;
+}
+.va-paper-noise {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  pointer-events: none;
+  opacity: .13;
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.72' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.7'/%3E%3C/svg%3E");
+}
+
+.va-top {
+  position: absolute;
+  z-index: 30;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 66px;
+  padding: 0 38px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  background: linear-gradient(180deg, rgba(17, 13, 9, .94), rgba(17, 13, 9, .72));
+  border-bottom: 1px solid rgba(209, 170, 113, .17);
+  box-shadow: 0 12px 32px rgba(0,0,0,.2);
+  backdrop-filter: blur(18px);
+}
+.va-brand { width: 268px; display: flex; align-items: center; gap: 11px; }
+.va-seal { width: 33px; height: 33px; display: grid; place-items: center; color: #19110c; background: linear-gradient(145deg, #e2bf88, #9e6a38); border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,244,218,.38), 0 7px 18px -8px rgba(202,153,88,.65); font: 700 18px/1 "Cormorant Garamond", serif; }
+.va-brand div { display: flex; flex-direction: column; gap: 3px; }
+.va-brand strong { color: #f4eadc; font: 700 17px/1 "Cormorant Garamond", serif; letter-spacing: .14em; }
+.va-brand small { color: rgba(215,186,148,.47); font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .14em; }
+.va-topnav { display: flex; align-items: center; gap: 27px; }
+.va-topnav a { position: relative; padding: 23px 0; color: rgba(239,227,210,.49); font: 500 10px/1 "Noto Sans SC", sans-serif; letter-spacing: .06em; }
+.va-topnav a.active { color: #f5eadb; }
+.va-topnav a.active::after { content: ""; position: absolute; left: 50%; bottom: 14px; width: 16px; height: 1px; transform: translateX(-50%); background: #c9995d; box-shadow: 0 0 7px rgba(201,153,93,.6); }
+.va-search { width: 365px; height: 36px; margin-left: auto; padding: 0 12px; display: flex; align-items: center; gap: 9px; color: rgba(235,221,201,.38); background: rgba(238,220,192,.045); border: 1px solid rgba(207,168,111,.17); border-radius: 3px; box-shadow: inset 0 1px 0 rgba(255,255,255,.035); }
+.va-search .ic { width: 15px; height: 15px; color: #c99a5f; }
+.va-search span { font-size: 8.5px; }
+.va-search kbd { margin-left: auto; padding: 4px 7px; color: rgba(218,186,143,.56); border: 1px solid rgba(207,168,111,.2); border-radius: 2px; font: 400 7px/1 "Share Tech Mono", monospace; }
+.va-topright { display: flex; align-items: center; gap: 11px; }
+.va-theme { color: #cda46d; font: italic 500 15px/1 "Cormorant Garamond", serif; letter-spacing: .03em; }
+.vinyl-board .icon-btn { width: 33px; height: 33px; color: rgba(235,219,195,.65); border: 1px solid rgba(207,168,111,.18); border-radius: 50%; background: rgba(235,219,195,.035); }
+.vinyl-board .icon-btn .ic { width: 15px; height: 15px; }
+.va-avatar { width: 32px; height: 32px; display: grid; place-items: center; color: #eedfc9; border: 1px solid rgba(211,173,118,.42); border-radius: 50%; background: linear-gradient(145deg, #563c28, #2a1d14); font: italic 500 15px/1 "Cormorant Garamond", serif; }
+.vinyl-board .win-controls { margin-left: 7px; gap: 17px; color: rgba(235,220,198,.53); }
+.vinyl-board .win-controls .ic { width: 13px; height: 13px; }
+
+.va-layout { position: absolute; z-index: 10; inset: 66px 0 60px; padding: 18px 38px 16px; display: grid; grid-template-columns: 242px minmax(0, 1fr) 368px; gap: 27px; }
+.va-side { min-width: 0; padding-top: 2px; display: flex; flex-direction: column; }
+.va-side-head span { color: #c89b61; font: 400 7px/1 "Share Tech Mono", monospace; letter-spacing: .16em; }
+.va-side-head h2 { margin-top: 6px; color: #f0e4d3; font: 600 27px/1.1 "Noto Serif SC", serif; letter-spacing: .04em; }
+.va-nav { margin-top: 16px; display: flex; flex-direction: column; border-top: 1px solid rgba(207,167,109,.14); }
+.va-nav a { height: 40px; display: flex; align-items: center; gap: 10px; color: rgba(237,225,208,.5); border-bottom: 1px solid rgba(207,167,109,.1); font-size: 10px; }
+.va-nav a .ic { width: 15px; height: 15px; color: rgba(204,159,98,.68); }
+.va-nav a span { margin-left: auto; color: rgba(218,187,144,.42); font: 400 8px/1 "Share Tech Mono", monospace; }
+.va-nav a.active { color: #f4eadc; }
+.va-nav a.active .ic { color: #d7aa6b; }
+.va-rule { height: 35px; display: flex; align-items: center; gap: 10px; color: #b9874c; font-size: 6px; }
+.va-rule::before, .va-rule::after { content: ""; flex: 1; height: 1px; background: rgba(207,167,109,.16); }
+.va-rule i { font-style: normal; }
+.va-shelf-title { height: 25px; display: flex; align-items: center; justify-content: space-between; }
+.va-shelf-title span { color: #eadcc8; font: 500 12px/1 "Noto Serif SC", serif; letter-spacing: .06em; }
+.va-shelf-title button { width: 23px; height: 23px; display: grid; place-items: center; color: #cba066; border: 1px solid rgba(205,164,106,.25); border-radius: 50%; }
+.va-shelf-title .ic { width: 11px; height: 11px; }
+.va-shelf { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+.va-shelf a { height: 48px; padding: 4px 6px; display: flex; align-items: center; gap: 10px; border-left: 2px solid transparent; border-radius: 1px 3px 3px 1px; }
+.va-shelf a.active { background: linear-gradient(90deg, rgba(196,145,80,.14), rgba(196,145,80,.025)); border-left-color: #c89658; }
+.va-shelf a > span { width: 40px; height: 40px; flex: 0 0 auto; overflow: hidden; border: 1px solid rgba(217,184,136,.22); border-radius: 2px; box-shadow: 3px 5px 9px rgba(0,0,0,.28); }
+.va-shelf a div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.va-shelf strong { overflow: hidden; color: rgba(242,231,215,.82); font: 500 10px/1.2 "Noto Serif SC", serif; white-space: nowrap; }
+.va-shelf small { overflow: hidden; color: rgba(223,202,175,.38); font-size: 7.5px; white-space: nowrap; text-overflow: ellipsis; }
+.va-shelf a.active strong { color: #fff4e4; }
+.va-shelf em { margin-left: auto; padding-right: 3px; color: #d0a165; font: italic 500 10px/1 "Cormorant Garamond", serif; white-space: nowrap; }
+.va-new { height: 39px; margin-top: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; color: #ead8be; background: rgba(200,150,88,.075); border: 1px solid rgba(204,158,98,.25); border-radius: 2px; font-size: 9px; letter-spacing: .06em; }
+.va-new .ic { width: 13px; height: 13px; color: #d2a567; }
+.va-note { margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(207,167,109,.14); }
+.va-note span { color: #bd8e52; font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .14em; }
+.va-note strong { display: block; margin-top: 6px; color: #eaddc9; font: italic 500 19px/1.2 "Cormorant Garamond", "Noto Serif SC", serif; }
+.va-note p { margin-top: 3px; color: rgba(226,207,183,.38); font-size: 8px; }
+
+.va-main { min-width: 0; display: flex; flex-direction: column; }
+.va-nowline { height: 18px; flex: 0 0 auto; display: flex; align-items: center; gap: 10px; color: rgba(211,173,117,.78); font: 400 6.8px/1 "Share Tech Mono", monospace; letter-spacing: .12em; }
+.va-nowline i { flex: 1; height: 1px; background: linear-gradient(90deg, rgba(202,158,99,.25), transparent); }
+.va-deck {
+  position: relative;
+  height: 522px;
+  flex: 0 0 auto;
+  margin-top: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(218,176,115,.2);
+  border-radius: 21px;
+  background:
+    repeating-linear-gradient(0deg, rgba(255,239,214,.015) 0 1px, transparent 1px 6px),
+    radial-gradient(ellipse at 50% 42%, #3c2b1d 0%, #251a12 47%, #17100c 81%, #110d0a 100%);
+  box-shadow: 0 34px 52px -28px rgba(0,0,0,.94), inset 0 1px 0 rgba(255,235,202,.11), inset 0 -34px 55px rgba(0,0,0,.27), inset 0 0 0 1px rgba(0,0,0,.26);
+}
+.va-deck::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, rgba(255,235,205,.055), transparent 27%, transparent 73%, rgba(0,0,0,.19)); }
+.va-deck::after { content: ""; position: absolute; left: 24px; right: 24px; top: 21px; height: 1px; background: linear-gradient(90deg, transparent, rgba(236,201,149,.14), transparent); }
+.va-deck-shadow { position: absolute; left: 7%; right: 7%; bottom: 17px; height: 34px; border-radius: 50%; background: rgba(0,0,0,.58); filter: blur(20px); }
+.va-sleeve {
+  position: absolute;
+  z-index: 4;
+  left: 29px;
+  top: 46px;
+  width: 400px;
+  height: 400px;
+  padding: 15px;
+  overflow: hidden;
+  background: #d9c5a6;
+  border: 1px solid rgba(57,37,22,.42);
+  border-radius: 2px;
+  box-shadow: 24px 26px 36px -17px rgba(0,0,0,.84), 4px 5px 10px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,250,238,.28);
+  transform: rotate(-1.6deg);
+}
+.va-sleeve > svg { width: 100%; height: 100%; border-radius: 1px; box-shadow: inset 0 0 0 1px rgba(42,27,17,.28); }
+.va-sleeve::after { content: ""; position: absolute; inset: 15px; pointer-events: none; background: linear-gradient(110deg, rgba(255,255,255,.18), transparent 23%, transparent 73%, rgba(68,42,21,.15)); box-shadow: inset 0 0 0 1px rgba(50,31,17,.2); }
+.va-sleeve-copy { position: absolute; z-index: 2; left: 15px; right: 15px; bottom: 15px; padding: 26px 16px 11px; display: flex; flex-direction: column; gap: 3px; color: #f2e7d5; background: linear-gradient(180deg, transparent, rgba(27,16,11,.93) 46%, rgba(20,12,9,.97)); }
+.va-sleeve-copy span { color: #d4ab75; font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .17em; }
+.va-sleeve-copy strong { font: 700 19px/1 "Cormorant Garamond", serif; letter-spacing: .1em; }
+.va-sleeve-copy small { color: rgba(241,225,202,.48); font: 400 5.5px/1 "Share Tech Mono", monospace; letter-spacing: .08em; }
+.va-wear { position: absolute; z-index: 3; pointer-events: none; border-radius: 50%; background: rgba(255,246,224,.13); filter: blur(5px); }
+.va-wear.w1 { width: 82px; height: 120px; right: -22px; top: -12px; transform: rotate(-28deg); }
+.va-wear.w2 { width: 52px; height: 58px; left: -8px; bottom: 60px; opacity: .45; }
+.va-record {
+  position: absolute;
+  z-index: 3;
+  left: 322px;
+  top: 56px;
+  width: 424px;
+  height: 424px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, #090807 0 1px, #181613 1.2px 2.4px, #0d0c0a 2.7px 3.8px, #151310 4px 4.8px);
+  box-shadow: 27px 28px 32px -14px rgba(0,0,0,.86), inset 0 0 0 2px #29231c, inset 0 0 26px rgba(0,0,0,.9), 0 0 0 1px #050504;
+  transform: rotate(-17deg);
+}
+.va-grooves { position: absolute; inset: 8px; border-radius: 50%; background: repeating-radial-gradient(circle at 50% 50%, transparent 0 2px, rgba(255,235,204,.055) 2.4px 2.9px, transparent 3.2px 5.1px, rgba(0,0,0,.34) 5.5px 6.1px); box-shadow: inset 0 0 30px rgba(0,0,0,.65); }
+.va-sheen { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 206deg, transparent 0 9%, rgba(255,235,200,.2) 13%, rgba(255,235,200,.03) 18% 45%, rgba(255,237,205,.13) 51%, transparent 57% 84%, rgba(255,225,184,.11) 89%, transparent 94%); mix-blend-mode: screen; }
+.va-label { position: absolute; left: 50%; top: 50%; width: 148px; height: 148px; overflow: hidden; transform: translate(-50%, -50%); border-radius: 50%; background: #d2b084; box-shadow: 0 0 0 2px #18130e, 0 0 0 4px rgba(219,181,126,.45), 0 5px 15px rgba(0,0,0,.55); }
+.va-label > svg { width: 100%; height: 100%; opacity: .95; }
+.va-label::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, transparent 30%, rgba(53,27,14,.18) 72%, rgba(24,14,9,.38)); }
+.va-label i { position: absolute; z-index: 3; left: 50%; top: 50%; width: 10px; height: 10px; transform: translate(-50%, -50%); border-radius: 50%; background: #0b0908; box-shadow: 0 0 0 2px #a87b47; }
+.va-label span { position: absolute; z-index: 2; left: 50%; bottom: 15px; padding: 2px 4px; transform: translateX(-50%); background: rgba(239,219,187,.74); color: #311b10; font: 400 5px/1 "Share Tech Mono", monospace; letter-spacing: .06em; white-space: nowrap; }
+.va-label small { position: absolute; z-index: 2; left: 50%; top: 15px; transform: translateX(-50%); color: rgba(48,27,16,.75); font: 400 4.8px/1 "Share Tech Mono", monospace; white-space: nowrap; }
+.va-tonearm { position: absolute; z-index: 6; right: 3px; top: -4px; width: 228px; height: 552px; filter: drop-shadow(10px 16px 8px rgba(0,0,0,.55)); }
+.va-tonearm svg { width: 100%; height: 100%; overflow: visible; }
+.va-plinth { position: absolute; z-index: 8; left: 25px; bottom: 17px; display: flex; align-items: center; gap: 7px; color: rgba(223,187,134,.65); font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .14em; }
+.va-plinth i { width: 30px; height: 1px; background: rgba(211,172,116,.25); }
+.va-plinth b { width: 27px; height: 21px; display: grid; place-items: center; color: rgba(224,189,135,.7); border: 1px solid rgba(206,166,108,.29); font: 400 7px/1 "Share Tech Mono", monospace; }
+.va-plinth b.on { color: #21160f; background: linear-gradient(145deg, #dfb77c, #a77039); border-color: transparent; box-shadow: 0 4px 11px rgba(0,0,0,.35); }
+
+.va-info { height: 76px; flex: 0 0 auto; margin-top: 15px; display: flex; align-items: center; justify-content: space-between; }
+.va-title span { color: #c99a5e; font: italic 500 15px/1 "Cormorant Garamond", serif; letter-spacing: .08em; }
+.va-title h1 { margin-top: 2px; color: #f3e9da; font: 600 46px/1.05 "Noto Serif SC", serif; letter-spacing: .05em; text-shadow: 0 5px 22px rgba(0,0,0,.25); }
+.va-title p { margin-top: 6px; color: rgba(230,211,186,.49); font-size: 8.5px; letter-spacing: .02em; }
+.va-title p i { margin: 0 5px; color: #c69557; font-style: normal; }
+.va-like { display: flex; align-items: center; gap: 8px; }
+.va-like button { width: 34px; height: 34px; display: grid; place-items: center; color: rgba(233,216,190,.58); border: 1px solid rgba(208,169,113,.21); border-radius: 50%; background: rgba(238,219,190,.035); }
+.va-like button:first-child { color: #d48666; border-color: rgba(211,131,98,.34); background: rgba(195,104,76,.08); }
+.va-like .ic { width: 14px; height: 14px; }
+.va-progress { height: 25px; flex: 0 0 auto; margin-top: 8px; display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 9px; color: rgba(224,204,177,.48); font: 400 7.5px/1 "Share Tech Mono", monospace; }
+.va-progress > div { position: relative; height: 2px; background: rgba(215,179,124,.18); }
+.va-progress i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #9b6938, #dab37a); box-shadow: 0 0 8px rgba(211,165,102,.32); }
+.va-progress b { position: absolute; top: 50%; width: 8px; height: 8px; transform: translate(-50%, -50%); border-radius: 50%; background: #dfb980; box-shadow: 0 0 0 3px rgba(207,161,98,.14), 0 2px 5px rgba(0,0,0,.45); }
+.va-progress span:last-child { text-align: right; }
+.va-controls { height: 49px; flex: 0 0 auto; margin-top: 8px; display: flex; align-items: center; gap: 13px; }
+.va-controls > button { width: 34px; height: 34px; display: grid; place-items: center; color: rgba(237,220,195,.59); }
+.va-controls > button .ic { width: 17px; height: 17px; }
+.va-controls .va-play { width: 49px; height: 49px; margin: 0 3px; color: #21150e; border-radius: 50%; background: linear-gradient(145deg, #e6c18b, #bd8447 54%, #9c6633); box-shadow: 0 11px 25px -8px rgba(204,151,82,.68), inset 0 1px 0 rgba(255,244,218,.65), inset 0 -2px 4px rgba(84,45,20,.26); }
+.va-controls .va-play .ic { width: 18px; height: 18px; }
+.va-volume { margin-left: 13px; padding-left: 17px; display: flex; align-items: center; gap: 8px; color: rgba(227,208,181,.52); border-left: 1px solid rgba(207,167,109,.15); }
+.va-volume .ic { width: 15px; height: 15px; }
+.va-volume > i { position: relative; width: 66px; height: 2px; background: rgba(212,173,116,.18); }
+.va-volume b { display: block; width: 64%; height: 100%; background: #c99a5e; }
+
+.va-right { min-width: 0; height: 100%; display: flex; flex-direction: column; gap: 16px; }
+.va-sheet {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  padding: 22px 26px 15px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: #30241b;
+  background:
+    linear-gradient(118deg, rgba(255,255,255,.34), transparent 24%, transparent 79%, rgba(111,70,37,.13)),
+    radial-gradient(circle at 88% 9%, rgba(133,81,43,.12), transparent 25%),
+    #e8dbc6;
+  border-radius: 3px;
+  box-shadow: 0 28px 42px -24px rgba(0,0,0,.92), 0 0 0 1px rgba(64,39,22,.34), inset 0 0 0 1px rgba(255,250,236,.45);
+}
+.va-sheet::before { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .22; mix-blend-mode: multiply; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 150 150' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E"); }
+.va-sheet::after { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 1px; background: rgba(92,59,33,.15); box-shadow: 2px 0 3px rgba(72,43,21,.08); }
+.va-sheet > * { position: relative; z-index: 2; }
+.va-sheet-head { height: 24px; flex: 0 0 auto; display: flex; align-items: center; gap: 9px; border-bottom: 1px solid rgba(75,48,27,.25); }
+.va-sheet-head span { color: #8a3d32; font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .13em; }
+.va-sheet-head b { font: 600 12px/1 "Noto Serif SC", serif; letter-spacing: .07em; }
+.va-sheet-head em { margin-left: auto; color: #8c745c; font: 400 7px/1 "Share Tech Mono", monospace; font-style: normal; }
+.va-quote { height: 42px; flex: 0 0 auto; margin-top: 4px; color: rgba(126,51,40,.22); font: 600 69px/.9 "Cormorant Garamond", serif; }
+.va-lyrics { min-height: 0; flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 7px; }
+.va-lyrics p { color: rgba(47,35,25,.56); font: 500 15.5px/1.48 "Noto Serif SC", serif; letter-spacing: .02em; }
+.va-lyrics p.past { color: rgba(47,35,25,.34); }
+.va-lyrics p.active { margin: 5px 0; padding: 2px 0 3px 15px; color: #7a2d25; border-left: 2px solid #99493a; font-size: 20px; font-weight: 700; line-height: 1.38; letter-spacing: .01em; text-shadow: 0 1px 0 rgba(255,255,255,.3); }
+.va-lyrics > span { display: block; margin: -2px 0 6px 17px; color: #78624f; font: italic 500 15px/1.35 "Cormorant Garamond", serif; }
+.va-sheet-foot { height: 28px; flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid rgba(75,48,27,.22); color: #8a725a; font: 400 6.5px/1 "Share Tech Mono", monospace; }
+.va-sheet-foot span:last-child { color: #84382f; }
+.va-sheet-foot i { color: #994437; font-style: normal; }
+
+.va-upnext { flex: 0 0 238px; padding: 13px 16px 10px; background: linear-gradient(150deg, rgba(40,29,20,.74), rgba(20,15,11,.72)); border: 1px solid rgba(208,169,113,.17); border-radius: 4px; box-shadow: inset 0 1px 0 rgba(255,239,214,.045); }
+.va-uphead { height: 30px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid rgba(207,167,109,.15); }
+.va-uphead span { color: #ca9d62; font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .13em; }
+.va-uphead b { color: #ecdfce; font: 500 11px/1 "Noto Serif SC", serif; }
+.va-uphead button { margin-left: auto; display: flex; align-items: center; gap: 4px; color: rgba(226,205,177,.4); font-size: 7.5px; }
+.va-uphead .ic { width: 11px; height: 11px; color: #c99a5d; }
+.va-up-rows { margin-top: 6px; display: flex; flex-direction: column; }
+.va-up-rows > div { height: 42px; padding: 0 5px; display: grid; grid-template-columns: 24px 1fr 34px; align-items: center; border-bottom: 1px solid rgba(207,167,109,.085); }
+.va-up-rows > div.active { background: linear-gradient(90deg, rgba(196,146,82,.1), transparent); border-left: 2px solid #c48f50; padding-left: 8px; }
+.va-upno { color: #be8e51; font: 400 7.5px/1 "Share Tech Mono", monospace; }
+.va-up-rows > div > span:nth-child(2) { display: flex; flex-direction: column; gap: 3px; }
+.va-up-rows strong { color: rgba(241,228,210,.83); font: 500 9.5px/1.1 "Noto Serif SC", serif; }
+.va-up-rows small { color: rgba(224,205,180,.35); font-size: 7px; }
+.va-up-rows em { color: rgba(224,203,176,.44); font: 400 7px/1 "Share Tech Mono", monospace; font-style: normal; text-align: right; }
+
+.va-bottom {
+  position: absolute;
+  z-index: 35;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 60px;
+  padding: 0 38px;
+  display: grid;
+  grid-template-columns: 1.05fr 1.15fr .8fr;
+  align-items: center;
+  gap: 30px;
+  background: rgba(14, 11, 8, .96);
+  border-top: 1px solid rgba(207,166,109,.18);
+  box-shadow: 0 -10px 28px rgba(0,0,0,.28);
+}
+.va-bottom-left { display: flex; align-items: center; gap: 10px; }
+.va-mini-vinyl { position: relative; width: 30px; height: 30px; flex: 0 0 auto; border-radius: 50%; background: repeating-radial-gradient(circle, #0c0b09 0 2px, #1d1914 2.5px 4px); box-shadow: 0 0 0 1px rgba(207,167,109,.21); }
+.va-mini-vinyl::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 10px; transform: translate(-50%, -50%); border-radius: 50%; background: #b88349; box-shadow: 0 0 0 2px #20160f; }
+.va-mini-vinyl i { position: absolute; z-index: 2; left: 50%; top: 50%; width: 3px; height: 3px; transform: translate(-50%, -50%); border-radius: 50%; background: #100c09; }
+.va-bottom-left > div { display: flex; flex-direction: column; gap: 3px; }
+.va-bottom-left small { color: #c69658; font: 400 6px/1 "Share Tech Mono", monospace; letter-spacing: .13em; }
+.va-bottom-left strong { color: rgba(241,228,210,.86); font: 500 9.5px/1.1 "Noto Serif SC", serif; }
+.va-bottom-left strong i { margin: 0 5px; color: #c28f50; font-style: normal; }
+.va-bottom-mid { display: flex; align-items: center; gap: 11px; color: rgba(216,187,146,.46); font: 400 6.5px/1 "Share Tech Mono", monospace; letter-spacing: .08em; }
+.va-bottom-mid .wave-bars { flex: 1; height: 25px; gap: 2px; }
+.va-bottom-mid .wave-bars i { background: rgba(201,161,103,.18); }
+.va-bottom-mid .wave-bars i.on { background: linear-gradient(180deg, #e0b77d, #b97f43); box-shadow: 0 0 5px rgba(205,153,87,.18); }
+.va-bottom-right { display: flex; align-items: center; justify-content: flex-end; gap: 13px; color: rgba(225,205,177,.48); font-size: 8px; }
+.va-bottom-right b { color: #d7b07a; font: 400 8px/1 "Share Tech Mono", monospace; }
+.va-bottom-right > i { width: 1px; height: 17px; background: rgba(207,167,109,.15); }
+.va-bottom-right button { display: flex; align-items: center; gap: 5px; color: rgba(232,215,190,.54); font-size: 8px; }
+.va-bottom-right .ic { width: 13px; height: 13px; color: #c99a5d; }
