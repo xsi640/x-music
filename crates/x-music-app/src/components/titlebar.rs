@@ -93,7 +93,7 @@ pub fn render(
     let mut back = title_button(
         "title-back",
         icons::CHEV_LEFT,
-        tr(locale, MessageKey::TitleBack),
+        tr(locale, MessageKey::TitleBack).to_string(),
     );
     if can_back {
         back = back.on_click(cx.listener(|app, _, _, cx| app.back(cx)));
@@ -103,7 +103,7 @@ pub fn render(
     let mut forward = title_button(
         "title-forward",
         icons::CHEV_RIGHT,
-        tr(locale, MessageKey::TitleForward),
+        tr(locale, MessageKey::TitleForward).to_string(),
     );
     if can_forward {
         forward = forward.on_click(cx.listener(|app, _, _, cx| app.forward(cx)));

@@ -3,6 +3,7 @@
 .idea/
 .vscode/
 .serena/
+.workbuddy/
 *.log
 .DS_Store
 Thumbs.db

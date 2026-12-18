@@ -184,6 +184,8 @@ message_keys! {
     PlayerQueue => "player.queue",
     PlayerLyrics => "player.lyrics",
     PlayerNowPlaying => "player.now_playing",
+    PlayerFollowLyrics => "player.follow_lyrics",
+    PlayerQuality => "player.quality",
     SearchTitle => "search.title",
     SearchTitleEmpty => "search.title_empty",
     SearchSummary => "search.summary",
@@ -243,6 +245,9 @@ message_keys! {
     SettingsTimeFormat => "settings.time_format",
     Settings24Hour => "settings.24_hour",
     Settings12Hour => "settings.12_hour",
+    ClockAm => "clock.am",
+    ClockPm => "clock.pm",
+    Clock12HourFormat => "clock.12_hour_format",
     SettingsPlayback => "settings.playback",
     SettingsCrossfade => "settings.crossfade",
     SettingsCrossfadeOff => "settings.crossfade_off",
@@ -360,6 +365,8 @@ impl MessageKey {
             Self::PlayerQueue => ("播放队列", "Play queue"),
             Self::PlayerLyrics => ("显示歌词", "Show lyrics"),
             Self::PlayerNowPlaying => ("当前播放", "Now playing"),
+            Self::PlayerFollowLyrics => ("跟随歌词", "Follow lyrics"),
+            Self::PlayerQuality => ("音质", "Quality"),
             Self::SearchTitle => ("搜索「{query}」", "Search “{query}”"),
             Self::SearchTitleEmpty => ("探索你的音乐", "Explore your music"),
             Self::SearchSummary => ("找到 {tracks} 首歌曲与 {playlists} 个歌单", "{tracks} tracks and {playlists} playlists found"),
@@ -419,6 +426,9 @@ impl MessageKey {
             Self::SettingsTimeFormat => ("时间格式", "Clock"),
             Self::Settings24Hour => ("24 小时制", "24-hour"),
             Self::Settings12Hour => ("12 小时制", "12-hour"),
+            Self::ClockAm => ("上午", "AM"),
+            Self::ClockPm => ("下午", "PM"),
+            Self::Clock12HourFormat => ("{period} {time}", "{time} {period}"),
             Self::SettingsPlayback => ("播放", "Playback"),
             Self::SettingsCrossfade => ("交叉淡入淡出", "Crossfade"),
             Self::SettingsCrossfadeOff => ("关闭", "Off"),
@@ -516,7 +526,11 @@ pub fn format_number(region: Region, value: u64) -> String {
     out
 }
 
-pub fn format_clock(ms: u32) -> String {
+/// Format a media position or duration as `m:ss` / `h:mm:ss`.
+///
+/// This is independent of the user's wall-clock preference: a 13-minute track
+/// always displays as `13:00`, whether the clock is set to 12h or 24h.
+pub fn format_media_duration(ms: u32) -> String {
     let total_secs = ms / 1000;
     let hours = total_secs / 3600;
     let minutes = (total_secs % 3600) / 60;
@@ -528,17 +542,41 @@ pub fn format_clock(ms: u32) -> String {
     }
 }
 
-pub fn format_clock_12h(ms: u32) -> String {
+/// Backwards-compatible alias for [`format_media_duration`].
+pub fn format_clock(ms: u32) -> String {
+    format_media_duration(ms)
+}
+
+/// Format a wall-clock time in 24-hour notation (`HH:MM`).
+pub fn format_clock_24h(ms: u32) -> String {
     let total_secs = ms / 1000;
-    let hours = total_secs / 3600;
+    let hours = (total_secs / 3600) % 24;
     let minutes = (total_secs % 3600) / 60;
-    let seconds = total_secs % 60;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:02}")
-    } else {
-        let minutes = minutes % 60;
-        format!("{minutes}:{seconds:02}")
-    }
+    format!("{hours:02}:{minutes:02}")
+}
+
+/// Format a wall-clock time in 12-hour notation with a localized AM/PM marker.
+pub fn format_clock_12h(locale: Locale, ms: u32) -> String {
+    let total_secs = ms / 1000;
+    let hours = (total_secs / 3600) % 24;
+    let minutes = (total_secs % 3600) / 60;
+    let hour_12 = match hours % 12 {
+        0 => 12,
+        value => value,
+    };
+    let period = tr(
+        locale,
+        if hours < 12 {
+            MessageKey::ClockAm
+        } else {
+            MessageKey::ClockPm
+        },
+    );
+    trf(
+        locale,
+        MessageKey::Clock12HourFormat,
+        &[("period", period), ("time", &format!("{hour_12}:{minutes:02}"))],
+    )
 }
 
 pub fn format_total_duration(locale: Locale, total_ms: u32) -> String {
@@ -686,5 +724,23 @@ mod tests {
         assert_eq!(format_relative_days(Locale::ZhHansCn, Region::ZhCn, 0), "今天更新");
         assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 3), "Updated 3 days ago");
         assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 14), "Updated 2 weeks ago");
+    }
+
+    #[test]
+    fn media_duration_does_not_depend_on_wall_clock_format() {
+        assert_eq!(format_media_duration(65_000), "1:05");
+        assert_eq!(format_media_duration(3_661_000), "1:01:01");
+        assert_eq!(format_clock(65_000), format_media_duration(65_000));
+    }
+
+    #[test]
+    fn wall_clock_12h_wraps_at_noon_and_midnight() {
+        let sample = 13 * 3_600_000 + 45 * 60_000;
+        assert_eq!(format_clock_24h(sample), "13:45");
+        assert_eq!(format_clock_24h(0), "00:00");
+        assert_eq!(format_clock_12h(Locale::EnUs, sample), "1:45 PM");
+        assert_eq!(format_clock_12h(Locale::EnUs, 0), "12:00 AM");
+        assert_eq!(format_clock_12h(Locale::EnUs, 12 * 3_600_000), "12:00 PM");
+        assert_eq!(format_clock_12h(Locale::ZhHansCn, sample), "下午 1:45");
     }
 }

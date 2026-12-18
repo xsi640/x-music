@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-18（Asia/Shanghai）
 >
-> 当前状态：**已暂停功能开发并完成跨机器交接；完整 Rust 工程、文档与本文件已提交并推送到 `origin/main`**。本轮没有修改业务代码，没有启动或继续任何 worker。
+> 当前状态：**编译阻塞已修复，`cargo check --workspace` 与 `cargo test --workspace` 全绿（17 个测试），GUI 已在本机实际启动且没有启动崩溃**。本轮继续了 §8 的 2–6 项：时钟/媒体时长语义、歌单草稿、字号、Compact 弹窗布局、歌词面板、播放栏拖动、全局快捷键与 IME 保护。改动尚未提交；截图级视觉回归、真实音频与持久化仍未完成。
 
 ## 1. 当前任务目标
 
@@ -15,7 +15,7 @@
 - 窗口哲学：默认 **1120×720**、最小 **960×640**；按断点重排而不是整体缩放，保证缩小后核心区域仍可使用。
 - 产品阶段：先完成可演示、可验证的本地优先桌面 MVP，再补真实本地音频引擎、持久化与合法 Provider；不在 P0 写死任何在线服务。
 
-当前阶段的直接目标不是继续实现功能，而是让下一台机器上的 Agent 能依据本文件恢复上下文并继续开发。
+当前阶段的直接目标是：在可编译基线之上补齐可演示 MVP 的交互与语义细节，并如实记录尚未完成的真实音频/持久化/在线能力。
 
 ## 2. Git 快照与跨机器恢复
 
@@ -24,6 +24,8 @@
 ```text
 分支：main，跟踪 origin/main
 最近提交：
+  dfe5bd0 docs: expand README and add agent guide
+  89e774c chore: checkpoint Rust GPUI skeleton and handoff
   b834d88 design: add five music player UI concept studies
   91bb3f0 first commit
 
@@ -31,7 +33,7 @@
 本地忽略：/target/、.serena/、IDE 目录、日志和系统杂项
 ```
 
-完整工程已通过交接提交推送到 `origin/main`，新机器可以通过克隆仓库恢复源码、设计资料与交接文档。`.serena/` 是本地 Agent 工具配置，不随工程提交；克隆后如需使用 Serena 可在本地重新生成。当前 app crate 仍存在第 7 节所列的未修复编译错误，这次提交是暂停开发的工作快照，不代表已可运行发布。
+完整工程已通过交接提交推送到 `origin/main`，新机器可以通过克隆仓库恢复源码、设计资料与交接文档。当前工作区有本轮未提交改动（11 个源码文件 + 本文件），`git status` 会显示修改；用户未要求提交，因此没有 commit/push。app crate 已修复全部编译错误并可启动，但仍是演示数据与模拟播放，不是可发布版本。
 
 ## 3. 已完成的工作
 
@@ -73,56 +75,59 @@
 cargo test -p x-music-core -p x-music-i18n --quiet
 ```
 
-结果：`x-music-core` 7 passed，`x-music-i18n` 6 passed，共 **13 个测试通过**。
+结果：`x-music-core` 7 passed，`x-music-i18n` 8 passed，`x-music-app` 2 passed，共 **17 个测试通过**。
 
 ```powershell
 cargo check --workspace
+cargo test --workspace
 ```
 
-结果：**失败，退出码 101，`x-music-app` 当前有 14 个编译错误、1 个警告**，详见第 7 节。
+结果：**均通过**。`x-music-app` 仍有约 19 个 dead-code/noop 警告，不影响构建。
+
+```powershell
+cargo run -p x-music-app
+```
+
+结果：本机 Windows 实际启动成功，进程持续运行直到被外部终止，没有启动期 panic；**尚未做截图级视觉回归**（截屏工具被环境安全策略拦截）。
 
 ## 4. 尚未完成的工作
 
-- 修复 `x-music-app` 当前全部编译错误，使整个 workspace 可编译、可测试、可启动。
-- 完成并验收重建后的 `sidebar.rs` 与新版 `titlebar.rs`（布局、选中态、tooltip、可访问性、窄窗表现）。
-- 升级仍是旧版的 `lyrics_panel.rs` 与 `player_dock.rs`：
-  - 歌词面板的完整标签/信息/当前行高亮、点击 seek、滚动跟随策略、翻译切换、Compact 抽屉、来源/音质 footer 等。
-  - 播放栏可拖动进度与音量滑块、键盘操作与合适的层级/对比度。
-- 全局快捷键、焦点环、模态焦点陷阱、`Esc` 关闭、`Ctrl+Enter` 提交、关闭后焦点回退、IME 组合期间保护。
-- 修复 12/24 小时格式语义、播放时长显示、输入观察器实时刷新、新建歌单草稿与 Compact 布局等问题。
-- 列表多选、右键菜单、拖放排序、批量操作等高级交互。
-- 真实本地库扫描/导入、标签与封面读取、真实音频解码输出、磁盘持久化与恢复、Windows 媒体控制/托盘等系统集成。
+- 四主题 × 双语言 × 三断点的截图/视觉回归、高 DPI 与字体回退验收（当前仅确认能启动）。
+- 模态焦点陷阱与关闭后焦点回退；焦点环的完整键盘导航（已补全局快捷键与 Esc/Ctrl+Enter，但未做焦点陷阱的结构化实现）。
+- 音量滑块改为可拖动（当前仍是加减按钮 + 数字；进度条已改为可点击/拖动的平滑滑块）。
+- 列表多选、右键菜单、拖放排序、批量操作与虚拟列表。
+- 真实本地库扫描/导入、标签与封面读取、真实音频解码输出、真实 seek/暂停、磁盘持久化与恢复、Windows 媒体控制/托盘等系统集成。
 - P1 合法在线 Provider（搜索/流媒体/歌词/下载）与能力降级；P0 不写死在线平台。
-- 全量 Windows GUI 启动、四主题 × 双语言 × 三断点的截图/视觉回归与高 DPI 验收。
-- 在当前工作快照基础上修复编译错误并继续迭代；后续改动继续按功能提交推送（本次交接快照已推送）。
+- `cargo fmt --all -- --check` 仍不通过（基线源码本来就不是 rustfmt 格式；本轮刻意不大批量重排无关文件）。
+- 在用户明确要求时再 commit / push。
 
 ## 5. 修改过的主要文件及目的
 
 | 路径 | 修改/存在目的 | 当前状态 |
 | --- | --- | --- |
-| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `vendor/` | Workspace、固定 Rust 1.100.1 与依赖/平台构建配置 | 未跟踪；仅核心/i18n 逻辑测试已验证 |
-| `crates/x-music-app/src/main.rs` | GPUI 启动、注册 Sora 字体、1120×720 窗口、最小尺寸、自绘标题栏选项 | 未通过整包编译验证 |
-| `crates/x-music-app/src/app.rs` | 全局状态与动作、路由、播放模拟、主题/语言、弹窗与根布局 | 状态 API 较完整；整包未编译通过 |
-| `crates/x-music-app/src/responsive.rs` | 三档断点与侧栏/歌词/间距/字号度量，真实重排 | 含 2 个单测，但 app 无法编译故当前无法运行 |
-| `crates/x-music-app/src/theme.rs` | 四套主题令牌、字体角色、表面/强调色/阴影 | 已接入；GUI 未目视验收 |
-| `crates/x-music-app/src/text_input.rs` | 自绘文本输入、选区、IME/剪贴板/焦点基础 | 仅作为 app 模块存在，当前整包未通过编译 |
-| `crates/x-music-app/src/components/pages.rs` | Library / Recent / Favorites / Local / Settings 分发及共享组件 | 新版本，当前整包未验证 |
-| `crates/x-music-app/src/components/discover.rs` | Discover 首页、Now Playing Hero、歌单/最近/收藏区 | 新版本，当前整包未验证 |
-| `crates/x-music-app/src/components/search_page.rs` | 搜索查询、分段筛选、空态、歌单/歌曲结果 | 新版本，当前整包未验证 |
-| `crates/x-music-app/src/components/playlist_page.rs` | 歌单详情、响应式拼贴 Hero、曲目表 | 新版本，当前整包未验证 |
-| `crates/x-music-app/src/components/create_playlist.rs` | 创建歌单弹窗、校验、选歌、顺序、提交 | 新版本，当前整包未验证；有未使用导入 |
-| `crates/x-music-app/src/components/settings.rs` | 四主题、语言、地区、时钟、crossfade、reduce motion 等设置 UI | 新版本，当前整包未验证；无磁盘持久化 |
-| `crates/x-music-app/src/components/overlays.rs` | 播放队列、加入歌单弹窗、Toast | 新版本，当前整包未验证 |
-| `crates/x-music-app/src/components/titlebar.rs` | 新版标题栏，改用 `WindowControlArea` | **2 个编译错误待修**；未运行验收 |
-| `crates/x-music-app/src/components/sidebar.rs` | 最近重建的侧栏（导航、歌单、主题切换、底部设置） | **重建未完成，12 个编译错误待修**；视觉未验收 |
-| `crates/x-music-app/src/components/player_dock.rs` | 常驻播放栏、进度、音量、队列控制 | **旧版未升级**，存在低字号与不可拖动控件 |
-| `crates/x-music-app/src/components/lyrics_panel.rs` | 同步歌词面板/抽屉 | **旧版未升级**，缺多项计划交互 |
-| `crates/x-music-app/src/components/mod.rs` | 标题、按钮、曲目行、空态、歌单卡片等共享 UI | 旧版共享辅助，含低于 11px 的字号 |
-| `crates/x-music-core/src/lib.rs` | 领域模型、演示数据、播放状态、搜索、歌词、历史、歌单 | 7 个测试通过；无真实音频/存储 |
-| `crates/x-music-i18n/src/lib.rs` | 双语消息键、地区格式、数量/时长等格式化 | 6 个测试通过；`format_clock_12h` 语义有误 |
-| `docs/*.md` | 功能设计、竞品基准、多语言规范 | 未跟踪；供后续实现依据 |
-| `design/**` | 五张视觉概念稿、研究截图、字体与预览资产 | 已跟踪，已在最近提交中 |
-| `TASK.md` | 本跨机器交接文档 | 本轮新增；未跟踪 |
+| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `vendor/` | Workspace、固定 Rust 1.100.1 与依赖/平台构建配置 | 可编译；vendor 未改动 |
+| `crates/x-music-app/src/main.rs` | GPUI 启动、Sora 字体、窗口选项、全局/文本输入快捷键绑定 | 本轮新增 keybindings；整包编译通过并已启动 |
+| `crates/x-music-app/src/app.rs` | 全局状态与动作、路由、播放模拟、主题/语言、弹窗、快捷键与根布局 | 本轮修复编译错误并补快捷键/草稿/时钟语义；整包通过 |
+| `crates/x-music-app/src/responsive.rs` | 三档断点与度量，真实重排 | 2 个单测通过 |
+| `crates/x-music-app/src/theme.rs` | 四套主题令牌 | 已接入；GUI 未目视验收 |
+| `crates/x-music-app/src/text_input.rs` | 自绘输入、选区、IME/剪贴板/焦点、编辑快捷键 | 本轮补焦点/IME 辅助与绑定；编译通过 |
+| `crates/x-music-app/src/components/pages.rs` | Library / Recent / Favorites / Local / Settings 分发 | 整包编译通过；未做截图验收 |
+| `crates/x-music-app/src/components/discover.rs` | Discover 首页与 Hero | 整包编译通过；未做截图验收 |
+| `crates/x-music-app/src/components/search_page.rs` | 全局搜索、分段筛选、空态 | 整包编译通过；未做截图验收 |
+| `crates/x-music-app/src/components/playlist_page.rs` | 歌单详情与响应式 Hero | 整包编译通过；未做截图验收 |
+| `crates/x-music-app/src/components/create_playlist.rs` | 创建歌单弹窗、校验、选歌、顺序、提交 | 本轮修未使用导入、Compact 单列；编译通过 |
+| `crates/x-music-app/src/components/settings.rs` | 四主题、语言、地区、时钟预览等 | 本轮改用真实 12/24 小时预览；无磁盘持久化 |
+| `crates/x-music-app/src/components/overlays.rs` | 队列、加入歌单、Toast | 编译通过；未做截图验收 |
+| `crates/x-music-app/src/components/titlebar.rs` | 自绘标题栏与 `WindowControlArea` | 编译错误已修；未运行验收 |
+| `crates/x-music-app/src/components/sidebar.rs` | 重建的侧栏 | 编译错误已修；视觉未验收 |
+| `crates/x-music-app/src/components/player_dock.rs` | 播放栏、进度、音量、队列控制 | 本轮改为可点击/拖动平滑滑块并提升字号；音量仍为按钮 |
+| `crates/x-music-app/src/components/lyrics_panel.rs` | 同步歌词面板/抽屉 | 本轮补点击 seek、跟随/滚动暂停、翻译、音质 footer；未截图验收 |
+| `crates/x-music-app/src/components/mod.rs` | 共享 UI 辅助 | 本轮统一提升至 ≥11px |
+| `crates/x-music-core/src/lib.rs` | 领域模型、演示数据与状态逻辑 | 7 个测试通过；无真实音频/存储 |
+| `crates/x-music-i18n/src/lib.rs` | 双语消息键、地区与时钟/时长格式化 | 8 个测试通过；新增真实 12 小时制与媒体时长拆分 |
+| `docs/*.md` | 功能设计、竞品基准、多语言规范 | 已跟踪，供后续实现依据 |
+| `design/**` | 五张视觉概念稿、研究截图、字体与预览资产 | 已跟踪 |
+| `TASK.md` | 本跨机器交接文档 | 已跟踪，本轮更新 |
 
 ## 6. 当前实现思路和重要技术决策
 
@@ -137,79 +142,52 @@ cargo check --workspace
 
 ## 7. 已知问题、错误和风险
 
-### 7.1 当前阻塞编译的 14 个错误
+### 7.1 编译阻塞（已修复）
 
-`cargo check --workspace` 当前失败点：
+原 14 个错误与 1 个警告已全部修复：`titlebar.rs` 的 `tr(...).to_string()`；`sidebar.rs` 的重复 `impl`、方法调用、消息键、`state.library` 路径、`Vec<Stateful<Div>>`、字段 `local` 等；`create_playlist.rs` 的未使用导入。修复后又暴露并解决了 4 个被遮蔽的错误（空态元素类型、`aria_parts` 字符串转换、`is_local`→`local`）。`cargo check --workspace` 现在通过，剩余约 19 个 dead-code/noop 警告不影响构建。
 
-**`crates/x-music-app/src/components/titlebar.rs`**
+### 7.2 功能与国际化风险（部分已修复）
 
-- 第 96、106 行：`tr(locale, MessageKey::TitleBack / TitleForward)` 返回 `&str`，`title_button` 闭包参数要求 `String`。加 `.to_string()`，或改为接受 `impl Into<SharedString>` / `&str`。
+- 已修复：`format_clock_12h` 现按 `hours % 12` / 12 点归位 / 本地化 AM/PM 输出；新增 `format_media_duration`、`format_clock_24h`，`app.rs::format_time()` 不再受墙上时钟设置影响；设置页预览使用真实 12/24 小时 API。
+- 已修复：新建歌单的名称/描述观察器每次变化都通知；`open_create_playlist()` 不再清空草稿（只在成功提交后清空）；Compact 下改为单列纵向滚动。
+- 仍存在：Overlays 空态复用了不够准确的消息键；“加入歌单”弹窗没有“新建歌单并回填”闭环。
+- 仍存在：**无持久化**——设置、歌单、收藏只在内存 `AppState`，重启回到演示数据；Crossfade 与 reduce-motion 仍是 Coming Soon。
+- 仍存在：播放器是演示模拟——没有音频解码/输出、真实 seek/暂停声音、本地文件导入、在线搜索/流媒体或歌词文件解析。
 
-**`crates/x-music-app/src/components/sidebar.rs`（重建未完成）**
+### 7.3 交互与视觉细节债务（部分已修复）
 
-- 第 678 行：不存在 `crate::responsive::ResponsiveMetrics`，实际类型名是 `LayoutMetrics`；并且文件末尾重复定义 `impl XMusicApp { fn metrics... }`，与 `app.rs:221` 冲突。正确做法是删除该整段重复 `impl`，让侧栏使用已有的 `app.metrics()`。
-- 第 16 行：重复 `metrics` 消除后恢复调用无歧义。
-- 第 23 行：`theme.active_row_bg` 是方法，应写 `theme.active_row_bg()`。
-- 第 154 行：`MessageKey::SidebarNewPlaylist` 不存在，应核对并使用现有的 `SidebarCreatePlaylist` / `SidebarCreatePlaylistHint` 等活动键。
-- 第 170、204 行：`app.state.playlists` 应为 `app.state.library.playlists`。
-- 第 229 行：`app.track(id)` 应改为 `app.state.library.track(id)`。
-- 第 365 行：`playlist_children` 被声明为 `Vec<Div>` 却推入 `Stateful<Div>`（带 `.id()` 的节点）；调整容器类型/构造方式。
-- 第 429、432 行：`app.state.tracks` 应为 `app.state.library.tracks`。
-
-**警告**
-
-- `crates/x-music-app/src/components/create_playlist.rs:4`：未使用导入 `format_track_count`，删除或实际使用。
-
-### 7.2 功能与国际化风险
-
-- **12 小时制实现错误**：`crates/x-music-i18n/src/lib.rs:531` 的 `format_clock_12h` 与 24 小时制基本相同，没有 `hours % 12`、`12` 点归位和 AM/PM。设置页预览与真实时钟语义都不正确。
-- **曲目时长不应受 12/24 小时制影响**：`app.rs::format_time()` 在 `use_24_hour_clock == false` 时调用 `format_clock_12h`，导致曲目/播放进度时间格式随时钟设置变化。应把“媒体时长格式化（`m:ss`/`h:mm:ss`）”和“墙上时钟格式化（12/24 小时）”拆开。
-- **新建歌单实时刷新不完整**：`app.rs` 中 `create_name_subscription` / `create_desc_subscription` 仅在清除错误时调用 `cx.notify()`；名称/描述变化时字符计数器、草稿摘要等父级 UI 可能不刷新。需要保证每次有效变化都通知，且保留 IME 安全。
-- **新建歌单草稿会被清空**：`open_create_playlist()` 每次打开都会清空名称、描述、筛选、已选曲目；与“草稿可恢复/不丢草稿”的设计目标不一致，需明确行为后修正。
-- **Overlays 细节**：队列/选歌空态复用了 `MessageKey::SearchNoResultsTitle`，语义不够准确；“加入歌单”弹窗没有“新建歌单并回填”闭环。
-- **持久化缺失**：设置、歌单、收藏等只存在内存中的 `AppState`，重启会回到演示数据；设置页所谓持久化并未写磁盘。Crossfade 与 reduce-motion 目前是诚实标注的 Coming Soon，并非真实功能。
-- **播放器是演示模拟**：没有音频解码、音频输出、真实 seek/暂停声音、本地文件导入、在线搜索/流媒体或歌词文件解析。
-
-### 7.3 交互与视觉细节债务
-
-- 组件中仍有低于 11px 的功能文字（应统一提高到至少 11px，除非用户明确同意例外）：
-  - `sidebar.rs`: 328、419、495（8.5px）、586、618（9.8px）
-  - `player_dock.rs`: 202、250、270、309
-  - `lyrics_panel.rs`: 49、124
-  - `mod.rs`: 295、429、435、445
-- `lyrics_panel.rs` 仍是旧版：缺少完整的当前行高亮、点击歌词 seek、手动滚动停止跟随/恢复、翻译呈现、自动滚动、Compact 抽屉细节、来源/音质 footer 与“歌词/信息/相似歌曲”完整体验。
-- `player_dock.rs` 仍是旧版：进度是 24 段点击式 segment，不是平滑可拖动滑块；音量是按钮加减；没有滑块键盘方向键/PageUp/Home/End 行为。
-- 除 `TextInput` 内部外，未发现全局键盘事件处理器：`Ctrl+K`、`Ctrl+N`、`Ctrl+,`、`Alt+Left/Right`、空格、`Ctrl+←/→`、`M` 静音等快捷键基线未实现。
-- 模态焦点陷阱、`Esc` 关闭、`Ctrl+Enter` 提交、关闭后焦点回退、IME 组合状态保护尚未系统实现。
-- 列表多选、右键菜单、拖放排序、虚拟列表等尚未实现。
-- 新建歌单在 Compact 下可能仍是双栏，需要按规格检查并改为可纵向滚动的单列。
+- 已修复：`sidebar.rs`、`player_dock.rs`、`lyrics_panel.rs`、`mod.rs` 中低于 11px 的功能文字已统一提升到 11px。
+- 已修复：`lyrics_panel.rs` 增加点击歌词 seek、滚动暂停跟随/按钮恢复、翻译开关、音质 footer；`player_dock.rs` 进度改为平滑可点击/拖动滑块。
+- 已修复：全局快捷键已绑定 — 空格播放、`M` 静音、`L` 歌词、`Q` 队列、`Ctrl+K/N/,`、`Alt+←/→` 导航、`Ctrl+←/→` seek 5 秒、`Esc` 关闭顶层弹层、`Ctrl+Enter` 提交；文本框内用 `NoAction` 防止快捷键吞字，组合输入期间不触发 Esc/提交。
+- 仍存在：音量仍是加减按钮，不是可拖动滑块；没有滑块 `PageUp/Home/End` 行为。
+- 仍存在：模态焦点陷阱、关闭后焦点回退、列表多选/右键菜单/拖放排序/虚拟列表。
+- 仍存在：“歌词/信息/相似歌曲”完整体验、模块 focus ring 的系统化实现。
 
 ### 7.4 验证与工程风险
 
-- **`x-music-app` 这一版源码尚未成功编译**；此前任何 worker 对单文件的编译通过都不等于整包已验证。核心/国际化的 13 个单测通过，但 `responsive.rs` 的 2 个单测因 app 无法编译而尚未在当前快照运行。
-- **从未在 Windows 上实际启动过 GUI 验收**：没有运行截图、字体渲染、主题切换、滚动、拖动、窗口按钮或高 DPI 的可视证据。
-- 完整 Rust 工程未入库，跨机器可能丢失实现；这是当前最高工程风险。
+- `cargo check --workspace` 与 `cargo test --workspace` 均通过（17 个测试，含 `responsive.rs` 2 个与新增 2 个时钟测试）。
+- 已在 Windows 上用 `cargo run -p x-music-app` 实际启动，进程持续运行直到被外部终止，没有启动期 panic。
+- **未做截图级视觉验收**：环境安全策略拦截了屏幕捕获，四主题 × 双语言 × 三断点、字体回退、高 DPI、拖动/滚动/窗口按钮均未可视验证；拖动进度条的坐标换算基于固定布局常量，需要实机确认。
+- 快捷键的实际键盘行为未做人工逐项验证；仅编译与绑定注册通过。
+- 本轮改动未提交；用户未要求 commit/push。
 - 终端运行 PowerShell 时可能输出 `[ERROR] - (starship::print): Under a 'dumb' terminal`，属于环境提示，不是 Cargo/Rust 错误，可忽略。
 
 ## 8. 下一步（按优先级）
 
-1. **在新机器恢复工程**：从 `origin/main` 获取包含 Rust 工程与 `docs/` 的交接提交，确认 `git status` 干净、`TASK.md` 与本文件内容一致，再开始修改。
-2. **恢复可编译基线**：按 7.1 修复 `titlebar.rs`、`sidebar.rs`、未使用导入；删除侧栏末尾重复 `impl XMusicApp`。然后依次运行 `cargo fmt --all`、`cargo check --workspace`、`cargo test --workspace`，直到 0 error。
-3. **修正高优先语义问题**：拆分媒体时长与 12/24 小时时钟 API；修复创建歌单实时通知/草稿策略；将低于 11px 字号统一提升；核对 Compact 新建歌单布局。
-4. **验收外壳与页面**：完成 `sidebar.rs` 重建和 `titlebar.rs` 细节，检查四主题、双语、三断点下的信息密度、选中态、对比度和溢出。
-5. **完成歌词与播放栏**：按 `docs/functional-design.md` 和视觉规格升级 `lyrics_panel.rs`、`player_dock.rs`，补可拖动滑块与键盘操作；最后做真实窗口截图验证。
-6. **补交互基线**：全局快捷键、焦点环/焦点陷阱、`Esc`、`Ctrl+Enter`、IME 保护、焦点回退、列表键盘导航。
-7. **补真实 P0 能力**：本地文件扫描与元数据/封面、音频解码输出、真实队列/seek/音量、磁盘配置与恢复、缺失文件/错误态；再进入 P1 合法 Provider。
-8. **再决定提交与发布**：在用户明确要求时 commit / push；不要把设计稿的存在误认为 Rust 工程已推送。
+1. **视觉验收**：在本机以截图/录屏方式检查四主题 × 双语言 × 三断点、字体与高 DPI；重点确认进度条拖动换算与歌词自动滚动。
+2. **补交互细节**：模态焦点陷阱与焦点回退、滑块键盘 `PageUp/Home/End`、音量拖动、列表键盘导航。
+3. **补真实 P0 能力**：本地文件扫描与元数据/封面、音频解码输出、真实队列/seek/音量、磁盘配置与恢复、缺失文件/错误态；再进入 P1 合法 Provider。
+4. **可选工程整理**：在用户同意时统一 rustfmt 全仓格式（会产生大范围无关 diff）。
+5. **提交与发布**：在用户明确要求时 commit / push；不要把设计稿的存在误认为 Rust 工程已推送。
 
 ## 9. 继续工作时需要注意的上下文
 
 - 用户标准很高：要国际一流的现代视觉、字体与细节；避免模板感；四套主题都必须“足够好看”，不能只做暗色主题。
 - 用户要求默认窗口不要过大，且缩小时必须真实重排保持可用；当前约定是默认 `1120×720`、最小 `960×640`。
-- 用户希望主 Agent 负责与用户对话、分派 worker 并汇总；但**当前已暂停，不要自动恢复 worker 或继续开发**，等用户明确说继续。若恢复 Orca 编排，建议重新启动任务并只采信整个 workspace 的最终验证结果。
+- 用户希望主 Agent 负责与用户对话、分派 worker 并汇总；本轮用户已明确要求继续完成未竟任务。若启用 worker，仍须以整个 workspace 的 `cargo check` / 测试 / 实际启动结果为准，不能只信单模块汇报。
 - 当前机器为 Windows + PowerShell；Rust toolchain 固定 `1.100.1`，已安装 `rustfmt` / `clippy`。
 - GPUI 0.3 平台限制结论已写入第 6 节；此前临时研究文件仅存在于原机器临时目录，换机器后应以本文件和本地依赖源码为准。
-- 修改业务代码前先检查 `git status`：交接提交后工作区应干净，`.serena/` 由 `.gitignore` 忽略，不应误提交本地 Agent 配置或 `target/`。
+- 修改业务代码前先检查 `git status`：交接提交后工作区应干净；本轮有未提交改动，`.serena/` 由 `.gitignore` 忽略，不应误提交本地 Agent 配置或 `target/`。
 - 组件配色走 `Theme` 令牌，文案走 `x-music-i18n`；不要在组件中硬编码十六进制颜色或中英文可见字符串。
 - 常用验证命令：
 
@@ -223,16 +201,15 @@ cargo run -p x-music-app
 
 ## 10. 未验证代码清单
 
-以下内容均属于**源码已写、但当前快照尚未被成功编译/运行验证**：
+以下源码已编译通过、GUI 也能启动，但**没有截图或人工交互验证**：
 
-- 整个 `crates/x-music-app` bin crate（包括 `app.rs`、`main.rs`、`responsive.rs`、`theme.rs`、`text_input.rs` 与全部 `components/*`）：当前 `cargo check --workspace` 失败。
-- `sidebar.rs` 最新重建内容：未编译通过，交互与视觉均未验收。
-- `titlebar.rs` 新版标题栏：未编译通过；Windows 实际按钮行为和拖拽区域未启动验证。
-- `discover.rs`、`search_page.rs`、`playlist_page.rs`、`pages.rs`、`create_playlist.rs`、`settings.rs`、`overlays.rs`：虽然已有实现，但整包未通过编译，主题/语言/弹窗/尺寸切换均没有运行时验收。
-- `lyrics_panel.rs`、`player_dock.rs`：文件仍是旧版，且其所在的 app crate 当前无法编译。
-- `responsive.rs` 的 2 个单元测试：未在当前快照运行（被 app crate 编译错误阻塞）。
-- Sora 字体加载、CJK 字体回退、四主题视觉、滚动/键盘焦点/IME/Toast 动效、960×640 最小窗口、高 DPI：均未做实际 GUI 截图或人工验收。
+- 四主题、双语、三断点下的实际视觉；Sora/CJK 字体回退、高 DPI、960×640 最小窗口。
+- `titlebar.rs` 的 Windows 窗口按钮行为和拖拽区域。
+- 进度条拖动换算（基于固定布局常量推导窗口坐标），歌词自动滚动与手动滚动恢复。
+- 全局快捷键与文本框 `NoAction` 的实际键盘行为。
+- 新建歌单 Compact 单列布局、Toast/队列弹层的实际渲染。
 
 以下内容已验证：
 
-- `x-music-core` 7 个单元测试、`x-music-i18n` 6 个单元测试全部通过（针对库逻辑，不代表 UI 或性能已验收）。
+- `cargo check --workspace`、`cargo test --workspace`（17 个测试全部通过）与 `cargo run -p x-music-app`（启动无 panic）。
+- `x-music-core` 7 个、`x-music-i18n` 8 个、`x-music-app` 2 个单元测试。

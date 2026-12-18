@@ -292,7 +292,7 @@ pub(crate) fn track_row(
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .text_size(px(10.5))
+                .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(format_color)
                 .child(track.format.label()),
@@ -426,13 +426,13 @@ pub(crate) fn playlist_card(
         .gap(px(8.0))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(px(11.0))
                 .text_color(theme.text_faint)
                 .child(format_track_count(locale, track_count)),
         )
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(px(11.0))
                 .text_color(theme.text_faint)
                 .child(updated),
         );
@@ -442,7 +442,7 @@ pub(crate) fn playlist_card(
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .text_color(theme.accent)
                 .child(icons::icon(icons::STAR, 11.0, theme.accent))
                 .child(tr(locale, MessageKey::PlaylistPinned)),

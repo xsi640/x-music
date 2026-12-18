@@ -23,6 +23,15 @@ pub fn render(
     let lyrics_scroll = app.lyrics_scroll.clone();
     let has_track = track.is_some();
 
+    // Keep the active line in view while the user has not scrolled manually.
+    if let Some(track) = track.as_ref() {
+        let active = track.active_lyric_index(position_ms);
+        if app.lyrics_follow && active != app.lyrics_last_active {
+            app.lyrics_last_active = active;
+            app.lyrics_scroll.scroll_to_item(active);
+        }
+    }
+
     let header = div()
         .flex()
         .flex_none()
@@ -46,7 +55,7 @@ pub fn render(
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(11.0))
                         .text_color(theme.text_faint)
                         .child(tr(locale, MessageKey::DiscoverLyricsSource)),
                 ),
@@ -112,34 +121,56 @@ pub fn render(
     )
     .on_click(cx.listener(|app, _, _, cx| app.toggle_lyrics_translation(cx)));
 
+    let follow_toggle = pill_button(
+        "lyrics-follow-toggle",
+        tr(locale, MessageKey::PlayerFollowLyrics),
+        app.lyrics_follow,
+        &theme,
+    )
+    .on_click(cx.listener(|app, _, _, cx| {
+        let follow = !app.lyrics_follow;
+        app.set_lyrics_follow(follow, cx);
+    }));
+
     let toolbar = div()
         .flex()
         .flex_none()
         .items_center()
         .justify_between()
+        .gap(px(6.0))
         .px(px(16.0))
         .pb(px(10.0))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(theme.text_faint)
                 .child(tr(locale, MessageKey::DiscoverLyricsSource)),
         )
-        .child(translation_toggle);
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.0))
+                .child(follow_toggle)
+                .child(translation_toggle),
+        );
 
     let lyrics_lines = match track.as_ref() {
         None => vec![div()
             .px(px(12.0))
             .py(px(16.0))
-            .child(empty_state(&theme, tr(locale, MessageKey::CommonDemoMode)))],
+            .child(empty_state(&theme, tr(locale, MessageKey::CommonDemoMode)))
+            .into_any_element()],
         Some(track) if track.lyrics.is_empty() => vec![div()
             .px(px(12.0))
             .py(px(16.0))
             .child(empty_state(
                 &theme,
                 tr(locale, MessageKey::DiscoverLyricsSource),
-            ))],
+            ))
+            .into_any_element()],
         Some(track) => {
             let active = track.active_lyric_index(position_ms);
             track
@@ -148,14 +179,19 @@ pub fn render(
                 .enumerate()
                 .map(|(index, line)| {
                     let is_active = index == active;
+                    let at_ms = line.at_ms;
                     let mut row = div()
+                        .id(format!("lyrics-line-{index}"))
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
                         .px(px(12.0))
                         .py(px(10.0))
                         .rounded(px(theme.radius_md))
+                        .cursor_pointer()
                         .when(is_active, |el| el.bg(theme.accent_soft))
+                        .hover(move |style| style.bg(theme.panel_hover))
+                        .on_click(cx.listener(move |app, _, _, cx| app.seek_to_ms(at_ms, cx)))
                         .child(
                             div()
                                 .text_size(px(if is_active { 14.5 } else { 13.0 }))
@@ -183,7 +219,7 @@ pub fn render(
                             );
                         }
                     }
-                    row
+                    row.into_any_element()
                 })
                 .collect()
         }
@@ -207,6 +243,12 @@ pub fn render(
             .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&lyrics_scroll)
+            .on_scroll(cx.listener(|app, _, _, cx| {
+                if app.lyrics_follow {
+                    app.lyrics_follow = false;
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .flex()
@@ -216,6 +258,48 @@ pub fn render(
                     .pt(px(4.0))
                     .pb(px(24.0))
                     .children(lyrics_lines),
+            ),
+    );
+
+    let quality_label = track
+        .as_ref()
+        .map(|track| {
+            let bits = track
+                .bit_depth
+                .map(|depth| format!(" · {depth}-bit"))
+                .unwrap_or_default();
+            let rate = track
+                .sample_rate_khz
+                .map(|rate| format!("{rate} kHz"))
+                .unwrap_or_else(|| tr(locale, MessageKey::CommonDemoMode).to_owned());
+            format!("{}{} · {rate}", track.format.label(), bits)
+        })
+        .unwrap_or_default();
+    let body = body.child(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .px(px(16.0))
+            .py(px(10.0))
+            .border_t_1()
+            .border_color(theme.divider)
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(tr(locale, MessageKey::DiscoverLyricsSource)),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(11.0))
+                    .font(theme.mono_font(500.0))
+                    .text_color(theme.text_faint)
+                    .child(quality_label),
             ),
     );
 

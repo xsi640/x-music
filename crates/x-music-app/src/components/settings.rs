@@ -1,7 +1,7 @@
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
 use x_music_core::ThemeId;
 use x_music_i18n::{
-    Locale, MessageKey, Region, format_clock, format_clock_12h, format_number, tr,
+    Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number, tr,
 };
 
 use crate::{
@@ -1164,9 +1164,9 @@ fn time_option(
 ) -> Stateful<Div> {
     const SAMPLE_MS: u32 = 13 * 3_600_000 + 45 * 60_000;
     let preview = if is_24_hour {
-        format_clock(SAMPLE_MS)
+        format_clock_24h(SAMPLE_MS)
     } else {
-        format_clock_12h(SAMPLE_MS)
+        format_clock_12h(locale, SAMPLE_MS)
     };
     let label = tr(
         locale,

@@ -2,14 +2,15 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Render, ScrollHandle, Subscription, Task,
-    Window, div, prelude::*, px,
+    Window, actions, div, prelude::*, px,
 };
 use x_music_core::{
     AppState, Playlist, PlaylistId, RepeatMode, Route, SearchFilter, SearchResults, ThemeId, Track,
     TrackId,
 };
 use x_music_i18n::{
-    Locale, MessageKey, Region, format_clock, format_relative_days, format_total_duration, tr, trf,
+    Locale, MessageKey, Region, format_media_duration, format_relative_days, format_total_duration,
+    tr, trf,
 };
 
 use crate::{
@@ -21,6 +22,27 @@ use crate::{
 
 pub const TOAST_DURATION_MS: u16 = 4_000;
 const TICK_INTERVAL_MS: u64 = 250;
+
+actions!(
+    xmusic,
+    [
+        TogglePlayback,
+        NextTrack,
+        PreviousTrack,
+        ToggleMute,
+        ToggleLyrics,
+        ToggleQueue,
+        OpenSearch,
+        CreatePlaylist,
+        OpenSettings,
+        GoBack,
+        GoForward,
+        SeekForward,
+        SeekBackward,
+        CloseModal,
+        SubmitModal,
+    ]
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryFilter {
@@ -60,6 +82,10 @@ pub struct XMusicApp {
     pub create_filter: String,
     pub lyrics_translation: bool,
     pub lyrics_open: bool,
+    pub lyrics_follow: bool,
+    pub lyrics_last_active: usize,
+    pub seek_dragging: bool,
+    pub last_volume: f32,
     pub queue_open: bool,
     pub create_open: bool,
     pub add_to_playlist_for: Option<TrackId>,
@@ -80,6 +106,7 @@ pub struct XMusicApp {
 impl XMusicApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = AppState::demo();
+        let last_volume = state.playback.volume.max(0.5);
         let theme = Theme::from_id(state.library.settings.theme);
         let settings = &state.library.settings;
         let locale = settings
@@ -141,14 +168,14 @@ impl XMusicApp {
         let create_name_subscription = cx.observe(&create_name_input, |this, _input, cx| {
             if this.create_error.is_some() {
                 this.create_error = None;
-                cx.notify();
             }
+            cx.notify();
         });
         let create_desc_subscription = cx.observe(&create_desc_input, |this, _input, cx| {
             if this.create_error.is_some() {
                 this.create_error = None;
-                cx.notify();
             }
+            cx.notify();
         });
         let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             let width = f32::from(window.viewport_size().width);
@@ -186,6 +213,10 @@ impl XMusicApp {
             create_filter: String::new(),
             lyrics_translation: false,
             lyrics_open: !metrics.lyrics_as_drawer,
+            lyrics_follow: true,
+            lyrics_last_active: 0,
+            seek_dragging: false,
+            last_volume,
             queue_open: false,
             create_open: false,
             add_to_playlist_for: None,
@@ -366,11 +397,7 @@ impl XMusicApp {
     }
 
     pub fn format_time(&self, ms: u32) -> String {
-        if self.state.library.settings.use_24_hour_clock {
-            format_clock(ms)
-        } else {
-            x_music_i18n::format_clock_12h(ms)
-        }
+        format_media_duration(ms)
     }
 
     pub fn format_updated(&self, days: u16) -> String {
@@ -472,6 +499,68 @@ impl XMusicApp {
         self.set_volume(volume, cx);
     }
 
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if self.state.playback.volume > 0.0 {
+            self.last_volume = self.state.playback.volume;
+            self.set_volume(0.0, cx);
+        } else {
+            self.set_volume(self.last_volume, cx);
+        }
+    }
+
+    pub fn seek_relative_ms(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
+        let position = self.state.playback.position_ms as i64 + delta_ms;
+        self.seek_to_ms(position.clamp(0, u32::MAX as i64) as u32, cx);
+    }
+
+    /// Whether a text input owns keyboard focus. Global shortcuts must not
+    /// steal keys from the IME or from ordinary text editing.
+    pub fn keyboard_target_is_text(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.search_input.read(cx).is_focused(window)
+            || self.create_name_input.read(cx).is_focused(window)
+            || self.create_desc_input.read(cx).is_focused(window)
+            || self.create_filter_input.read(cx).is_focused(window)
+    }
+
+    /// True only while the focused text input is in an IME composition.
+    pub fn ime_is_composing(&self, window: &Window, cx: &Context<Self>) -> bool {
+        for input in [
+            &self.search_input,
+            &self.create_name_input,
+            &self.create_desc_input,
+            &self.create_filter_input,
+        ] {
+            let input = input.read(cx);
+            if input.is_focused(window) {
+                return input.is_composing();
+            }
+        }
+        false
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(Route::Search, cx);
+        self.search_input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub fn close_topmost_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.create_open {
+            self.close_create_playlist(cx);
+        } else if self.add_to_playlist_for.is_some() {
+            self.close_add_to_playlist(cx);
+        } else if self.queue_open {
+            self.toggle_queue(cx);
+        } else if self.metrics().lyrics_as_drawer && self.lyrics_open {
+            self.set_lyrics_open(false, cx);
+        }
+    }
+
+    pub fn submit_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.create_open {
+            self.submit_create_playlist(window, cx);
+        }
+    }
+
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
         let was_liked = self.state.library.track(id).map(|track| track.liked);
         self.state.toggle_like(id);
@@ -514,6 +603,25 @@ impl XMusicApp {
     pub fn toggle_lyrics_translation(&mut self, cx: &mut Context<Self>) {
         self.lyrics_translation = !self.lyrics_translation;
         cx.notify();
+    }
+
+    pub fn set_lyrics_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
+        self.lyrics_follow = follow;
+        if follow {
+            if let Some(track) = self.state.current_track() {
+                self.lyrics_last_active = track.active_lyric_index(self.state.playback.position_ms);
+            }
+            self.lyrics_scroll.scroll_to_item(self.lyrics_last_active);
+        }
+        cx.notify();
+    }
+
+    /// Seek to an absolute position in the current track.
+    pub fn seek_to_ms(&mut self, position_ms: u32, cx: &mut Context<Self>) {
+        let Some(duration_ms) = self.state.current_track().map(|track| track.duration_ms) else {
+            return;
+        };
+        self.seek_fraction(position_ms as f32 / duration_ms as f32, cx);
     }
 
     pub fn cycle_theme(&mut self, cx: &mut Context<Self>) {
@@ -564,22 +672,16 @@ impl XMusicApp {
         self.set_region(next, cx);
     }
 
+    /// Open the create-playlist dialog, keeping an unfinished draft intact.
+    ///
+    /// A draft is only discarded after a successful submission; closing with
+    /// Cancel and reopening must not lose the name, description, filter, or
+    /// selected tracks.
     pub fn open_create_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.create_open = true;
         self.queue_open = false;
         self.add_to_playlist_for = None;
         self.create_error = None;
-        self.selected_create_tracks.clear();
-        self.create_filter.clear();
-        self.create_name_input.update(cx, |input, cx| {
-            input.clear(window, cx);
-        });
-        self.create_desc_input.update(cx, |input, cx| {
-            input.clear(window, cx);
-        });
-        self.create_filter_input.update(cx, |input, cx| {
-            input.clear(window, cx);
-        });
         self.create_name_input.update(cx, |input, cx| {
             input.focus_and_select_all(window, cx);
         });
@@ -832,6 +934,77 @@ impl Render for XMusicApp {
             .text_color(theme.text)
             .font(theme.ui_font(400.0))
             .track_focus(&main_focus)
+            .key_context("xmusic")
+            .on_action(cx.listener(|app, _: &TogglePlayback, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.toggle_playback(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &NextTrack, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.next_track(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &PreviousTrack, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.previous_track(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ToggleMute, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.toggle_mute(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ToggleLyrics, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    let next = !app.lyrics_open;
+                    app.set_lyrics_open(next, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ToggleQueue, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.toggle_queue(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &OpenSearch, window, cx| {
+                app.focus_search(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &CreatePlaylist, window, cx| {
+                app.open_create_playlist(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &OpenSettings, _, cx| {
+                app.navigate(Route::Settings, cx);
+            }))
+            .on_action(cx.listener(|app, _: &GoBack, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.back(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &GoForward, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.forward(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &SeekForward, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.seek_relative_ms(5_000, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &SeekBackward, window, cx| {
+                if !app.keyboard_target_is_text(window, cx) {
+                    app.seek_relative_ms(-5_000, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &CloseModal, window, cx| {
+                if !app.ime_is_composing(window, cx) {
+                    app.close_topmost_overlay(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &SubmitModal, window, cx| {
+                if !app.ime_is_composing(window, cx) {
+                    app.submit_topmost_overlay(window, cx);
+                }
+            }))
             .child(components::titlebar::render(self, window, cx));
 
         let mut middle = div()

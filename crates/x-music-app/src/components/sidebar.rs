@@ -20,7 +20,7 @@ pub fn render(
     let context_playlist = app.state.playback.context_playlist.clone();
     let is_playing = app.is_playing();
 
-    let active_bg = theme.active_row_bg;
+    let active_bg = theme.active_row_bg();
     let hover_bg = theme.panel_hover;
     let active_press_bg = theme.panel_active;
     let accent = theme.accent;
@@ -151,7 +151,7 @@ pub fn render(
             icons::FOLDER,
         ));
 
-    let new_playlist_label = tr(locale, MessageKey::SidebarNewPlaylist);
+    let new_playlist_label = tr(locale, MessageKey::SidebarCreatePlaylist);
     let new_playlist_button = div()
         .id("sidebar-new-playlist")
         .flex()
@@ -167,13 +167,14 @@ pub fn render(
         .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)))
         .child(icons::icon(icons::PLUS, 14.5, muted));
 
-    let playlist_count = app.state.playlists.len();
+    let playlist_count = app.state.library.playlists.len();
     let playlists_scroll_id = "sidebar-playlists-scroll";
 
-    let mut playlist_children: Vec<Div> = Vec::new();
+    let mut playlist_children: Vec<Stateful<Div>> = Vec::new();
     if playlist_count == 0 {
         let hint = tr(locale, MessageKey::SidebarCreatePlaylistHint);
         let empty = div()
+            .id("sidebar-playlist-empty")
             .flex()
             .flex_col()
             .items_center()
@@ -201,7 +202,7 @@ pub fn render(
             );
         playlist_children.push(empty);
     } else {
-        for (index, playlist) in app.state.playlists.iter().enumerate() {
+        for (index, playlist) in app.state.library.playlists.iter().enumerate() {
             let playlist_id = playlist.id.clone();
             let playlist_name = playlist.name.clone();
             let track_count = playlist.track_ids.len();
@@ -216,17 +217,17 @@ pub fn render(
             let meta_color = if is_selected { muted } else { faint };
             let mut aria_parts = vec![playlist_name.clone(), count_label.clone()];
             if pinned {
-                aria_parts.push(pinned_label);
+                aria_parts.push(pinned_label.to_string());
             }
             if is_current && is_playing {
-                aria_parts.push(playing_label);
+                aria_parts.push(playing_label.to_string());
             }
             let item_aria = aria_parts.join(" / ");
 
             let cover_ids: Vec<_> = playlist
                 .track_ids
                 .iter()
-                .filter_map(|id| app.track(id).map(|track| track.cover))
+                .filter_map(|id| app.state.library.track(*id).map(|track| track.cover))
                 .take(4)
                 .collect();
             let collage = covers::playlist_collage(
@@ -325,7 +326,7 @@ pub fn render(
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .font(theme.ui_font(500.0))
                             .text_color(meta_color)
                             .child(count_label),
@@ -416,7 +417,7 @@ pub fn render(
                     .pb(px(6.0))
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(11.0))
                             .font(theme.ui_font(650.0))
                             .text_color(faint)
                             .child(tr(locale, MessageKey::SidebarPlaylists)),
@@ -426,12 +427,13 @@ pub fn render(
             .child(playlist_list)
     };
 
-    let total_count = app.state.tracks.len();
+    let total_count = app.state.library.tracks.len();
     let local_count = app
         .state
+        .library
         .tracks
         .iter()
-        .filter(|track| track.is_local)
+        .filter(|track| track.local)
         .count();
     let used_label = format_number(region, local_count as u64);
     let total_label = format_number(region, total_count as u64);
@@ -484,15 +486,15 @@ pub fn render(
                             .absolute()
                             .top(px(2.0))
                             .right(px(1.0))
-                            .min_w(px(14.0))
-                            .h(px(14.0))
+                            .min_w(px(16.0))
+                            .h(px(16.0))
                             .px(px(3.0))
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded_full()
                             .bg(accent)
-                            .text_size(px(8.5))
+                            .text_size(px(11.0))
                             .font(theme.mono_font(700.0))
                             .text_color(accent_ink)
                             .child(local_badge),
@@ -583,7 +585,7 @@ pub fn render(
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .font(theme.ui_font(500.0))
                                     .text_color(faint)
                                     .child(used_of),
@@ -615,7 +617,7 @@ pub fn render(
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(9.8))
+                            .text_size(px(11.0))
                             .font(theme.ui_font(500.0))
                             .text_color(faint)
                             .child(synced_label),
@@ -672,10 +674,4 @@ pub fn render(
         .child(nav)
         .child(playlist_section)
         .child(footer)
-}
-
-impl XMusicApp {
-    fn metrics(&self) -> &crate::responsive::ResponsiveMetrics {
-        &self.metrics
-    }
 }

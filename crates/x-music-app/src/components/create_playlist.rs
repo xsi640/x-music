@@ -1,8 +1,6 @@
 use gpui::{Context, Window, div, prelude::*, px};
 use x_music_core::{CoverId, Track};
-use x_music_i18n::{
-    MessageKey, format_number, format_total_duration, format_track_count, tr, trf,
-};
+use x_music_i18n::{MessageKey, format_number, format_total_duration, tr, trf};
 
 use crate::{
     app::XMusicApp,
@@ -301,9 +299,9 @@ pub fn render(
         );
 
     let details_column = div()
-        .w(px(left_width))
+        .when(compact, |el| el.w_full())
+        .when(!compact, |el| el.w(px(left_width)).h_full())
         .flex_none()
-        .h_full()
         .min_h(px(0.0))
         .flex()
         .flex_col()
@@ -649,10 +647,10 @@ pub fn render(
     };
 
     let right_column = div()
-        .flex_1()
+        .when(compact, |el| el.w_full())
+        .when(!compact, |el| el.flex_1().h_full())
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .h_full()
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -873,18 +871,32 @@ pub fn render(
         .shadow(theme.soft_shadow())
         .overflow_hidden()
         .child(header)
-        .child(
+        .child(if compact {
             div()
+                .id("create-playlist-body-compact")
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(16.0))
+                .px(px(body_pad))
+                .py(px(12.0))
+                .overflow_y_scroll()
+                .child(details_column)
+                .child(right_column)
+        } else {
+            div()
+                .id("create-playlist-body")
                 .flex_1()
                 .min_h(px(0.0))
                 .flex()
                 .gap(px(column_gap))
                 .px(px(body_pad))
-                .py(px(if compact { 12.0 } else { 15.0 }))
+                .py(px(15.0))
                 .overflow_hidden()
                 .child(details_column)
-                .child(right_column),
-        )
+                .child(right_column)
+        })
         .children(error_banner)
         .child(footer);
 

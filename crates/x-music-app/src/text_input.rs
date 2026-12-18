@@ -58,6 +58,14 @@ pub struct TextInput {
 }
 
 impl TextInput {
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus_handle.is_focused(window)
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
     pub fn new(
         placeholder: impl Into<SharedString>,
         style: InputStyle,
@@ -103,6 +111,12 @@ impl TextInput {
 
     pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.set_value("", window, cx);
+    }
+
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
     }
 
     pub fn focus_and_select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {

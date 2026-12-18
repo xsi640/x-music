@@ -1,4 +1,7 @@
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div, prelude::*,
+    px, relative,
+};
 use x_music_i18n::{MessageKey, format_number, tr};
 
 use crate::{
@@ -7,7 +10,24 @@ use crate::{
     covers, icons,
 };
 
-const SEEK_SEGMENTS: usize = 24;
+/// Map a window-space x coordinate to a seek fraction.
+///
+/// GPUI 0.3 does not expose an element's hitbox bounds to mouse listeners, so
+/// this mirrors the dock's deterministic geometry: fixed side widths plus the
+/// progress row's 40px time labels and gaps.
+fn seek_fraction_from_window_x(app: &XMusicApp, x: f32) -> f32 {
+    let compact = app.is_compact();
+    let pad = if compact { 12.0 } else { 18.0 };
+    let left_width = if compact { 210.0 } else { 270.0 };
+    let center_pad = if compact { 10.0 } else { 24.0 };
+    let right_width = if compact { 180.0 } else { 198.0 };
+    let start = pad + left_width + center_pad + 49.0;
+    let end = app.width - pad - right_width - center_pad - 49.0;
+    if end <= start {
+        return 0.0;
+    }
+    ((x - start) / (end - start)).clamp(0.0, 1.0)
+}
 
 /// Bottom playback dock with transport, seek bar, volume, and panel toggles.
 pub fn render(
@@ -199,7 +219,7 @@ pub fn render(
             .child(
                 div()
                     .truncate()
-                    .text_size(px(10.5))
+                    .text_size(px(11.0))
                     .text_color(theme.text_faint)
                     .child(repeat_label),
             );
@@ -216,25 +236,55 @@ pub fn render(
         .child(next_button)
         .child(repeat_button);
 
-    let mut seek_segments = Vec::with_capacity(SEEK_SEGMENTS);
-    for index in 0..SEEK_SEGMENTS {
-        let filled = (index as f32 + 0.5) / SEEK_SEGMENTS as f32 <= progress;
-        let fraction = (index as f32 + 0.5) / SEEK_SEGMENTS as f32;
-        let id = format!("dock-seek-{index}");
-        let segment = div()
-            .id(id)
-            .flex_1()
-            .h(px(4.0))
-            .rounded_full()
-            .bg(if filled {
-                theme.accent
-            } else {
-                theme.border_strong
-            })
-            .cursor_pointer()
-            .hover(move |style| style.bg(theme.accent_2))
-            .on_click(cx.listener(move |app, _, _, cx| app.seek_fraction(fraction, cx)));
-        seek_segments.push(segment);
+    let mut seek_track = div()
+        .id("dock-seek-track")
+        .relative()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(6.0))
+        .rounded_full()
+        .bg(theme.border_strong)
+        .cursor_pointer()
+        .child(
+            div()
+                .h_full()
+                .w(relative(progress))
+                .rounded_full()
+                .bg(theme.accent),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(relative(progress))
+                .ml(px(-5.0))
+                .top(px(-2.0))
+                .size(px(10.0))
+                .rounded_full()
+                .bg(theme.accent)
+                .border_1()
+                .border_color(theme.panel_solid),
+        );
+    if has_track {
+        seek_track = seek_track
+            .on_mouse_down(MouseButton::Left, cx.listener(|app, event: &MouseDownEvent, _, cx| {
+                app.seek_dragging = true;
+                let fraction = seek_fraction_from_window_x(app, f32::from(event.position.x));
+                app.seek_fraction(fraction, cx);
+            }))
+            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
+                if app.seek_dragging && event.pressed_button == Some(MouseButton::Left) {
+                    let fraction = seek_fraction_from_window_x(app, f32::from(event.position.x));
+                    app.seek_fraction(fraction, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, cx| {
+                app.seek_dragging = false;
+                cx.notify();
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, cx| {
+                app.seek_dragging = false;
+                cx.notify();
+            }));
     }
 
     let progress_row = div()
@@ -247,7 +297,7 @@ pub fn render(
             div()
                 .flex_none()
                 .w(px(40.0))
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(theme.text_faint)
                 .child(elapsed),
@@ -259,7 +309,7 @@ pub fn render(
                 .flex()
                 .items_center()
                 .gap(px(2.0))
-                .children(seek_segments),
+                .child(seek_track),
         )
         .child(
             div()
@@ -267,7 +317,7 @@ pub fn render(
                 .w(px(40.0))
                 .flex()
                 .justify_end()
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(theme.text_faint)
                 .child(total),
@@ -306,7 +356,7 @@ pub fn render(
                 .justify_center()
                 .gap(px(4.0))
                 .w(px(if compact { 44.0 } else { 54.0 }))
-                .text_size(px(10.0))
+                .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(theme.text_muted)
                 .child(icons::icon(icons::VOLUME, 14.0, theme.text_faint))

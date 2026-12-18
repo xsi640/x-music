@@ -24,14 +24,14 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 4. 对应视觉稿：`design/index.html` 的 `#aurora-now`、`#aurora-search`、`#neon-playlist`、`#vinyl-library`、`#editorial-create`，以及 `design/previews/`、`design/research/players/`。
 5. 再读要改的源码与调用方。
 
-**交接基线（2026-12-18，提交 `89e774c`）：**
+**交接基线（2026-12-18，HEAD `dfe5bd0` + 本轮未提交改动）：**
 
-- `x-music-app` **当前无法编译**：`cargo check --workspace` 报 14 个错误（`titlebar.rs` 2 个、`sidebar.rs` 12 个）与 1 个警告；细节和正确修法记录在 `TASK.md` 第 7 节。修复后请同步更新这里与 `TASK.md`，不要保留过期结论。
-- `x-music-core` 的 7 个测试与 `x-music-i18n` 的 6 个测试通过；这不代表界面可用。
-- 当前只是 **GPUI 骨架 + 演示数据 UI**：`AppState::demo()` 提供 10 首演示曲目、6 个演示歌单；播放是 250ms 定时推进的模拟状态。**没有真实音频解码/输出、本地文件扫描、磁盘持久化、在线搜索或流媒体。**
-- 页面模块虽然已有较多实现，但整包尚未编译/运行验收；`lyrics_panel.rs`、`player_dock.rs` 仍是旧版。GUI 还没有做过真实启动、截图、主题/语言/尺寸/高 DPI 验收。
-- 用户已明确暂停开发并完成交接；除非用户重新明确说继续，不要擅自恢复 worker、开启新功能或推进路线图。当前只做用户点名的工作。
-- 修复已知编译阻塞优先于添加新功能；不要用删功能、注释测试或把错误藏进空实现来“变绿”。
+- `x-music-app` 的 14 个编译错误与 1 个警告已全部修复；`cargo check --workspace`、`cargo test --workspace`（17 个测试）通过，Windows 上 `cargo run -p x-music-app` 实际启动无 panic。残余警告为 dead-code/noop，不影响构建。
+- 本轮已补：真实 12/24 小时与媒体时长拆分、歌单草稿保留与实时通知、全项目 ≥11px 功能文字、Compact 创建歌单单列、歌词点击 seek/跟随滚动/音质 footer、平滑可拖动进度条、全局快捷键与 IME 保护。细节见 `TASK.md` 第 7 节。
+- 当前仍是 **演示数据 UI**：`AppState::demo()` 提供 10 首演示曲目、6 个演示歌单；播放是 250ms 定时推进的模拟状态。**没有真实音频解码/输出、本地文件扫描、磁盘持久化、在线搜索或流媒体。**
+- GUI 已能启动，但**没有截图级视觉验收**：四主题 × 双语 × 三断点、字体回退、高 DPI、拖动/滚动/快捷键实际行为均未人工确认。
+- 用户已明确要求继续完成 `TASK.md` 未竟任务；改动尚未提交，除非用户明确要求，不要 commit/push。
+- 不要用删功能、注释测试或把错误藏进空实现来“变绿”。
 
 ## 3. 用户协作方式
 
@@ -117,8 +117,8 @@ cargo run -p x-music-app
 ```
 
 - 验证顺序：先针对改动 crate/单测，再整个 workspace；任何 worker 的局部检查结果都要由主 Agent 检查 diff 并复跑全量 `cargo check --workspace` 后采信。
-- 当前基线：`x-music-app` 仍有 14 个编译错误 + 1 个警告（详见 `TASK.md` 第 7 节），因此 `cargo check --workspace` / `cargo test --workspace` 预期失败；`x-music-core` 7 个测试与 `x-music-i18n` 6 个测试通过。修复后立即更新基线。
-- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词和播放条状态。当前 GUI 从未完成真实启动截图验收。
+- 当前基线：`cargo check --workspace`、`cargo test --workspace` 全绿；测试为 `x-music-core` 7 个、`x-music-i18n` 8 个、`x-music-app` 2 个。`cargo fmt --all -- --check` 仍失败（基线源码未格式化，本轮未做全仓重排）。
+- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词和播放条状态。当前 GUI 已启动但从未完成截图级视觉验收。
 - 不要编造验证结果；若因编译阻塞或环境限制没运行某项验证，明确写出“未验证”。
 
 ## 10. Git 与交接工作流
