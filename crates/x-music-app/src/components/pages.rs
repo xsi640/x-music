@@ -1,0 +1,1753 @@
+use gpui::{
+    AnyElement, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+};
+use x_music_core::{AudioFormat, CoverId, Playlist, PlaylistId, PlaylistKind, Route, Track};
+use x_music_i18n::{
+    MessageKey, format_number, format_track_count, format_total_duration, tr, trf,
+};
+
+use crate::{
+    app::{LibraryFilter, XMusicApp},
+    components::{discover, playlist_page, search_page, settings},
+    covers, icons,
+    theme::Theme,
+};
+
+/// Route dispatcher for the main content column. The root shell owns vertical
+/// scrolling, so pages must return a plain column without another root scroll.
+pub fn render(
+    app: &mut XMusicApp,
+    window: &mut Window,
+    cx: &mut Context<XMusicApp>,
+) -> impl IntoElement {
+    let route = app.state.route;
+    let page: AnyElement = match route {
+        Route::Discover => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(discover::render(app, window, cx))
+            .into_any_element(),
+        Route::Search => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(search_page::render(app, window, cx))
+            .into_any_element(),
+        Route::Playlist => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(playlist_page::render(app, window, cx))
+            .into_any_element(),
+        Route::Library => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(render_library(app, cx))
+            .into_any_element(),
+        Route::Recent => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(render_collection(
+                app,
+                cx,
+                "recent",
+                MessageKey::RecentTitle,
+                MessageKey::RecentSubtitle,
+                MessageKey::NavRecent,
+                icons::CLOCK,
+                Collection::Recent,
+            ))
+            .into_any_element(),
+        Route::Favorites => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(render_collection(
+                app,
+                cx,
+                "favorites",
+                MessageKey::FavoritesTitle,
+                MessageKey::FavoritesSubtitle,
+                MessageKey::NavFavorites,
+                icons::HEART_FILLED,
+                Collection::Favorites,
+            ))
+            .into_any_element(),
+        Route::Local => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(render_local(app, cx))
+            .into_any_element(),
+        Route::Settings => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(settings::render(app, window, cx))
+            .into_any_element(),
+    };
+
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .child(page)
+}
+
+pub(crate) fn content_width(app: &XMusicApp) -> f32 {
+    let metrics = app.metrics();
+    let inline_lyrics = if !metrics.lyrics_as_drawer && app.lyrics_open {
+        metrics.lyrics_width
+    } else {
+        0.0
+    };
+    (app.width - metrics.sidebar_width - inline_lyrics - metrics.horizontal_padding * 2.0)
+        .max(0.0)
+}
+
+pub(crate) fn playlist_cover_ids(app: &XMusicApp, playlist: &Playlist) -> Vec<CoverId> {
+    let mut covers = Vec::with_capacity(4);
+    for track_id in &playlist.track_ids {
+        if let Some(cover) = app.state.library.track(*track_id).map(|track| track.cover)
+            && !covers.contains(&cover)
+        {
+            covers.push(cover);
+            if covers.len() == 4 {
+                break;
+            }
+        }
+    }
+    covers
+}
+
+pub(crate) fn themed_collage(
+    theme: &Theme,
+    cover_ids: &[CoverId],
+    size: f32,
+    radius: f32,
+    gap: f32,
+) -> Div {
+    let mut distinct = Vec::with_capacity(4);
+    for cover_id in cover_ids {
+        if !distinct.contains(cover_id) {
+            distinct.push(*cover_id);
+            if distinct.len() == 4 {
+                break;
+            }
+        }
+    }
+
+    let base = div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(size))
+        .h(px(size))
+        .rounded(px(radius))
+        .overflow_hidden()
+        .bg(theme.panel_strong)
+        .border_1()
+        .border_color(theme.border);
+
+    if distinct.is_empty() {
+        let icon_size = (size * 0.26).clamp(22.0, 46.0);
+        return base
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icons::icon(icons::DISC, icon_size, theme.text_faint));
+    }
+
+    if distinct.len() == 1 {
+        return base.child(covers::cover(distinct[0], size, 0.0));
+    }
+
+    let cell = ((size - gap) / 2.0).max(1.0);
+    let positions = [
+        (0.0, 0.0),
+        (cell + gap, 0.0),
+        (0.0, cell + gap),
+        (cell + gap, cell + gap),
+    ];
+    let mut cells: [Option<CoverId>; 4] = [None; 4];
+    match distinct.len() {
+        2 => {
+            cells[0] = Some(distinct[0]);
+            cells[3] = Some(distinct[1]);
+        }
+        3 => {
+            cells[0] = Some(distinct[0]);
+            cells[1] = Some(distinct[1]);
+            cells[2] = Some(distinct[2]);
+        }
+        _ => {
+            for (slot, cover_id) in cells.iter_mut().zip(distinct.iter()) {
+                *slot = Some(*cover_id);
+            }
+        }
+    }
+
+    let mut collage = base;
+    for (index, cell_cover) in cells.into_iter().enumerate() {
+        let (left, top) = positions[index];
+        let tile = if let Some(cover_id) = cell_cover {
+            covers::cover(cover_id, cell, 0.0)
+        } else {
+            let icon_size = (cell * 0.42).clamp(16.0, 42.0);
+            div()
+                .relative()
+                .w(px(cell))
+                .h(px(cell))
+                .overflow_hidden()
+                .bg(theme.panel_strong)
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-cell * 0.2))
+                        .bottom(px(-cell * 0.2))
+                        .size(px(cell * 0.72))
+                        .rounded_full()
+                        .bg(theme.accent_soft),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px((cell - icon_size) / 2.0))
+                        .top(px((cell - icon_size) / 2.0))
+                        .child(icons::icon(icons::DISC, icon_size, theme.text_faint)),
+                )
+        };
+        collage = collage.child(
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .child(tile),
+        );
+    }
+    collage
+}
+
+pub(crate) fn meta_dot(theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .size(px(3.0))
+        .rounded_full()
+        .bg(theme.text_faint)
+}
+
+pub(crate) fn primary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_data: Option<&'static [u8]>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = theme.accent_2;
+    let active_bg = theme.accent;
+    let ink = theme.accent_ink;
+    let border = theme.accent_border;
+    let radius = theme.radius_md;
+    let font = theme.ui_font(600.0);
+    let shadow = theme.accent_shadow();
+    let mut button = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .h(px(40.0))
+        .px(px(17.0))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(theme.accent)
+        .shadow(shadow)
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font(font)
+        .text_color(ink)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(hover_bg))
+        .active(move |style| style.bg(active_bg));
+    if let Some(icon_data) = icon_data {
+        button = button.child(icons::icon(icon_data, 15.0, ink));
+    }
+    button.child(label.into())
+}
+
+pub(crate) fn secondary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_data: Option<&'static [u8]>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = theme.panel_hover;
+    let active_bg = theme.panel_active;
+    let color = theme.text;
+    let border = theme.border;
+    let hover_border = theme.border_strong;
+    let radius = theme.radius_md;
+    let font = theme.ui_font(600.0);
+    let mut button = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .h(px(40.0))
+        .px(px(15.0))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(theme.panel)
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font(font)
+        .text_color(color)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .active(move |style| style.bg(active_bg));
+    if let Some(icon_data) = icon_data {
+        button = button.child(icons::icon(icon_data, 15.0, color));
+    }
+    button.child(label.into())
+}
+
+pub(crate) fn quiet_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_data: Option<&'static [u8]>,
+    trailing_icon: Option<&'static [u8]>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = theme.panel_hover;
+    let active_bg = theme.panel_active;
+    let muted = theme.text_muted;
+    let strong = theme.text;
+    let radius = theme.radius_sm;
+    let font = theme.ui_font(550.0);
+    let mut button = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(32.0))
+        .px(px(10.0))
+        .rounded(px(radius))
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font(font)
+        .text_color(muted)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(hover_bg).text_color(strong))
+        .active(move |style| style.bg(active_bg));
+    if let Some(icon_data) = icon_data {
+        button = button.child(icons::icon(icon_data, 14.0, muted));
+    }
+    button = button.child(label.into());
+    if let Some(icon_data) = trailing_icon {
+        button = button.child(icons::icon(icon_data, 13.0, muted));
+    }
+    button
+}
+
+pub(crate) fn icon_square(
+    id: impl Into<ElementId>,
+    icon_data: &'static [u8],
+    icon_size: f32,
+    active: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = theme.panel_hover;
+    let active_bg = theme.panel_active;
+    let bg = if active {
+        theme.accent_soft
+    } else {
+        theme.panel.opacity(0.0)
+    };
+    let border = if active {
+        theme.accent_border
+    } else {
+        theme.border.opacity(0.0)
+    };
+    let color = if active { theme.accent } else { theme.text_muted };
+    let radius = theme.radius_sm;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(34.0))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .active(move |style| style.bg(active_bg))
+        .child(icons::icon(icon_data, icon_size, color))
+}
+
+pub(crate) fn filter_pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: Option<String>,
+    selected: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = if selected {
+        theme.accent_soft
+    } else {
+        theme.panel_hover
+    };
+    let active_bg = theme.panel_active;
+    let bg = if selected { theme.accent_soft } else { theme.panel };
+    let border = if selected {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let color = if selected { theme.accent } else { theme.text_muted };
+    let count_color = if selected { theme.accent } else { theme.text_faint };
+    let radius = theme.radius_md;
+    let font = theme.ui_font(600.0);
+    let mono = theme.mono_font(500.0);
+    let mut pill = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(7.0))
+        .h(px(36.0))
+        .px(px(13.0))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font(font)
+        .text_color(color)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(hover_bg))
+        .active(move |style| style.bg(active_bg));
+    if selected {
+        pill = pill.child(icons::icon(icons::CHECK, 12.0, color));
+    }
+    pill = pill.child(label.into());
+    if let Some(count) = count {
+        pill = pill.child(
+            div()
+                .text_size(px(11.0))
+                .font(mono)
+                .text_color(count_color)
+                .child(count),
+        );
+    }
+    pill
+}
+
+pub(crate) fn pill_badge(
+    label: impl Into<SharedString>,
+    accent: bool,
+    icon_data: Option<&'static [u8]>,
+    theme: &Theme,
+) -> Div {
+    let bg = if accent {
+        theme.accent_soft
+    } else {
+        theme.panel
+    };
+    let border = if accent {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let color = if accent {
+        theme.accent
+    } else {
+        theme.text_muted
+    };
+    let font = theme.ui_font(600.0);
+    let radius = theme.radius_sm;
+    let mut badge = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.0))
+        .h(px(26.0))
+        .px(px(9.0))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_size(px(11.0))
+        .font(font)
+        .text_color(color)
+        .whitespace_nowrap();
+    if let Some(icon_data) = icon_data {
+        badge = badge.child(icons::icon(icon_data, 12.0, color));
+    }
+    badge.child(label.into())
+}
+
+pub(crate) fn page_heading(
+    theme: &Theme,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    title_size: f32,
+) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(240.0))
+        .flex_col()
+        .gap(px(7.0))
+        .child(
+            div()
+                .text_size(px(title_size))
+                .line_height(px(title_size * 1.12))
+                .font(theme.display_font(700.0))
+                .text_color(theme.text)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .max_w(px(640.0))
+                .text_size(px(13.0))
+                .line_height(px(20.0))
+                .text_color(theme.text_muted)
+                .child(subtitle.into()),
+        )
+}
+
+pub(crate) fn section_heading(
+    theme: &Theme,
+    title: impl Into<SharedString>,
+    meta: Option<String>,
+) -> Div {
+    let mut row = div()
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(12.0))
+        .child(
+            div()
+                .text_size(px(18.0))
+                .line_height(px(24.0))
+                .font(theme.ui_font(650.0))
+                .text_color(theme.text)
+                .child(title.into()),
+        );
+    if let Some(meta) = meta {
+        row = row.child(
+            div()
+                .text_size(px(11.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_faint)
+                .child(meta),
+        );
+    }
+    row
+}
+
+pub(crate) fn empty_panel(
+    theme: &Theme,
+    icon_data: &'static [u8],
+    title: Option<String>,
+    body: String,
+) -> Div {
+    let mut panel = div()
+        .w_full()
+        .min_h(px(236.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .px(px(28.0))
+        .py(px(34.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .text_center()
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(52.0))
+                .rounded(px(theme.radius_lg))
+                .border_1()
+                .border_color(theme.accent_border)
+                .bg(theme.accent_soft)
+                .child(icons::icon(icon_data, 22.0, theme.accent)),
+        );
+    if let Some(title) = title {
+        panel = panel.child(
+            div()
+                .text_size(px(19.0))
+                .line_height(px(25.0))
+                .font(theme.display_font(650.0))
+                .text_color(theme.text)
+                .child(title),
+        );
+    }
+    panel.child(
+        div()
+            .max_w(px(460.0))
+            .text_size(px(12.5))
+            .line_height(px(20.0))
+            .text_color(theme.text_muted)
+            .child(body),
+    )
+}
+
+pub(crate) fn playlist_grid_columns(content_w: f32) -> usize {
+    if content_w >= 1000.0 {
+        4
+    } else if content_w >= 700.0 {
+        3
+    } else if content_w >= 400.0 {
+        2
+    } else {
+        1
+    }
+}
+
+pub(crate) fn playlist_card(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    playlist: &Playlist,
+    id_prefix: &'static str,
+    card_w: f32,
+) -> Stateful<Div> {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let playlist_id = playlist.id.clone();
+    let name = playlist.name.clone();
+    let description = playlist.description.trim().to_owned();
+    let kind = playlist.kind;
+    let curator = playlist.curator.trim().to_owned();
+    let track_count = playlist.track_ids.len();
+    let duration = app.format_playlist_duration(playlist);
+    let updated = app.format_updated(playlist.updated_days_ago);
+    let cover_ids = playlist_cover_ids(app, playlist);
+    let pinned = playlist.pinned;
+    let liked = playlist.liked;
+    let card_id = format!("{id_prefix}-{}", playlist.id.0);
+    let cover_id = format!("{card_id}-cover");
+    let info_id = format!("{card_id}-info");
+    let play_id = format!("{card_id}-play");
+    let cover_size = (card_w - 20.0).max(120.0);
+    let hover_bg = theme.panel_hover;
+    let hover_border = theme.border_strong;
+    let play_hover = theme.accent_2;
+    let play_active = theme.accent;
+    let ink = theme.accent_ink;
+    let border_hover_color = theme.accent_border;
+    let accent_shadow = theme.accent_shadow();
+
+    let curator_line = if curator.is_empty() {
+        match kind {
+            PlaylistKind::User => tr(locale, MessageKey::CommonYou).to_owned(),
+            PlaylistKind::Curated => tr(locale, MessageKey::CommonCurated).to_owned(),
+        }
+    } else {
+        match kind {
+            PlaylistKind::User => {
+                trf(locale, MessageKey::PlaylistCreatedBy, &[("name", &curator)])
+            }
+            PlaylistKind::Curated => {
+                trf(locale, MessageKey::PlaylistCuratedBy, &[("name", &curator)])
+            }
+        }
+    };
+
+    let mut overlay_badges = div()
+        .absolute()
+        .left(px(8.0))
+        .top(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(6.0));
+    if pinned {
+        overlay_badges = overlay_badges.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .h(px(25.0))
+                .px(px(8.0))
+                .rounded(px(theme.radius_sm))
+                .border_1()
+                .border_color(theme.border_strong)
+                .bg(theme.panel_solid)
+                .text_size(px(11.0))
+                .font(theme.ui_font(600.0))
+                .text_color(theme.text)
+                .child(icons::icon(icons::STAR, 11.0, theme.accent))
+                .child(tr(locale, MessageKey::PlaylistPinned)),
+        );
+    }
+    if liked {
+        overlay_badges = overlay_badges.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(25.0))
+                .rounded(px(theme.radius_sm))
+                .border_1()
+                .border_color(theme.border_strong)
+                .bg(theme.panel_solid)
+                .child(icons::icon(icons::HEART_FILLED, 12.0, theme.accent)),
+        );
+    }
+
+    let mut cover_wrap = div()
+        .relative()
+        .w_full()
+        .flex_none()
+        .child(
+            div()
+                .id(cover_id)
+                .w_full()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.open_playlist(playlist_id.clone(), cx)
+                }))
+                .child(themed_collage(
+                    &theme,
+                    &cover_ids,
+                    cover_size,
+                    theme.radius_lg,
+                    2.0,
+                )),
+        );
+    if pinned || liked {
+        cover_wrap = cover_wrap.child(overlay_badges);
+    }
+    if track_count > 0 {
+        let play_playlist_id = playlist.id.clone();
+        cover_wrap = cover_wrap.child(
+            div()
+                .id(play_id)
+                .absolute()
+                .right(px(8.0))
+                .bottom(px(8.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(36.0))
+                .rounded(px(theme.radius_md))
+                .border_1()
+                .border_color(border_hover_color)
+                .bg(theme.accent)
+                .shadow(accent_shadow)
+                .cursor_pointer()
+                .hover(move |style| style.bg(play_hover))
+                .active(move |style| style.bg(play_active))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.play_playlist(play_playlist_id.clone(), 0, cx)
+                }))
+                .child(icons::icon(icons::PLAY, 14.0, ink)),
+        );
+    }
+
+    let info_playlist_id = playlist.id.clone();
+    let mut top_info = div()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(11.0))
+                .font(theme.ui_font(550.0))
+                .text_color(theme.text_faint)
+                .child(curator_line),
+        )
+        .child(
+            div()
+                .line_clamp(2)
+                .min_h(px(40.0))
+                .text_size(px(15.0))
+                .line_height(px(20.0))
+                .font(theme.ui_font(620.0))
+                .text_color(theme.text)
+                .child(name),
+        );
+    if !description.is_empty() {
+        top_info = top_info.child(
+            div()
+                .line_clamp(2)
+                .text_size(px(11.5))
+                .line_height(px(17.0))
+                .text_color(theme.text_muted)
+                .child(description),
+        );
+    }
+
+    let meta = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_muted)
+                .child(format_track_count(locale, track_count)),
+        )
+        .child(meta_dot(&theme))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font(theme.ui_font(500.0))
+                .text_color(theme.text_muted)
+                .child(duration),
+        )
+        .child(meta_dot(&theme))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font(theme.ui_font(500.0))
+                .text_color(theme.text_faint)
+                .child(updated),
+        );
+
+    div()
+        .id(card_id)
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap(px(12.0))
+        .w(px(card_w))
+        .p(px(10.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .child(cover_wrap)
+        .child(
+            div()
+                .id(info_id)
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(132.0))
+                .flex_col()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.open_playlist(info_playlist_id.clone(), cx)
+                }))
+                .child(top_info)
+                .child(meta),
+        )
+}
+
+pub(crate) fn playlist_grid(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    playlists: &[Playlist],
+    id_prefix: &'static str,
+    content_w: f32,
+) -> Div {
+    if playlists.is_empty() {
+        return div().w_full();
+    }
+    let columns = playlist_grid_columns(content_w);
+    let gap = if columns >= 3 { 14.0 } else { 12.0 };
+    let card_width = ((content_w - gap * (columns as f32 - 1.0) - 1.0) / columns as f32).max(120.0);
+    let mut rows = Vec::new();
+    for chunk in playlists.chunks(columns) {
+        let mut row = div().w_full().flex().gap(px(gap));
+        for playlist in chunk {
+            row = row.child(playlist_card(app, cx, playlist, id_prefix, card_width));
+        }
+        rows.push(row);
+    }
+    div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(gap)).children(rows)
+}
+
+#[derive(Clone)]
+pub(crate) enum TrackPlayContext {
+    Standalone,
+    Playlist(PlaylistId),
+}
+
+pub(crate) fn track_table(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    list_id: &'static str,
+    tracks: &[Track],
+    context: TrackPlayContext,
+    content_w: f32,
+) -> Div {
+    if tracks.is_empty() {
+        return div().w_full();
+    }
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let region = app.region();
+    let is_playing = app.is_playing();
+    let active_id = app.active_track_id();
+    let show_album = content_w >= 730.0;
+    let show_quality = content_w >= 840.0;
+    let album_width = (content_w * 0.17).clamp(112.0, 158.0);
+    let row_hover = theme.panel_hover;
+    let row_active = theme.panel_active;
+    let cover_radius = theme.radius_sm;
+    let row_text_font = theme.ui_font(580.0);
+    let row_active_font = theme.ui_font(620.0);
+    let row_subtitle_font = theme.ui_font(450.0);
+    let mono_font = theme.mono_font(500.0);
+    let chip_font = theme.mono_font(600.0);
+    let duration_font = theme.mono_font(500.0);
+
+    let mut table = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .overflow_hidden();
+
+    for (index, track) in tracks.iter().enumerate() {
+        if index > 0 {
+            table = table.child(div().h(px(1.0)).mx(px(10.0)).bg(theme.divider));
+        }
+
+        let active = active_id == Some(track.id);
+        let liked = track.liked;
+        let track_id = track.id;
+        let row_id = format!("{list_id}-row-{}", track.id.0);
+        let play_id = format!("{row_id}-play");
+        let like_id = format!("{row_id}-like");
+        let add_id = format!("{row_id}-add");
+        let play_context = context.clone();
+        let subtitle = if show_album || track.album.trim().is_empty() {
+            track.artist.clone()
+        } else {
+            format!("{} · {}", track.artist, track.album)
+        };
+
+        let index_marker = if active {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icons::icon(
+                    if is_playing { icons::PAUSE } else { icons::PLAY },
+                    12.0,
+                    theme.accent,
+                ))
+        } else {
+            div()
+                .text_size(px(11.0))
+                .font(mono_font.clone())
+                .text_color(theme.text_faint)
+                .child(format_number(region, (index + 1) as u64))
+        };
+
+        let mut play_area = div()
+            .id(play_id)
+            .flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .items_center()
+            .gap(px(10.0))
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if app.is_track_active(track_id) {
+                    app.toggle_playback(cx);
+                } else {
+                    match &play_context {
+                        TrackPlayContext::Standalone => app.play_track(track_id, cx),
+                        TrackPlayContext::Playlist(playlist_id) => {
+                            app.play_playlist(playlist_id.clone(), index, cx)
+                        }
+                    }
+                }
+            }))
+            .child(
+                div()
+                    .w(px(26.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(index_marker),
+            )
+            .child(covers::cover(track.cover, 40.0, cover_radius))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .line_height(px(18.0))
+                            .font(if active {
+                                row_active_font.clone()
+                            } else {
+                                row_text_font.clone()
+                            })
+                            .text_color(if active { theme.accent } else { theme.text })
+                            .child(track.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .line_height(px(16.0))
+                            .font(row_subtitle_font.clone())
+                            .text_color(theme.text_muted)
+                            .child(subtitle),
+                    ),
+            );
+
+        if show_album {
+            play_area = play_area.child(
+                div()
+                    .w(px(album_width))
+                    .flex_none()
+                    .truncate()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child(track.album.clone()),
+            );
+        }
+
+        if show_quality {
+            let hi_res = XMusicApp::is_hi_res(track);
+            let chip_border = if hi_res {
+                theme.accent_border
+            } else {
+                theme.border
+            };
+            let chip_bg = if hi_res {
+                theme.accent_soft
+            } else {
+                theme.panel_strong
+            };
+            let chip_color = if hi_res {
+                theme.accent
+            } else {
+                theme.text_muted
+            };
+            play_area = play_area.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(theme.radius_sm))
+                    .border_1()
+                    .border_color(chip_border)
+                    .bg(chip_bg)
+                    .text_size(px(11.0))
+                    .font(chip_font.clone())
+                    .text_color(chip_color)
+                    .child(track.format.label()),
+            );
+        }
+
+        play_area = play_area.child(
+            div()
+                .w(px(52.0))
+                .flex_none()
+                .flex()
+                .justify_end()
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font(duration_font.clone())
+                        .text_color(theme.text_muted)
+                        .child(app.format_time(track.duration_ms)),
+                ),
+        );
+
+        let like_button = icon_square(
+            like_id,
+            if liked {
+                icons::HEART_FILLED
+            } else {
+                icons::HEART
+            },
+            15.0,
+            liked,
+            &theme,
+        )
+        .on_click(cx.listener(move |app, _, _, cx| app.toggle_like(track_id, cx)));
+
+        let add_button = icon_square(add_id, icons::PLUS, 15.0, false, &theme)
+            .on_click(cx.listener(move |app, _, _, cx| app.open_add_to_playlist(track_id, cx)));
+
+        let mut row = div()
+            .id(row_id)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(56.0))
+            .pl(px(7.0))
+            .pr(px(7.0))
+            .rounded(px(theme.radius_md))
+            .hover(move |style| style.bg(row_hover))
+            .when(active, |el| el.bg(theme.active_row_bg()))
+            .when(active, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(12.0))
+                        .bottom(px(12.0))
+                        .w(px(2.5))
+                        .rounded_full()
+                        .bg(theme.accent),
+                )
+            })
+            .child(play_area)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(like_button)
+                    .child(add_button),
+            );
+        if active {
+            row = row.active(move |style| style.bg(row_active));
+        }
+        table = table.child(row);
+    }
+
+    let _ = locale;
+    table
+}
+
+#[derive(Clone, Copy)]
+enum Collection {
+    Recent,
+    Favorites,
+}
+
+fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let region = app.region();
+    let metrics = app.metrics();
+    let content_w = content_width(app);
+    let active_filter = app.library_filter;
+    let total_count = app.state.library.tracks.len();
+    let downloaded_count = app
+        .state
+        .library
+        .tracks
+        .iter()
+        .filter(|track| track.local)
+        .count();
+    let hi_res_count = app
+        .state
+        .library
+        .tracks
+        .iter()
+        .filter(|track| XMusicApp::is_hi_res(track))
+        .count();
+    let tracks: Vec<Track> = app
+        .filtered_library_tracks()
+        .into_iter()
+        .cloned()
+        .collect();
+
+    let header = div()
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(18.0))
+        .flex_wrap()
+        .child(page_heading(
+            &theme,
+            tr(locale, MessageKey::LibraryTitle).to_owned(),
+            tr(locale, MessageKey::LibrarySubtitle).to_owned(),
+            if metrics.breakpoint == crate::responsive::Breakpoint::Wide {
+                34.0
+            } else {
+                30.0
+            },
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .flex_wrap()
+                .child(pill_badge(
+                    tr(locale, MessageKey::CommonDemoMode),
+                    false,
+                    None,
+                    &theme,
+                ))
+                .child(
+                    secondary_button(
+                        "library-import-folder",
+                        tr(locale, MessageKey::LibraryImportFolder),
+                        Some(icons::FOLDER),
+                        &theme,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.notify_key(MessageKey::ToastDemoNotice, cx)
+                    })),
+                ),
+        );
+
+    let mut filters = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(8.0));
+    for filter in LibraryFilter::ALL {
+        let (filter_id, count) = match filter {
+            LibraryFilter::All => ("library-filter-all", total_count),
+            LibraryFilter::Downloaded => ("library-filter-downloaded", downloaded_count),
+            LibraryFilter::HiRes => ("library-filter-hires", hi_res_count),
+        };
+        filters = filters.child(
+            filter_pill(
+                filter_id,
+                tr(locale, filter.message_key()),
+                Some(format_number(region, count as u64)),
+                filter == active_filter,
+                &theme,
+            )
+            .on_click(cx.listener(move |app, _, _, cx| app.set_library_filter(filter, cx))),
+        );
+    }
+
+    let section_key = if active_filter == LibraryFilter::All {
+        MessageKey::LibraryAllTracks
+    } else {
+        active_filter.message_key()
+    };
+    let section = section_heading(
+        &theme,
+        tr(locale, section_key),
+        Some(format_track_count(locale, tracks.len())),
+    );
+
+    let mut root = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .px(px(metrics.horizontal_padding))
+        .pt(px(26.0))
+        .pb(px(38.0))
+        .child(header)
+        .child(filters)
+        .child(section);
+
+    if tracks.is_empty() {
+        let mut actions = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_wrap()
+            .gap(px(8.0));
+        if active_filter != LibraryFilter::All {
+            actions = actions.child(
+                secondary_button(
+                    "library-empty-reset",
+                    tr(locale, MessageKey::LibraryFilterAll),
+                    None,
+                    &theme,
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.set_library_filter(LibraryFilter::All, cx)
+                })),
+            );
+        }
+        actions = actions.child(
+            secondary_button(
+                "library-empty-import",
+                tr(locale, MessageKey::LibraryImportFolder),
+                Some(icons::FOLDER),
+                &theme,
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.notify_key(MessageKey::ToastDemoNotice, cx)
+            })),
+        );
+        root = root.child(
+            empty_panel(
+                &theme,
+                icons::LIBRARY,
+                Some(tr(locale, section_key).to_owned()),
+                tr(locale, MessageKey::LibrarySubtitle).to_owned(),
+            )
+            .child(actions),
+        );
+    } else {
+        root = root.child(track_table(
+            app,
+            cx,
+            "library",
+            &tracks,
+            TrackPlayContext::Standalone,
+            content_w,
+        ));
+    }
+    root
+}
+
+fn render_collection(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    list_id: &'static str,
+    title_key: MessageKey,
+    subtitle_key: MessageKey,
+    section_key: MessageKey,
+    icon_data: &'static [u8],
+    collection: Collection,
+) -> Div {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let metrics = app.metrics();
+    let content_w = content_width(app);
+    let tracks: Vec<Track> = match collection {
+        Collection::Recent => app.state.recent_tracks(),
+        Collection::Favorites => app.state.favorites(),
+    }
+    .into_iter()
+    .cloned()
+    .collect();
+    let title = tr(locale, title_key).to_owned();
+    let subtitle = tr(locale, subtitle_key).to_owned();
+    let count_label = format_track_count(locale, tracks.len());
+
+    let icon_tile = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(48.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.accent_border)
+        .bg(theme.accent_soft)
+        .child(icons::icon(icon_data, 21.0, theme.accent));
+
+    let header = div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(px(16.0))
+        .flex_wrap()
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(240.0))
+                .items_start()
+                .gap(px(14.0))
+                .child(icon_tile)
+                .child(page_heading(
+                    &theme,
+                    title.clone(),
+                    subtitle.clone(),
+                    if metrics.breakpoint == crate::responsive::Breakpoint::Wide {
+                        34.0
+                    } else {
+                        30.0
+                    },
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .pt(px(4.0))
+                .child(pill_badge(count_label.clone(), false, None, &theme)),
+        );
+
+    let section = section_heading(
+        &theme,
+        tr(locale, section_key),
+        Some(format_number(app.region(), tracks.len() as u64)),
+    );
+
+    let mut root = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .px(px(metrics.horizontal_padding))
+        .pt(px(26.0))
+        .pb(px(38.0))
+        .child(header)
+        .child(section);
+
+    if tracks.is_empty() {
+        let discover_cta = primary_button(
+            format!("{list_id}-empty-discover"),
+            tr(locale, MessageKey::NavDiscover),
+            Some(icons::COMPASS),
+            &theme,
+        )
+        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Discover, cx)));
+        root = root.child(
+            empty_panel(
+                &theme,
+                icon_data,
+                Some(title),
+                subtitle,
+            )
+            .child(discover_cta),
+        );
+    } else {
+        root = root.child(track_table(
+            app,
+            cx,
+            list_id,
+            &tracks,
+            TrackPlayContext::Standalone,
+            content_w,
+        ));
+    }
+    root
+}
+
+fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let region = app.region();
+    let metrics = app.metrics();
+    let content_w = content_width(app);
+    let tracks: Vec<Track> = app.local_tracks().into_iter().cloned().collect();
+    let total_ms: u32 = tracks.iter().map(|track| track.duration_ms).sum();
+    let total_duration = format_total_duration(locale, total_ms);
+    let hi_res_count = tracks
+        .iter()
+        .filter(|track| XMusicApp::is_hi_res(track))
+        .count();
+    let flac_count = tracks
+        .iter()
+        .filter(|track| track.format == AudioFormat::Flac)
+        .count();
+    let alac_count = tracks
+        .iter()
+        .filter(|track| track.format == AudioFormat::Alac)
+        .count();
+    let mp3_count = tracks
+        .iter()
+        .filter(|track| track.format == AudioFormat::Mp3)
+        .count();
+
+    let header = div()
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(18.0))
+        .flex_wrap()
+        .child(page_heading(
+            &theme,
+            tr(locale, MessageKey::LocalTitle).to_owned(),
+            tr(locale, MessageKey::LocalSubtitle).to_owned(),
+            if metrics.breakpoint == crate::responsive::Breakpoint::Wide {
+                34.0
+            } else {
+                30.0
+            },
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .flex_wrap()
+                .child(pill_badge(
+                    tr(locale, MessageKey::CommonDemoMode),
+                    false,
+                    None,
+                    &theme,
+                ))
+                .child(
+                    secondary_button(
+                        "local-scan-folder",
+                        tr(locale, MessageKey::LocalScanFolder),
+                        Some(icons::FOLDER),
+                        &theme,
+                    )
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.notify_key(MessageKey::ToastDemoNotice, cx)
+                    })),
+                ),
+        );
+
+    let mut root = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .px(px(metrics.horizontal_padding))
+        .pt(px(26.0))
+        .pb(px(38.0))
+        .child(header);
+
+    if tracks.is_empty() {
+        let scan_cta = primary_button(
+            "local-empty-scan",
+            tr(locale, MessageKey::LocalScanFolder),
+            Some(icons::FOLDER),
+            &theme,
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.notify_key(MessageKey::ToastDemoNotice, cx)
+        }));
+        return root.child(
+            empty_panel(
+                &theme,
+                icons::FOLDER,
+                Some(tr(locale, MessageKey::LocalTitle).to_owned()),
+                tr(locale, MessageKey::LocalSubtitle).to_owned(),
+            )
+            .child(scan_cta),
+        );
+    }
+
+    let storage_icon = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(44.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(theme.accent_border)
+        .bg(theme.accent_soft)
+        .child(icons::icon(icons::FOLDER, 19.0, theme.accent));
+
+    let storage_header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .flex_wrap()
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(210.0))
+                .items_center()
+                .gap(px(12.0))
+                .child(storage_icon)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .font(theme.ui_font(600.0))
+                                .text_color(theme.text_muted)
+                                .child(tr(locale, MessageKey::LocalStorage)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(21.0))
+                                .line_height(px(27.0))
+                                .font(theme.display_font(650.0))
+                                .text_color(theme.text)
+                                .child(tr(locale, MessageKey::LibraryLocalReady)),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(7.0))
+                .flex_wrap()
+                .child(pill_badge(
+                    tr(locale, MessageKey::LocalSyncedBadge),
+                    true,
+                    Some(icons::CHECK),
+                    &theme,
+                ))
+                .child(pill_badge(
+                    tr(locale, MessageKey::CommonDemoMode),
+                    false,
+                    None,
+                    &theme,
+                )),
+        );
+
+    let meta = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_muted)
+                .child(format_track_count(locale, tracks.len())),
+        )
+        .child(meta_dot(&theme))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .font(theme.ui_font(500.0))
+                .text_color(theme.text_muted)
+                .child(total_duration.clone()),
+        )
+        .child(meta_dot(&theme))
+        .child(pill_badge(
+            format!(
+                "{} · {}",
+                tr(locale, MessageKey::DiscoverQualities),
+                format_track_count(locale, hi_res_count)
+            ),
+            hi_res_count > 0,
+            if hi_res_count > 0 {
+                Some(icons::STAR)
+            } else {
+                None
+            },
+            &theme,
+        ));
+
+    let mut format_row = div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(8.0));
+    for (format, count) in [
+        (AudioFormat::Flac, flac_count),
+        (AudioFormat::Alac, alac_count),
+        (AudioFormat::Mp3, mp3_count),
+    ] {
+        if count == 0 {
+            continue;
+        }
+        format_row = format_row.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(7.0))
+                .h(px(30.0))
+                .px(px(10.0))
+                .rounded(px(theme.radius_sm))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.panel_strong)
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font(theme.mono_font(650.0))
+                        .text_color(theme.accent)
+                        .child(format.label()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font(theme.mono_font(500.0))
+                        .text_color(theme.text_muted)
+                        .child(format_number(region, count as u64)),
+                ),
+        );
+    }
+
+    let storage_card = div()
+        .relative()
+        .w_full()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .p(px(20.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.hero_backdrop())
+        .child(
+            div()
+                .absolute()
+                .right(px(-54.0))
+                .top(px(-74.0))
+                .size(px(210.0))
+                .rounded_full()
+                .bg(theme.glow_a),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(px(74.0))
+                .bottom(px(-92.0))
+                .size(px(170.0))
+                .rounded_full()
+                .bg(theme.glow_b),
+        )
+        .child(storage_header)
+        .child(div().h(px(1.0)).w_full().bg(theme.divider))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .flex_wrap()
+                .child(meta)
+                .child(format_row),
+        );
+
+    let section = section_heading(
+        &theme,
+        tr(locale, MessageKey::LibraryAllTracks),
+        Some(format_track_count(locale, tracks.len())),
+    );
+
+    root = root.child(storage_card).child(section).child(track_table(
+        app,
+        cx,
+        "local",
+        &tracks,
+        TrackPlayContext::Standalone,
+        content_w,
+    ));
+    root
+}

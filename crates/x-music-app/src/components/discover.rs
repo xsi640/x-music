@@ -1,0 +1,671 @@
+use gpui::{
+    Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+};
+use x_music_core::{Route, Track};
+use x_music_i18n::{
+    MessageKey, format_number, format_playlist_count, format_track_count, tr, trf,
+};
+
+use crate::{
+    app::XMusicApp,
+    components::pages,
+    covers, icons,
+    theme::Theme,
+};
+
+fn hero_action(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_data: &'static [u8],
+    active: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let bg = if active { theme.accent_soft } else { theme.panel };
+    let border = if active { theme.accent_border } else { theme.border };
+    let color = if active { theme.accent } else { theme.text };
+    let hover_bg = if active { theme.accent_soft } else { theme.panel_hover };
+    let hover_border = if active { theme.accent_border } else { theme.border_strong };
+    let active_bg = theme.panel_active;
+    let radius = theme.radius_md;
+    let font = theme.ui_font(600.0);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .h(px(40.0))
+        .px(px(14.0))
+        .rounded(px(radius))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font(font)
+        .text_color(color)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .active(move |style| style.bg(active_bg))
+        .child(icons::icon(icon_data, 15.0, color))
+        .child(label.into())
+}
+
+fn meta_chip(label: impl Into<SharedString>, mono: bool, theme: &Theme) -> Div {
+    let font = if mono {
+        theme.mono_font(500.0)
+    } else {
+        theme.ui_font(560.0)
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(25.0))
+        .px(px(9.0))
+        .rounded(px(theme.radius_sm))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .text_size(px(11.0))
+        .font(font)
+        .text_color(theme.text_muted)
+        .whitespace_nowrap()
+        .child(label.into())
+}
+
+fn section_bar(
+    theme: &Theme,
+    title: String,
+    meta: Option<String>,
+    action: Option<Stateful<Div>>,
+) -> Div {
+    let mut heading = div()
+        .flex()
+        .flex_1()
+        .min_w(px(180.0))
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(9.0))
+                .min_w(px(0.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(3.0))
+                        .h(px(16.0))
+                        .rounded_full()
+                        .bg(theme.accent),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(19.0))
+                        .line_height(px(25.0))
+                        .font(theme.display_font(650.0))
+                        .text_color(theme.text)
+                        .child(title),
+                ),
+        );
+    if let Some(meta) = meta {
+        heading = heading.child(
+            div()
+                .pl(px(12.0))
+                .text_size(px(11.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_faint)
+                .child(meta),
+        );
+    }
+    let mut row = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(12.0))
+        .flex_wrap()
+        .child(heading);
+    if let Some(action) = action {
+        row = row.child(action);
+    }
+    row
+}
+
+/// Discover landing page with the now-playing hero, playlist library, and
+/// listening shortcuts drawn from real library state.
+pub fn render(
+    app: &mut XMusicApp,
+    window: &mut Window,
+    cx: &mut Context<XMusicApp>,
+) -> impl IntoElement {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let region = app.region();
+    let metrics = app.metrics();
+    let content_w = pages::content_width(app);
+    let is_playing = app.is_playing();
+    let lyrics_open = app.lyrics_open;
+    let inline_lyrics = !metrics.lyrics_as_drawer && lyrics_open;
+    let current_track = app.current_track().cloned();
+    let context_playlist = app
+        .state
+        .playback
+        .context_playlist
+        .as_ref()
+        .and_then(|id| app.state.playlist(id))
+        .cloned();
+    let playlists = app.playlists().to_vec();
+    let total_tracks = app.state.library.tracks.len();
+    let recent: Vec<Track> = app
+        .state
+        .recent_tracks()
+        .into_iter()
+        .take(5)
+        .cloned()
+        .collect();
+    let favorites: Vec<Track> = app
+        .state
+        .favorites()
+        .into_iter()
+        .take(5)
+        .cloned()
+        .collect();
+
+    let hero: Option<Div> = current_track.as_ref().map(|track| {
+        let stacked = content_w < 560.0;
+        let cover_size = if stacked {
+            content_w.min(236.0).max(132.0)
+        } else if app.is_wide() {
+            if inline_lyrics {
+                188.0
+            } else {
+                metrics.hero_cover.max(196.0)
+            }
+        } else if app.is_medium() {
+            if inline_lyrics {
+                148.0
+            } else {
+                metrics.hero_cover.max(168.0)
+            }
+        } else {
+            metrics.hero_cover.max(164.0)
+        };
+        let title_size = if stacked {
+            30.0
+        } else if content_w < 680.0 {
+            34.0
+        } else if content_w < 760.0 {
+            metrics.hero_title.min(40.0)
+        } else {
+            metrics.hero_title.min(46.0)
+        };
+        let hero_padding = if stacked {
+            18.0
+        } else if content_w < 680.0 {
+            20.0
+        } else if app.is_wide() {
+            26.0
+        } else {
+            22.0
+        };
+        let hero_gap = if stacked {
+            18.0
+        } else if content_w < 680.0 {
+            20.0
+        } else {
+            26.0
+        };
+        let available_text_w = if stacked {
+            content_w - hero_padding * 2.0
+        } else {
+            content_w - hero_padding * 2.0 - cover_size - 12.0 - hero_gap
+        };
+        let source_chip_max = (available_text_w * 0.72).clamp(120.0, 300.0);
+
+        let mut eyebrow = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(18.0))
+                    .h(px(2.0))
+                    .rounded_full()
+                    .bg(theme.accent),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .line_height(px(16.0))
+                    .font(theme.ui_font(680.0))
+                    .text_color(theme.accent)
+                    .child(tr(locale, MessageKey::DiscoverNowPlaying)),
+            );
+        if let Some(playlist) = context_playlist.as_ref() {
+            let source_id = playlist.id.clone();
+            let source_label = trf(
+                locale,
+                MessageKey::DiscoverFromPlaylist,
+                &[("name", playlist.name.as_str())],
+            );
+            let hover_bg = theme.panel_hover;
+            let hover_border = theme.border_strong;
+            let hover_text = theme.text;
+            let chip_icon = theme.text_faint;
+            let radius_sm = theme.radius_sm;
+            eyebrow = eyebrow.child(
+                div()
+                    .id("discover-hero-source")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(5.0))
+                    .h(px(25.0))
+                    .max_w(px(source_chip_max))
+                    .px(px(8.0))
+                    .rounded(px(radius_sm))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.panel)
+                    .cursor_pointer()
+                    .text_size(px(11.0))
+                    .font(theme.ui_font(560.0))
+                    .text_color(theme.text_muted)
+                    .hover(move |style| {
+                        style
+                            .bg(hover_bg)
+                            .border_color(hover_border)
+                            .text_color(hover_text)
+                    })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.open_playlist(source_id.clone(), cx)
+                    }))
+                    .child(icons::icon(icons::DISC, 11.0, chip_icon))
+                    .child(div().min_w(px(0.0)).truncate().child(source_label)),
+            );
+        }
+
+        let mut credit = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
+                    .font(theme.ui_font(620.0))
+                    .text_color(theme.text)
+                    .child(track.artist.clone()),
+            );
+        if !track.album.trim().is_empty() {
+            credit = credit
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(3.0))
+                        .rounded_full()
+                        .bg(theme.text_faint),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .text_color(theme.text_muted)
+                        .child(track.album.clone()),
+                );
+        }
+
+        let mut meta = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(6.0))
+            .child(meta_chip(track.format.label(), true, &theme))
+            .child(meta_chip(app.format_time(track.duration_ms), true, &theme))
+            .child(meta_chip(
+                format_number(region, u64::from(track.year)),
+                true,
+                &theme,
+            ));
+        if !track.genre.trim().is_empty() {
+            meta = meta.child(meta_chip(track.genre.clone(), false, &theme));
+        }
+        if XMusicApp::is_hi_res(track) {
+            let mut hi_res = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(5.0))
+                .h(px(25.0))
+                .px(px(9.0))
+                .rounded(px(theme.radius_sm))
+                .border_1()
+                .border_color(theme.accent_border)
+                .bg(theme.accent_soft)
+                .text_size(px(11.0))
+                .font(theme.ui_font(620.0))
+                .text_color(theme.accent)
+                .whitespace_nowrap()
+                .child(icons::icon(icons::STAR, 11.5, theme.accent))
+                .child(tr(locale, MessageKey::DiscoverQualities));
+            if let (Some(bit_depth), Some(sample_rate)) =
+                (track.bit_depth, track.sample_rate_khz)
+            {
+                hi_res = hi_res.child(
+                    div()
+                        .text_size(px(11.0))
+                        .font(theme.mono_font(600.0))
+                        .text_color(theme.accent)
+                        .child(format!("{bit_depth}/{sample_rate}")),
+                );
+            }
+            meta = meta.child(hi_res);
+        }
+
+        let track_id = track.id;
+        let liked = track.liked;
+        let play_label = if is_playing {
+            tr(locale, MessageKey::DiscoverPause)
+        } else {
+            tr(locale, MessageKey::DiscoverPlay)
+        };
+        let play_icon = if is_playing {
+            icons::PAUSE
+        } else {
+            icons::PLAY
+        };
+        let like_label = if liked {
+            tr(locale, MessageKey::DiscoverUnlike)
+        } else {
+            tr(locale, MessageKey::DiscoverLike)
+        };
+        let like_icon = if liked {
+            icons::HEART_FILLED
+        } else {
+            icons::HEART
+        };
+
+        let actions = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(
+                pages::primary_button(
+                    "discover-hero-play",
+                    play_label,
+                    Some(play_icon),
+                    &theme,
+                )
+                .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx))),
+            )
+            .child(
+                hero_action(
+                    "discover-hero-like",
+                    like_label,
+                    like_icon,
+                    liked,
+                    &theme,
+                )
+                .on_click(
+                    cx.listener(move |app, _, _, cx| app.toggle_like(track_id, cx)),
+                ),
+            )
+            .child(
+                hero_action(
+                    "discover-hero-add",
+                    tr(locale, MessageKey::DiscoverAddToPlaylist),
+                    icons::PLUS,
+                    false,
+                    &theme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.open_add_to_playlist(track_id, cx)
+                })),
+            )
+            .child(
+                hero_action(
+                    "discover-hero-lyrics",
+                    tr(locale, MessageKey::DiscoverLyrics),
+                    icons::MIC,
+                    lyrics_open,
+                    &theme,
+                )
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.set_lyrics_open(!lyrics_open, cx)
+                })),
+            );
+
+        let info = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(eyebrow)
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .line_clamp(2)
+                    .text_size(px(title_size))
+                    .line_height(px(title_size * 1.13))
+                    .font(theme.display_font(700.0))
+                    .text_color(theme.text)
+                    .child(track.title.clone()),
+            )
+            .child(credit)
+            .child(meta)
+            .child(div().h(px(2.0)))
+            .child(actions);
+
+        let cover_frame = div()
+            .relative()
+            .flex_none()
+            .rounded(px(theme.radius_lg + 4.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel_solid.opacity(0.55))
+            .p(px(5.0))
+            .shadow(theme.soft_shadow())
+            .child(covers::cover(track.cover, cover_size, theme.radius_lg));
+
+        let glow_size = if stacked {
+            240.0
+        } else {
+            (cover_size * 1.7).clamp(260.0, 380.0)
+        };
+
+        div()
+            .relative()
+            .w_full()
+            .min_w(px(0.0))
+            .rounded(px(theme.radius_xl))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.hero_backdrop())
+            .shadow(theme.soft_shadow())
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .right(px(-glow_size * 0.26))
+                    .top(px(-glow_size * 0.34))
+                    .size(px(glow_size))
+                    .rounded_full()
+                    .bg(theme.glow_a),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-glow_size * 0.24))
+                    .bottom(px(-glow_size * 0.46))
+                    .size(px(glow_size * 0.92))
+                    .rounded_full()
+                    .bg(theme.glow_b),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .when(stacked, |el| el.flex_col().items_start())
+                    .when(!stacked, |el| el.flex_row().items_center())
+                    .gap(px(hero_gap))
+                    .p(px(hero_padding))
+                    .child(cover_frame)
+                    .child(info),
+            )
+    });
+
+    let playlist_meta = Some(format!(
+        "{} · {}",
+        format_playlist_count(locale, playlists.len()),
+        format_track_count(locale, total_tracks)
+    ));
+    let playlist_action = pages::quiet_button(
+        "discover-new-playlist",
+        tr(locale, MessageKey::SidebarCreatePlaylist),
+        Some(icons::PLUS),
+        None,
+        &theme,
+    )
+    .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)));
+    let playlists_section = {
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(section_bar(
+                &theme,
+                tr(locale, MessageKey::SidebarPlaylists).to_owned(),
+                playlist_meta,
+                Some(playlist_action),
+            ));
+        if playlists.is_empty() {
+            let create_cta = pages::primary_button(
+                "discover-empty-create",
+                tr(locale, MessageKey::SidebarCreatePlaylist),
+                Some(icons::PLUS),
+                &theme,
+            )
+            .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)));
+            section = section.child(
+                pages::empty_panel(
+                    &theme,
+                    icons::DISC,
+                    Some(tr(locale, MessageKey::SidebarPlaylists).to_owned()),
+                    tr(locale, MessageKey::SidebarCreatePlaylistHint).to_owned(),
+                )
+                .child(create_cta),
+            );
+        } else {
+            section = section.child(pages::playlist_grid(
+                app,
+                cx,
+                &playlists,
+                "discover",
+                content_w,
+            ));
+        }
+        section
+    };
+
+    let recent_section: Option<Div> = if recent.is_empty() {
+        None
+    } else {
+        let view_all = pages::quiet_button(
+            "discover-recent-all",
+            tr(locale, MessageKey::CommonViewAll),
+            None,
+            Some(icons::CHEV_RIGHT),
+            &theme,
+        )
+        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Recent, cx)));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(section_bar(
+                    &theme,
+                    tr(locale, MessageKey::RecentTitle).to_owned(),
+                    Some(format_track_count(locale, recent.len())),
+                    Some(view_all),
+                ))
+                .child(pages::track_table(
+                    app,
+                    cx,
+                    "discover-recent",
+                    &recent,
+                    pages::TrackPlayContext::Standalone,
+                    content_w,
+                )),
+        )
+    };
+
+    let favorites_section: Option<Div> = if favorites.is_empty() {
+        None
+    } else {
+        let view_all = pages::quiet_button(
+            "discover-favorites-all",
+            tr(locale, MessageKey::CommonViewAll),
+            None,
+            Some(icons::CHEV_RIGHT),
+            &theme,
+        )
+        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Favorites, cx)));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(section_bar(
+                    &theme,
+                    tr(locale, MessageKey::FavoritesTitle).to_owned(),
+                    Some(format_track_count(locale, favorites.len())),
+                    Some(view_all),
+                ))
+                .child(pages::track_table(
+                    app,
+                    cx,
+                    "discover-favorites",
+                    &favorites,
+                    pages::TrackPlayContext::Standalone,
+                    content_w,
+                )),
+        )
+    };
+
+    let mut root = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(24.0))
+        .px(px(metrics.horizontal_padding))
+        .pt(px(24.0))
+        .pb(px(38.0));
+    if let Some(hero) = hero {
+        root = root.child(hero);
+    }
+    root = root.child(playlists_section);
+    if let Some(section) = recent_section {
+        root = root.child(section);
+    }
+    if let Some(section) = favorites_section {
+        root = root.child(section);
+    }
+    let _ = window;
+    root
+}

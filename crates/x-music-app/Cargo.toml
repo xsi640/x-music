@@ -1,0 +1,13 @@
+[package]
+name = "x-music-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+unicode-segmentation = "1"
+x-music-core = { path = "../x-music-core" }
+x-music-i18n = { path = "../x-music-i18n" }

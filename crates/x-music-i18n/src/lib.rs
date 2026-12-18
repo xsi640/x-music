@@ -1,0 +1,690 @@
+#![forbid(unsafe_code)]
+
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Locale {
+    #[default]
+    ZhHansCn,
+    EnUs,
+}
+
+impl Locale {
+    pub const ALL: [Self; 2] = [Self::ZhHansCn, Self::EnUs];
+
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::ZhHansCn => "zh-Hans-CN",
+            Self::EnUs => "en-US",
+        }
+    }
+
+    pub const fn native_name(self) -> &'static str {
+        match self {
+            Self::ZhHansCn => "简体中文",
+            Self::EnUs => "English",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::ZhHansCn => Self::EnUs,
+            Self::EnUs => Self::ZhHansCn,
+        }
+    }
+
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let normalized = tag.trim().replace('_', "-").to_ascii_lowercase();
+        let mut parts = normalized.split('-');
+        match parts.next()? {
+            "en" => Some(Self::EnUs),
+            "zh" => {
+                let script = parts.next();
+                let region = parts.next();
+                let is_traditional = matches!(script, Some("hant")) || matches!(region, Some("tw" | "hk" | "mo"));
+                if is_traditional {
+                    None
+                } else {
+                    Some(Self::ZhHansCn)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn from_system_tag(tag: Option<&str>) -> Self {
+        tag.and_then(Self::from_tag).unwrap_or(Self::EnUs)
+    }
+
+    pub fn detect_system() -> Self {
+        let tag = sys_locale::get_locale();
+        Self::from_system_tag(tag.as_deref())
+    }
+}
+
+impl fmt::Display for Locale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.tag())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Region {
+    #[default]
+    ZhCn,
+    EnUs,
+    EnGb,
+}
+
+impl Region {
+    pub const ALL: [Self; 3] = [Self::ZhCn, Self::EnUs, Self::EnGb];
+
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::EnUs => "en-US",
+            Self::EnGb => "en-GB",
+        }
+    }
+
+    pub const fn native_name(self) -> &'static str {
+        match self {
+            Self::ZhCn => "中国大陆",
+            Self::EnUs => "United States",
+            Self::EnGb => "United Kingdom",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::ZhCn => Self::EnUs,
+            Self::EnUs => Self::EnGb,
+            Self::EnGb => Self::ZhCn,
+        }
+    }
+
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag.to_ascii_lowercase().as_str() {
+            "zh-cn" | "zh-hans-cn" => Some(Self::ZhCn),
+            "en-us" => Some(Self::EnUs),
+            "en-gb" => Some(Self::EnGb),
+            _ => None,
+        }
+    }
+}
+
+macro_rules! message_keys {
+    ($( $variant:ident => $key:literal ),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum MessageKey {
+            $( $variant ),*
+        }
+
+        impl MessageKey {
+            pub const ALL: &'static [Self] = &[ $( Self::$variant ),* ];
+
+            pub const fn key(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $key ),*
+                }
+            }
+        }
+    };
+}
+
+message_keys! {
+    NavDiscover => "nav.discover",
+    NavSearch => "nav.search",
+    NavLibrary => "nav.library",
+    NavRecent => "nav.recent",
+    NavFavorites => "nav.favorites",
+    NavLocal => "nav.local",
+    NavSettings => "nav.settings",
+    TitleSearchPlaceholder => "titlebar.search_placeholder",
+    TitleBack => "titlebar.back",
+    TitleForward => "titlebar.forward",
+    TitleTheme => "titlebar.theme",
+    TitleWindowMinimize => "titlebar.window_minimize",
+    TitleWindowMaximize => "titlebar.window_maximize",
+    TitleWindowClose => "titlebar.window_close",
+    SidebarPlaylists => "sidebar.playlists",
+    SidebarCreatePlaylist => "sidebar.create_playlist",
+    SidebarCreatePlaylistHint => "sidebar.create_playlist_hint",
+    SidebarViewAllPlaylists => "sidebar.view_all_playlists",
+    SidebarLocalLibrary => "sidebar.local_library",
+    SidebarSynced => "sidebar.synced",
+    SidebarUsedOf => "sidebar.used_of",
+    SidebarPlaylistPlaying => "sidebar.playlist_playing",
+    DiscoverNowPlaying => "discover.now_playing",
+    DiscoverFromPlaylist => "discover.from_playlist",
+    DiscoverPlay => "discover.play",
+    DiscoverPause => "discover.pause",
+    DiscoverLike => "discover.like",
+    DiscoverUnlike => "discover.unlike",
+    DiscoverAddToPlaylist => "discover.add_to_playlist",
+    DiscoverMore => "discover.more",
+    DiscoverLyrics => "discover.lyrics",
+    DiscoverTrackInfo => "discover.track_info",
+    DiscoverSimilar => "discover.similar",
+    DiscoverImmersive => "discover.immersive",
+    DiscoverLyricsSource => "discover.lyrics_source",
+    DiscoverLyricsOffset => "discover.lyrics_offset",
+    DiscoverLyricsTranslation => "discover.lyrics_translation",
+    DiscoverTranslationOn => "discover.translation_on",
+    DiscoverQualities => "discover.qualities",
+    PlayerShuffle => "player.shuffle",
+    PlayerPrevious => "player.previous",
+    PlayerPlay => "player.play",
+    PlayerPause => "player.pause",
+    PlayerNext => "player.next",
+    PlayerRepeatOff => "player.repeat_off",
+    PlayerRepeatAll => "player.repeat_all",
+    PlayerRepeatOne => "player.repeat_one",
+    PlayerVolume => "player.volume",
+    PlayerQueue => "player.queue",
+    PlayerLyrics => "player.lyrics",
+    PlayerNowPlaying => "player.now_playing",
+    SearchTitle => "search.title",
+    SearchTitleEmpty => "search.title_empty",
+    SearchSummary => "search.summary",
+    SearchSummaryEmpty => "search.summary_empty",
+    SearchFilterAll => "search.filter_all",
+    SearchFilterPlaylists => "search.filter_playlists",
+    SearchFilterTracks => "search.filter_tracks",
+    SearchFilterAlbums => "search.filter_albums",
+    SearchFilterArtists => "search.filter_artists",
+    SearchMatchedPlaylists => "search.matched_playlists",
+    SearchMatchedPlaylistsHint => "search.matched_playlists_hint",
+    SearchMatchedTracks => "search.matched_tracks",
+    SearchResultCount => "search.result_count",
+    SearchCreatePlaylist => "search.create_playlist",
+    SearchNoResultsTitle => "search.no_results_title",
+    SearchNoResultsBody => "search.no_results_body",
+    SearchClearQuery => "search.clear_query",
+    SearchSortRelevance => "search.sort_relevance",
+    PlaylistEditorialPick => "playlist.editorial_pick",
+    PlaylistPinned => "playlist.pinned",
+    PlaylistCuratedBy => "playlist.curated_by",
+    PlaylistCreatedBy => "playlist.created_by",
+    PlaylistMyPlaylist => "playlist.my_playlist",
+    PlaylistSaved => "playlist.saved",
+    PlaylistPlay => "playlist.play",
+    PlaylistMore => "playlist.more",
+    PlaylistUpdatedToday => "playlist.updated_today",
+    PlaylistUpdatedDays => "playlist.updated_days",
+    PlaylistUpdatedWeeks => "playlist.updated_weeks",
+    PlaylistUpdatedPrefix => "playlist.updated_prefix",
+    PlaylistDescriptionFallback => "playlist.description_fallback",
+    LibraryTitle => "library.title",
+    LibrarySubtitle => "library.subtitle",
+    LibraryImportFolder => "library.import_folder",
+    LibraryAllTracks => "library.all_tracks",
+    LibraryLocalReady => "library.local_ready",
+    LibraryFilterAll => "library.filter_all",
+    LibraryFilterDownloaded => "library.filter_downloaded",
+    LibraryFilterHiRes => "library.filter_hires",
+    RecentTitle => "recent.title",
+    RecentSubtitle => "recent.subtitle",
+    FavoritesTitle => "favorites.title",
+    FavoritesSubtitle => "favorites.subtitle",
+    LocalTitle => "local.title",
+    LocalSubtitle => "local.subtitle",
+    LocalScanFolder => "local.scan_folder",
+    LocalSyncedBadge => "local.synced_badge",
+    LocalStorage => "local.storage",
+    SettingsTitle => "settings.title",
+    SettingsSubtitle => "settings.subtitle",
+    SettingsAppearance => "settings.appearance",
+    SettingsTheme => "settings.theme",
+    SettingsLanguage => "settings.language",
+    SettingsInterfaceLanguage => "settings.interface_language",
+    SettingsRegionFormat => "settings.region_format",
+    SettingsRegion => "settings.region",
+    SettingsTimeFormat => "settings.time_format",
+    Settings24Hour => "settings.24_hour",
+    Settings12Hour => "settings.12_hour",
+    SettingsPlayback => "settings.playback",
+    SettingsCrossfade => "settings.crossfade",
+    SettingsCrossfadeOff => "settings.crossfade_off",
+    SettingsReduceMotion => "settings.reduce_motion",
+    SettingsInstantLanguageNote => "settings.instant_language_note",
+    SettingsContentIndependentNote => "settings.content_independent_note",
+    SettingsFollowSystem => "settings.follow_system",
+    SettingsData => "settings.data",
+    SettingsDataDescription => "settings.data_description",
+    SettingsComingSoon => "settings.coming_soon",
+    ThemeAurora => "theme.aurora",
+    ThemeNeon => "theme.neon",
+    ThemeVinyl => "theme.vinyl",
+    ThemeEditorial => "theme.editorial",
+    CreateEyebrow => "create.eyebrow",
+    CreateTitle => "create.title",
+    CreateSubtitle => "create.subtitle",
+    CreateNameLabel => "create.name_label",
+    CreateNamePlaceholder => "create.name_placeholder",
+    CreateDescriptionLabel => "create.description_label",
+    CreateDescriptionPlaceholder => "create.description_placeholder",
+    CreateSelectTracks => "create.select_tracks",
+    CreateSearchTracksPlaceholder => "create.search_tracks_placeholder",
+    CreateSelectedCount => "create.selected_count",
+    CreateSelectedOrderHint => "create.selected_order_hint",
+    CreateEmptySelection => "create.empty_selection",
+    CreateCancel => "create.cancel",
+    CreateSubmit => "create.submit",
+    CreateSubmitHint => "create.submit_hint",
+    CreateNameRequired => "create.name_required",
+    CreateNameTooLong => "create.name_too_long",
+    CreateDescriptionTooLong => "create.description_too_long",
+    CreateRemoveTrack => "create.remove_track",
+    ToastPlaylistCreated => "toast.playlist_created",
+    ToastAddedToPlaylist => "toast.added_to_playlist",
+    ToastAlreadyInPlaylist => "toast.already_in_playlist",
+    ToastLiked => "toast.liked",
+    ToastUnliked => "toast.unliked",
+    ToastLanguageChanged => "toast.language_changed",
+    ToastThemeChanged => "toast.theme_changed",
+    ToastDemoNotice => "toast.demo_notice",
+    CountTrackOne => "count.track_one",
+    CountTrackOther => "count.track_other",
+    CountPlaylistOne => "count.playlist_one",
+    CountPlaylistOther => "count.playlist_other",
+    CountResultOne => "count.result_one",
+    CountResultOther => "count.result_other",
+    UnitHours => "unit.hours",
+    UnitMinutes => "unit.minutes",
+    UnitTracks => "unit.tracks",
+    UnitPlaylists => "unit.playlists",
+    CommonYou => "common.you",
+    CommonCurated => "common.curated",
+    CommonOriginal => "common.original",
+    CommonTranslation => "common.translation",
+    CommonDemoMode => "common.demo_mode",
+    CommonViewAll => "common.view_all",
+    CommonClose => "common.close",
+    CommonEdit => "common.edit",
+    CommonSave => "common.save",
+    CommonSelected => "common.selected",
+}
+
+impl MessageKey {
+    pub const fn text(self, locale: Locale) -> &'static str {
+        let (zh, en) = match self {
+            Self::NavDiscover => ("发现", "Discover"),
+            Self::NavSearch => ("搜索", "Search"),
+            Self::NavLibrary => ("音乐库", "Library"),
+            Self::NavRecent => ("最近播放", "Recently played"),
+            Self::NavFavorites => ("已收藏", "Favorites"),
+            Self::NavLocal => ("本地音乐", "Local files"),
+            Self::NavSettings => ("设置", "Settings"),
+            Self::TitleSearchPlaceholder => ("搜索歌曲、歌手、歌单", "Search songs, artists, playlists"),
+            Self::TitleBack => ("后退", "Go back"),
+            Self::TitleForward => ("前进", "Go forward"),
+            Self::TitleTheme => ("切换主题", "Switch theme"),
+            Self::TitleWindowMinimize => ("最小化", "Minimize"),
+            Self::TitleWindowMaximize => ("最大化或还原", "Maximize or restore"),
+            Self::TitleWindowClose => ("关闭", "Close"),
+            Self::SidebarPlaylists => ("歌单库", "Playlists"),
+            Self::SidebarCreatePlaylist => ("新建歌单", "New playlist"),
+            Self::SidebarCreatePlaylistHint => ("从歌曲或空白开始", "Start from songs or a blank page"),
+            Self::SidebarViewAllPlaylists => ("查看全部歌单", "View all playlists"),
+            Self::SidebarLocalLibrary => ("本地音乐", "On this device"),
+            Self::SidebarSynced => ("已同步", "Synced"),
+            Self::SidebarUsedOf => ("已使用 {used} / {total}", "{used} used of {total}"),
+            Self::SidebarPlaylistPlaying => ("正在播放", "Now playing"),
+            Self::DiscoverNowPlaying => ("正在播放", "Now playing"),
+            Self::DiscoverFromPlaylist => ("来自歌单「{name}」", "From playlist “{name}”"),
+            Self::DiscoverPlay => ("播放", "Play"),
+            Self::DiscoverPause => ("暂停", "Pause"),
+            Self::DiscoverLike => ("收藏", "Like"),
+            Self::DiscoverUnlike => ("取消收藏", "Unlike"),
+            Self::DiscoverAddToPlaylist => ("添加到歌单", "Add to playlist"),
+            Self::DiscoverMore => ("更多操作", "More actions"),
+            Self::DiscoverLyrics => ("歌词", "Lyrics"),
+            Self::DiscoverTrackInfo => ("歌曲信息", "Track info"),
+            Self::DiscoverSimilar => ("相似歌曲", "Similar tracks"),
+            Self::DiscoverImmersive => ("沉浸模式", "Immersive mode"),
+            Self::DiscoverLyricsSource => ("内嵌 LRC", "Embedded LRC"),
+            Self::DiscoverLyricsOffset => ("校准 {value}", "Offset {value}"),
+            Self::DiscoverLyricsTranslation => ("翻译", "Translation"),
+            Self::DiscoverTranslationOn => ("翻译开", "Translation on"),
+            Self::DiscoverQualities => ("高解析音频", "Hi-res audio"),
+            Self::PlayerShuffle => ("随机播放", "Shuffle"),
+            Self::PlayerPrevious => ("上一首", "Previous"),
+            Self::PlayerPlay => ("播放", "Play"),
+            Self::PlayerPause => ("暂停", "Pause"),
+            Self::PlayerNext => ("下一首", "Next"),
+            Self::PlayerRepeatOff => ("循环关闭", "Repeat off"),
+            Self::PlayerRepeatAll => ("列表循环", "Repeat all"),
+            Self::PlayerRepeatOne => ("单曲循环", "Repeat one"),
+            Self::PlayerVolume => ("音量", "Volume"),
+            Self::PlayerQueue => ("播放队列", "Play queue"),
+            Self::PlayerLyrics => ("显示歌词", "Show lyrics"),
+            Self::PlayerNowPlaying => ("当前播放", "Now playing"),
+            Self::SearchTitle => ("搜索「{query}」", "Search “{query}”"),
+            Self::SearchTitleEmpty => ("探索你的音乐", "Explore your music"),
+            Self::SearchSummary => ("找到 {tracks} 首歌曲与 {playlists} 个歌单", "{tracks} tracks and {playlists} playlists found"),
+            Self::SearchSummaryEmpty => ("音乐库中有 {tracks} 首歌曲与 {playlists} 个歌单", "Your library contains {tracks} tracks and {playlists} playlists"),
+            Self::SearchFilterAll => ("全部", "All"),
+            Self::SearchFilterPlaylists => ("歌单", "Playlists"),
+            Self::SearchFilterTracks => ("歌曲", "Tracks"),
+            Self::SearchFilterAlbums => ("专辑", "Albums"),
+            Self::SearchFilterArtists => ("歌手", "Artists"),
+            Self::SearchMatchedPlaylists => ("匹配歌单", "Matching playlists"),
+            Self::SearchMatchedPlaylistsHint => ("从策划精选、个人收藏与你的创作中找到", "Found across editorial picks, saved mixes, and your own work"),
+            Self::SearchMatchedTracks => ("歌曲", "Tracks"),
+            Self::SearchResultCount => ("{count} 个结果", "{count} results"),
+            Self::SearchCreatePlaylist => ("新建歌单", "New playlist"),
+            Self::SearchNoResultsTitle => ("没有找到匹配的音乐", "Nothing matched yet"),
+            Self::SearchNoResultsBody => ("换个关键词，或检查拼写。曲名、艺人、专辑和歌单都会参与搜索。", "Try another phrase or check the spelling. Titles, artists, albums, and playlists are all searchable."),
+            Self::SearchClearQuery => ("清除搜索", "Clear search"),
+            Self::SearchSortRelevance => ("按相关度", "By relevance"),
+            Self::PlaylistEditorialPick => ("编辑精选", "Editorial pick"),
+            Self::PlaylistPinned => ("你的置顶歌单", "Your pinned playlist"),
+            Self::PlaylistCuratedBy => ("{name} 策展", "Curated by {name}"),
+            Self::PlaylistCreatedBy => ("{name} 创建", "Created by {name}"),
+            Self::PlaylistMyPlaylist => ("我创建的", "Created by me"),
+            Self::PlaylistSaved => ("已收藏", "Saved"),
+            Self::PlaylistPlay => ("播放歌单", "Play playlist"),
+            Self::PlaylistMore => ("更多操作", "More actions"),
+            Self::PlaylistUpdatedToday => ("今天更新", "Updated today"),
+            Self::PlaylistUpdatedDays => ("{count} 天前更新", "Updated {count} days ago"),
+            Self::PlaylistUpdatedWeeks => ("{count} 周前更新", "Updated {count} weeks ago"),
+            Self::PlaylistUpdatedPrefix => ("更新于 {value}", "Updated {value}"),
+            Self::PlaylistDescriptionFallback => ("还没有描述。给这个歌单加一句话，让它更容易被记住。", "No description yet. Add a line that makes this playlist easy to remember."),
+            Self::LibraryTitle => ("音乐库", "Your library"),
+            Self::LibrarySubtitle => ("所有可播放的音乐，在一个安静而清晰的地方。", "Every playable track, gathered in one calm, clear place."),
+            Self::LibraryImportFolder => ("导入文件夹", "Import folder"),
+            Self::LibraryAllTracks => ("全部歌曲", "All tracks"),
+            Self::LibraryLocalReady => ("本地曲库已就绪", "Local library ready"),
+            Self::LibraryFilterAll => ("全部", "All"),
+            Self::LibraryFilterDownloaded => ("已下载", "Downloaded"),
+            Self::LibraryFilterHiRes => ("高解析", "Hi-res"),
+            Self::RecentTitle => ("最近播放", "Recently played"),
+            Self::RecentSubtitle => ("从你上次停下的地方继续。", "Pick up right where you left off."),
+            Self::FavoritesTitle => ("已收藏", "Favorites"),
+            Self::FavoritesSubtitle => ("那些值得再听一次的声音。", "The sounds worth returning to."),
+            Self::LocalTitle => ("本地音乐", "Local files"),
+            Self::LocalSubtitle => ("直接播放设备上的音频文件，无需联网。", "Play audio from this device, no connection required."),
+            Self::LocalScanFolder => ("选择音乐文件夹", "Choose music folder"),
+            Self::LocalSyncedBadge => ("已同步", "Synced"),
+            Self::LocalStorage => ("本地音乐占用", "Local music storage"),
+            Self::SettingsTitle => ("设置", "Settings"),
+            Self::SettingsSubtitle => ("让界面忠于你的语言、习惯与审美。", "Shape the interface around your language, habits, and taste."),
+            Self::SettingsAppearance => ("外观", "Appearance"),
+            Self::SettingsTheme => ("视觉主题", "Visual theme"),
+            Self::SettingsLanguage => ("语言与地区", "Language & region"),
+            Self::SettingsInterfaceLanguage => ("界面语言", "Interface language"),
+            Self::SettingsRegionFormat => ("地区与格式", "Region & formats"),
+            Self::SettingsRegion => ("地区格式", "Formatting region"),
+            Self::SettingsTimeFormat => ("时间格式", "Clock"),
+            Self::Settings24Hour => ("24 小时制", "24-hour"),
+            Self::Settings12Hour => ("12 小时制", "12-hour"),
+            Self::SettingsPlayback => ("播放", "Playback"),
+            Self::SettingsCrossfade => ("交叉淡入淡出", "Crossfade"),
+            Self::SettingsCrossfadeOff => ("关闭", "Off"),
+            Self::SettingsReduceMotion => ("减少动态效果", "Reduce motion"),
+            Self::SettingsInstantLanguageNote => ("切换会立即重绘界面，并保留播放进度、搜索词、焦点与歌单草稿。", "Changes apply instantly while preserving playback, queries, focus, and playlist drafts."),
+            Self::SettingsContentIndependentNote => ("界面语言不会翻译歌曲、艺人、歌单名和歌词原文。", "Interface language never rewrites songs, artists, playlist names, or original lyrics."),
+            Self::SettingsFollowSystem => ("跟随 Windows 显示语言", "Follow Windows display language"),
+            Self::SettingsData => ("数据与恢复", "Data & recovery"),
+            Self::SettingsDataDescription => ("本地优先 · 即将支持自动恢复与导入导出", "Local-first · Restore, import, and export coming next"),
+            Self::SettingsComingSoon => ("后续接入", "Coming next"),
+            Self::ThemeAurora => ("极光玻璃", "Aurora Glass"),
+            Self::ThemeNeon => ("霓虹脉冲", "Neon Pulse"),
+            Self::ThemeVinyl => ("黑胶工坊", "Vinyl Atelier"),
+            Self::ThemeEditorial => ("墨白编辑", "Editorial Mono"),
+            Self::CreateEyebrow => ("新歌单", "New playlist"),
+            Self::CreateTitle => ("把此刻的声音整理成章", "Shape this moment into a collection"),
+            Self::CreateSubtitle => ("先从名字开始，再按播放顺序挑选歌曲。", "Start with a name, then choose tracks in listening order."),
+            Self::CreateNameLabel => ("歌单名称", "Playlist name"),
+            Self::CreateNamePlaceholder => ("例如：凌晨两点的公路", "For example: Roads at 2 a.m."),
+            Self::CreateDescriptionLabel => ("描述", "Description"),
+            Self::CreateDescriptionPlaceholder => ("写给未来的自己，或写给会打开它的人。", "Write a note for your future self or whoever opens it next."),
+            Self::CreateSelectTracks => ("选择歌曲", "Select tracks"),
+            Self::CreateSearchTracksPlaceholder => ("按曲名、歌手或专辑筛选", "Filter by title, artist, or album"),
+            Self::CreateSelectedCount => ("已选 {count} 首", "{count} selected"),
+            Self::CreateSelectedOrderHint => ("已选择的歌曲会按照下方顺序保存。", "Selected tracks keep the order shown below."),
+            Self::CreateEmptySelection => ("可以先创建空白歌单，之后再添加歌曲。", "You can create an empty playlist and add tracks later."),
+            Self::CreateCancel => ("取消", "Cancel"),
+            Self::CreateSubmit => ("创建歌单", "Create playlist"),
+            Self::CreateSubmitHint => ("创建后会立即出现在侧栏中", "Your playlist appears in the sidebar immediately"),
+            Self::CreateNameRequired => ("请先为歌单写一个名字。", "Give your playlist a name first."),
+            Self::CreateNameTooLong => ("名称请控制在 48 个字符以内。", "Keep the name within 48 characters."),
+            Self::CreateDescriptionTooLong => ("描述请控制在 140 个字符以内。", "Keep the description within 140 characters."),
+            Self::CreateRemoveTrack => ("从已选歌曲中移除", "Remove from selection"),
+            Self::ToastPlaylistCreated => ("歌单「{name}」已创建", "Playlist “{name}” created"),
+            Self::ToastAddedToPlaylist => ("已添加到「{name}」", "Added to “{name}”"),
+            Self::ToastAlreadyInPlaylist => ("「{name}」中已有这首歌", "This track is already in “{name}”"),
+            Self::ToastLiked => ("已加入收藏", "Added to favorites"),
+            Self::ToastUnliked => ("已取消收藏", "Removed from favorites"),
+            Self::ToastLanguageChanged => ("界面语言已切换为简体中文", "Interface language changed to English"),
+            Self::ToastThemeChanged => ("主题已切换为「{name}」", "Theme changed to “{name}”"),
+            Self::ToastDemoNotice => ("当前为演示曲库与本地模拟播放", "Demo library and simulated playback"),
+            Self::CountTrackOne => ("{count} 首歌曲", "{count} track"),
+            Self::CountTrackOther => ("{count} 首歌曲", "{count} tracks"),
+            Self::CountPlaylistOne => ("{count} 个歌单", "{count} playlist"),
+            Self::CountPlaylistOther => ("{count} 个歌单", "{count} playlists"),
+            Self::CountResultOne => ("{count} 个结果", "{count} result"),
+            Self::CountResultOther => ("{count} 个结果", "{count} results"),
+            Self::UnitHours => ("小时", "hr"),
+            Self::UnitMinutes => ("分钟", "min"),
+            Self::UnitTracks => ("首", "tracks"),
+            Self::UnitPlaylists => ("个歌单", "playlists"),
+            Self::CommonYou => ("你", "You"),
+            Self::CommonCurated => ("策展", "Curated"),
+            Self::CommonOriginal => ("原文", "Original"),
+            Self::CommonTranslation => ("翻译", "Translation"),
+            Self::CommonDemoMode => ("演示数据", "Demo data"),
+            Self::CommonViewAll => ("查看全部", "View all"),
+            Self::CommonClose => ("关闭", "Close"),
+            Self::CommonEdit => ("编辑", "Edit"),
+            Self::CommonSave => ("保存", "Save"),
+            Self::CommonSelected => ("已选择", "Selected"),
+        };
+        match locale {
+            Locale::ZhHansCn => zh,
+            Locale::EnUs => en,
+        }
+    }
+}
+
+pub fn tr(locale: Locale, key: MessageKey) -> &'static str {
+    key.text(locale)
+}
+
+pub fn trf(locale: Locale, key: MessageKey, args: &[(&str, &str)]) -> String {
+    let mut message = key.text(locale).to_owned();
+    for (name, value) in args {
+        message = message.replace(&format!("{{{name}}}"), value);
+    }
+    message
+}
+
+pub fn format_number(region: Region, value: u64) -> String {
+    let separator = match region {
+        Region::EnGb => ' ',
+        Region::ZhCn | Region::EnUs => ',',
+    };
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(separator);
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn format_clock(ms: u32) -> String {
+    let total_secs = ms / 1000;
+    let hours = total_secs / 3600;
+    let minutes = (total_secs % 3600) / 60;
+    let seconds = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+pub fn format_clock_12h(ms: u32) -> String {
+    let total_secs = ms / 1000;
+    let hours = total_secs / 3600;
+    let minutes = (total_secs % 3600) / 60;
+    let seconds = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        let minutes = minutes % 60;
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+pub fn format_total_duration(locale: Locale, total_ms: u32) -> String {
+    let total_minutes = total_ms / 60_000;
+    let hours = total_minutes / 60;
+    let minutes = total_minutes % 60;
+    match locale {
+        Locale::ZhHansCn => {
+            if hours > 0 {
+                format!("{hours} {} {minutes} {}", tr(locale, MessageKey::UnitHours), tr(locale, MessageKey::UnitMinutes))
+            } else {
+                format!("{minutes} {}", tr(locale, MessageKey::UnitMinutes))
+            }
+        }
+        Locale::EnUs => {
+            if hours > 0 {
+                format!("{hours} {} {minutes} {}", tr(locale, MessageKey::UnitHours), tr(locale, MessageKey::UnitMinutes))
+            } else {
+                format!("{minutes} {}", tr(locale, MessageKey::UnitMinutes))
+            }
+        }
+    }
+}
+
+pub fn format_track_count(locale: Locale, count: usize) -> String {
+    let key = if count == 1 {
+        MessageKey::CountTrackOne
+    } else {
+        MessageKey::CountTrackOther
+    };
+    trf(locale, key, &[("count", &count.to_string())])
+}
+
+pub fn format_playlist_count(locale: Locale, count: usize) -> String {
+    let key = if count == 1 {
+        MessageKey::CountPlaylistOne
+    } else {
+        MessageKey::CountPlaylistOther
+    };
+    trf(locale, key, &[("count", &count.to_string())])
+}
+
+pub fn format_result_count(locale: Locale, count: usize) -> String {
+    let key = if count == 1 {
+        MessageKey::CountResultOne
+    } else {
+        MessageKey::CountResultOther
+    };
+    trf(locale, key, &[("count", &count.to_string())])
+}
+
+pub fn format_relative_days(
+    locale: Locale,
+    region: Region,
+    days: u16,
+) -> String {
+    if days == 0 {
+        tr(locale, MessageKey::PlaylistUpdatedToday).to_owned()
+    } else if days < 7 {
+        trf(
+            locale,
+            MessageKey::PlaylistUpdatedDays,
+            &[("count", &format_number(region, days as u64))],
+        )
+    } else {
+        trf(
+            locale,
+            MessageKey::PlaylistUpdatedWeeks,
+            &[("count", &format_number(region, (days / 7) as u64))],
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    fn placeholders(message: &str) -> HashSet<&str> {
+        message
+            .split('{')
+            .skip(1)
+            .filter_map(|part| part.split_once('}').map(|(name, _)| name))
+            .collect()
+    }
+
+    #[test]
+    fn every_key_is_present_and_non_empty_in_both_locales() {
+        for key in MessageKey::ALL {
+            let zh = key.text(Locale::ZhHansCn);
+            let en = key.text(Locale::EnUs);
+            assert!(!zh.trim().is_empty(), "empty zh text for {}", key.key());
+            assert!(!en.trim().is_empty(), "empty en text for {}", key.key());
+            assert_eq!(
+                placeholders(zh),
+                placeholders(en),
+                "placeholder mismatch for {}",
+                key.key()
+            );
+        }
+    }
+
+    #[test]
+    fn keys_are_unique_and_namespaced() {
+        let mut seen = HashSet::new();
+        for key in MessageKey::ALL {
+            assert!(seen.insert(key.key()), "duplicate key {}", key.key());
+            assert!(key.key().contains('.'), "non-namespaced key {}", key.key());
+        }
+    }
+
+    #[test]
+    fn interpolation_preserves_original_values() {
+        let text = trf(
+            Locale::EnUs,
+            MessageKey::DiscoverFromPlaylist,
+            &[("name", "深夜漫游")],
+        );
+        assert_eq!(text, "From playlist “深夜漫游”");
+    }
+
+    #[test]
+    fn locale_detection_prefers_supported_languages_and_falls_back_to_english() {
+        assert_eq!(Locale::from_system_tag(Some("zh-CN")), Locale::ZhHansCn);
+        assert_eq!(Locale::from_system_tag(Some("zh_Hans_CN")), Locale::ZhHansCn);
+        assert_eq!(Locale::from_system_tag(Some("en-GB")), Locale::EnUs);
+        assert_eq!(Locale::from_system_tag(Some("fr-FR")), Locale::EnUs);
+        assert_eq!(Locale::from_system_tag(Some("zh-Hant-TW")), Locale::EnUs);
+        assert_eq!(Locale::from_system_tag(None), Locale::EnUs);
+    }
+
+    #[test]
+    fn plurals_and_duration_are_locale_aware() {
+        assert_eq!(format_track_count(Locale::EnUs, 1), "1 track");
+        assert_eq!(format_track_count(Locale::EnUs, 5), "5 tracks");
+        assert_eq!(format_track_count(Locale::ZhHansCn, 1), "1 首歌曲");
+        assert_eq!(format_total_duration(Locale::EnUs, 15_120_000), "4 hr 12 min");
+        assert_eq!(format_total_duration(Locale::ZhHansCn, 15_120_000), "4 小时 12 分钟");
+        assert_eq!(format_number(Region::EnUs, 1_284), "1,284");
+    }
+
+    #[test]
+    fn relative_days_follow_interface_locale_but_keep_content() {
+        assert_eq!(format_relative_days(Locale::ZhHansCn, Region::ZhCn, 0), "今天更新");
+        assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 3), "Updated 3 days ago");
+        assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 14), "Updated 2 weeks ago");
+    }
+}
