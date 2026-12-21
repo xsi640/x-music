@@ -1,12 +1,13 @@
 use gpui::{
-    Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+    Context, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use x_music_core::{PlaylistKind, Route, Track};
 use x_music_i18n::{MessageKey, format_track_count, tr, trf};
 
 use crate::{
+    a11y::FocusKey,
     app::XMusicApp,
-    components::pages,
+    components::{AccessibleControl, A11yState, pages},
     icons,
     theme::Theme,
 };
@@ -37,11 +38,17 @@ fn state_chip(
 
 fn toggle_action(
     id: impl Into<ElementId>,
+    key: FocusKey,
     label: impl Into<SharedString>,
+    aria_label: impl Into<SharedString>,
     icon_data: &'static [u8],
     active: bool,
     theme: &Theme,
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    let aria_label: SharedString = aria_label.into();
     let bg = if active {
         theme.accent_soft
     } else {
@@ -87,7 +94,8 @@ fn toggle_action(
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
         .child(icons::icon(icon_data, 15.0, color))
-        .child(label.into())
+        .child(label.clone())
+        .a11y(app, cx, key, Role::Button, aria_label, A11yState::Toggled(active))
 }
 
 /// Playlist detail page for the selected curated or user-created playlist.
@@ -115,7 +123,15 @@ pub fn render(
             Some(icons::COMPASS),
             &theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Discover, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("playlist.missing.discover"),
+            Role::Button,
+            tr(locale, MessageKey::NavDiscover),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx));
         let mut actions = div()
             .flex()
             .items_center()
@@ -131,7 +147,15 @@ pub fn render(
                     Some(icons::CHEV_LEFT),
                     &theme,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.back(cx))),
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("playlist.missing.back"),
+                    Role::Button,
+                    tr(locale, MessageKey::TitleBack),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| app.back(cx)),
             );
         }
         return div()
@@ -147,8 +171,8 @@ pub fn render(
                 pages::empty_panel(
                     &theme,
                     icons::DISC,
-                    None,
-                    tr(locale, MessageKey::SearchNoResultsTitle).to_owned(),
+                    Some(tr(locale, MessageKey::PlaylistMissingTitle).to_owned()),
+                    tr(locale, MessageKey::PlaylistMissingBody).to_owned(),
                 )
                 .child(actions),
             );
@@ -377,6 +401,19 @@ pub fn render(
             tr(locale, MessageKey::PlaylistPlay)
         };
         let play_icon = if playing_this { icons::PAUSE } else { icons::PLAY };
+        let play_aria_label = if playing_this {
+            trf(
+                locale,
+                MessageKey::A11yPauseTrack,
+                &[("title", playlist.name.as_str())],
+            )
+        } else {
+            trf(
+                locale,
+                MessageKey::A11yPlayPlaylist,
+                &[("name", playlist.name.as_str())],
+            )
+        };
         let play_id = playlist_id.clone();
         actions = actions
             .child(
@@ -386,34 +423,53 @@ pub fn render(
                     Some(play_icon),
                     &theme,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.play", playlist_id.0.clone()),
+                    Role::Button,
+                    play_aria_label,
+                    A11yState::Toggled(playing_this),
+                )
+                .a11y_activate(cx, move |app, _, cx| {
                     if app.state.playback.context_playlist.as_ref() == Some(&play_id) {
                         app.toggle_playback(cx);
                     } else {
                         app.play_playlist(play_id.clone(), 0, cx);
                     }
-                })),
+                }),
             )
             .child(
                 toggle_action(
                     "playlist-shuffle",
+                    FocusKey::scoped("playlist.shuffle", playlist_id.0.clone()),
+                    tr(locale, MessageKey::PlayerShuffle),
                     tr(locale, MessageKey::PlayerShuffle),
                     icons::SHUFFLE,
                     shuffle_on,
                     &theme,
+                    app,
+                    cx,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.toggle_shuffle(cx))),
+                .a11y_activate(cx, |app, _, cx| app.toggle_shuffle(cx)),
             );
     }
     let like_id = playlist_id.clone();
+    let like_aria_label = if liked {
+        tr(locale, MessageKey::DiscoverUnlike)
+    } else {
+        tr(locale, MessageKey::DiscoverLike)
+    };
     actions = actions.child(
         toggle_action(
             "playlist-toggle-like",
+            FocusKey::scoped("playlist.like", playlist_id.0.clone()),
             if liked {
                 tr(locale, MessageKey::PlaylistSaved)
             } else {
                 tr(locale, MessageKey::DiscoverLike)
             },
+            like_aria_label,
             if liked {
                 icons::HEART_FILLED
             } else {
@@ -421,10 +477,12 @@ pub fn render(
             },
             liked,
             &theme,
+            app,
+            cx,
         )
-        .on_click(
-            cx.listener(move |app, _, _, cx| app.toggle_playlist_like(like_id.clone(), cx)),
-        ),
+        .a11y_activate(cx, move |app, _, cx| {
+            app.toggle_playlist_like(like_id.clone(), cx);
+        }),
     );
     info = info.child(actions);
 
@@ -502,7 +560,15 @@ pub fn render(
                     None,
                     &theme,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.back(cx))),
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.back", playlist_id.0.clone()),
+                    Role::Button,
+                    tr(locale, MessageKey::TitleBack),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| app.back(cx)),
             ),
         );
     }
@@ -531,7 +597,15 @@ pub fn render(
                     Some(icons::COMPASS),
                     &theme,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Discover, cx))),
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.empty.discover", playlist_id.0.clone()),
+                    Role::Button,
+                    tr(locale, MessageKey::NavDiscover),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx)),
             )
             .child(
                 pages::secondary_button(
@@ -540,16 +614,24 @@ pub fn render(
                     Some(icons::PLUS),
                     &theme,
                 )
-                .on_click(
-                    cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)),
-                ),
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.empty.create", playlist_id.0.clone()),
+                    Role::Button,
+                    tr(locale, MessageKey::SearchCreatePlaylist),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, window, cx| {
+                    app.open_create_playlist(window, cx);
+                }),
             );
         root = root.child(
             pages::empty_panel(
                 &theme,
                 icons::PLUS,
-                None,
-                tr(locale, MessageKey::CreateEmptySelection).to_owned(),
+                Some(tr(locale, MessageKey::PlaylistEmptyTitle).to_owned()),
+                tr(locale, MessageKey::PlaylistEmptyBody).to_owned(),
             )
             .child(empty_actions),
         );

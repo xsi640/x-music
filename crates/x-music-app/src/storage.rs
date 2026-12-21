@@ -1,0 +1,938 @@
+use std::{
+    ffi::{OsStr, OsString},
+    fmt,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use x_music_core::{AppState, PersistedState, PersistenceError, restore_state};
+
+pub const AUTOSAVE_INTERVAL_MS: u32 = 1_000;
+pub const AUTOSAVE_RETRY_MS: u32 = 5_000;
+const APP_DIR_NAME: &str = "X-MUSIC";
+const STATE_FILE_NAME: &str = "state.json";
+const UNIQUE_FILE_ATTEMPTS: u8 = 128;
+static NEXT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadStatus {
+    Loaded,
+    FirstRun,
+    RestoredDefaults,
+    ReadFailed,
+}
+
+#[derive(Debug)]
+pub struct LoadResult {
+    pub state: AppState,
+    pub path: PathBuf,
+    pub saved_json: Option<String>,
+    pub status: LoadStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSaveOutcome {
+    Idle,
+    Saved,
+    Failed,
+}
+
+#[derive(Debug)]
+pub enum StorageError {
+    Io(io::Error),
+    InvalidState(PersistenceError),
+}
+
+impl fmt::Display for StorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "state I/O failed: {error}"),
+            Self::InvalidState(error) => write!(f, "state serialization failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for StorageError {}
+
+pub fn default_state_path() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join(APP_DIR_NAME).join(STATE_FILE_NAME);
+    }
+    if let Some(config_home) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(config_home)
+            .join("x-music")
+            .join(STATE_FILE_NAME);
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join(".config")
+            .join("x-music")
+            .join(STATE_FILE_NAME);
+    }
+    PathBuf::from(STATE_FILE_NAME)
+}
+
+pub fn load() -> LoadResult {
+    load_from(&default_state_path())
+}
+
+pub fn load_from(path: &Path) -> LoadResult {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return LoadResult {
+                state: AppState::demo(),
+                path: path.to_path_buf(),
+                saved_json: None,
+                status: LoadStatus::FirstRun,
+            };
+        }
+        Err(_) => {
+            return LoadResult {
+                state: AppState::demo(),
+                path: path.to_path_buf(),
+                saved_json: None,
+                status: LoadStatus::ReadFailed,
+            };
+        }
+    };
+    let json = match String::from_utf8(bytes) {
+        Ok(json) => json,
+        Err(_) => {
+            quarantine_invalid_file(path);
+            return restored_defaults(path);
+        }
+    };
+
+    match restore_state(&json) {
+        Ok(state) => {
+            let saved_json = PersistedState::from_state(&state)
+                .to_json()
+                .ok()
+                .or(Some(json));
+            LoadResult {
+                state,
+                path: path.to_path_buf(),
+                saved_json,
+                status: LoadStatus::Loaded,
+            }
+        }
+        Err(_) => {
+            quarantine_invalid_file(path);
+            restored_defaults(path)
+        }
+    }
+}
+
+fn restored_defaults(path: &Path) -> LoadResult {
+    LoadResult {
+        state: AppState::demo(),
+        path: path.to_path_buf(),
+        saved_json: None,
+        status: LoadStatus::RestoredDefaults,
+    }
+}
+
+pub fn save_to(path: &Path, state: &AppState) -> Result<String, StorageError> {
+    let snapshot = PersistedState::from_state(state)
+        .to_json()
+        .map_err(StorageError::InvalidState)?;
+    write_snapshot(path, &snapshot).map_err(StorageError::Io)?;
+    Ok(snapshot)
+}
+
+fn quarantine_invalid_file(path: &Path) {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let process_id = std::process::id();
+    for attempt in 0..UNIQUE_FILE_ATTEMPTS {
+        let backup = backup_path(path, &format!(".invalid-{stamp}-{process_id}-{attempt}"));
+        match copy_file_to_new_backup(path, &backup) {
+            Ok(()) => {
+                let _ = retry_transient_file_lock(|| fs::remove_file(path));
+                return;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return,
+        }
+    }
+}
+
+fn preserve_existing_target(path: &Path) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let process_id = std::process::id();
+    for attempt in 0..UNIQUE_FILE_ATTEMPTS {
+        let backup = backup_path(
+            path,
+            &format!(".preserved-{stamp}-{process_id}-{attempt}"),
+        );
+        match copy_file_to_new_backup(path, &backup) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique state backup file",
+    ))
+}
+
+fn backup_path(path: &Path, suffix: &str) -> PathBuf {
+    let file_name = path
+        .file_name()
+        .unwrap_or_else(|| OsStr::new(STATE_FILE_NAME));
+    let mut backup_name = OsString::new();
+    backup_name.push(file_name);
+    backup_name.push(suffix);
+    path.with_file_name(backup_name)
+}
+
+fn copy_file_to_new_backup(source: &Path, backup: &Path) -> io::Result<()> {
+    let mut source_file = fs::File::open(source)?;
+    let mut backup_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(backup)?;
+    let copy_result = (|| {
+        io::copy(&mut source_file, &mut backup_file)?;
+        backup_file.sync_all()
+    })();
+    drop(source_file);
+    drop(backup_file);
+    if let Err(error) = copy_result {
+        remove_file_best_effort(backup);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_snapshot(path: &Path, snapshot: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let file_name = path
+        .file_name()
+        .unwrap_or_else(|| OsStr::new(STATE_FILE_NAME));
+    let (mut file, temp_path) = create_temp_snapshot_file(parent, file_name)?;
+    let write_result = (|| {
+        file.write_all(snapshot.as_bytes())?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(error) = write_result {
+        remove_file_best_effort(&temp_path);
+        return Err(error);
+    }
+    let replace_result = replace_snapshot(&temp_path, path);
+    if replace_result.is_err() {
+        remove_file_best_effort(&temp_path);
+    }
+    replace_result
+}
+
+fn create_temp_snapshot_file(parent: &Path, file_name: &OsStr) -> io::Result<(fs::File, PathBuf)> {
+    let process_id = std::process::id();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    for _ in 0..UNIQUE_FILE_ATTEMPTS {
+        let sequence = NEXT_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut temp_name = OsString::from(".");
+        temp_name.push(file_name);
+        temp_name.push(format!(".tmp-{process_id}-{nonce:x}-{sequence:x}"));
+        let temp_path = parent.join(temp_name);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(file) => return Ok((file, temp_path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a unique state snapshot temporary file",
+    ))
+}
+
+#[cfg(not(windows))]
+fn replace_snapshot(temp_path: &Path, target_path: &Path) -> io::Result<()> {
+    fs::rename(temp_path, target_path)
+}
+
+#[cfg(windows)]
+fn replace_snapshot(temp_path: &Path, target_path: &Path) -> io::Result<()> {
+    retry_transient_file_lock(|| fs::rename(temp_path, target_path))
+}
+
+#[cfg(windows)]
+fn is_transient_file_lock(error: &io::Error) -> bool {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    matches!(
+        error.raw_os_error(),
+        Some(ERROR_ACCESS_DENIED) | Some(ERROR_SHARING_VIOLATION) | Some(ERROR_LOCK_VIOLATION)
+    )
+}
+
+#[cfg(windows)]
+fn retry_transient_file_lock<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const MAX_ATTEMPTS: u8 = 8;
+    const RETRY_DELAY_MS: u64 = 10;
+
+    for attempt in 0..MAX_ATTEMPTS {
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if attempt + 1 < MAX_ATTEMPTS
+                    && is_transient_file_lock(&error) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(RETRY_DELAY_MS));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("retry_transient_file_lock loop always returns")
+}
+
+#[cfg(not(windows))]
+fn retry_transient_file_lock<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    operation()
+}
+
+fn remove_file_best_effort(path: &Path) {
+    let _ = retry_transient_file_lock(|| fs::remove_file(path));
+}
+
+pub struct PersistenceManager {
+    path: PathBuf,
+    last_saved_json: Option<String>,
+    dirty_ms: u32,
+    last_failed_json: Option<String>,
+    preserve_unreadable_target: bool,
+}
+
+impl PersistenceManager {
+    pub fn new(path: PathBuf, saved_json: Option<String>) -> Self {
+        Self {
+            path,
+            last_saved_json: saved_json,
+            dirty_ms: 0,
+            last_failed_json: None,
+            preserve_unreadable_target: false,
+        }
+    }
+
+    /// Build a manager whose baseline matches the loaded state.
+    ///
+    /// First-run and fallback states have no saved snapshot on disk. Using
+    /// their canonical JSON as the baseline prevents a mere launch from
+    /// creating or overwriting the state file before the user changes anything.
+    pub fn from_load(load: &LoadResult) -> Self {
+        let baseline = load
+            .saved_json
+            .clone()
+            .or_else(|| PersistedState::from_state(&load.state).to_json().ok());
+        let mut manager = Self::new(load.path.clone(), baseline);
+        manager.preserve_unreadable_target = matches!(
+            load.status,
+            LoadStatus::ReadFailed | LoadStatus::RestoredDefaults
+        );
+        manager
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn save_snapshot(&mut self, snapshot: &str) -> io::Result<()> {
+        if self.preserve_unreadable_target {
+            preserve_existing_target(&self.path)?;
+            self.preserve_unreadable_target = false;
+        }
+        write_snapshot(&self.path, snapshot)
+    }
+
+    pub fn tick(&mut self, state: &AppState, delta_ms: u32) -> AutoSaveOutcome {
+        let Ok(snapshot) = PersistedState::from_state(state).to_json() else {
+            return AutoSaveOutcome::Failed;
+        };
+        if self.last_saved_json.as_deref() == Some(snapshot.as_str()) {
+            self.dirty_ms = 0;
+            self.last_failed_json = None;
+            return AutoSaveOutcome::Idle;
+        }
+
+        let retrying_same_failure = self.last_failed_json.as_deref() == Some(snapshot.as_str());
+        let threshold = if retrying_same_failure {
+            AUTOSAVE_RETRY_MS
+        } else {
+            AUTOSAVE_INTERVAL_MS
+        };
+        self.dirty_ms = self.dirty_ms.saturating_add(delta_ms);
+        if self.dirty_ms < threshold {
+            return AutoSaveOutcome::Idle;
+        }
+        self.dirty_ms = 0;
+
+        match self.save_snapshot(&snapshot) {
+            Ok(()) => {
+                self.last_saved_json = Some(snapshot);
+                self.last_failed_json = None;
+                AutoSaveOutcome::Saved
+            }
+            Err(_) => {
+                let first_failure = !retrying_same_failure;
+                self.last_failed_json = Some(snapshot);
+                if first_failure {
+                    AutoSaveOutcome::Failed
+                } else {
+                    AutoSaveOutcome::Idle
+                }
+            }
+        }
+    }
+
+    pub fn flush(&mut self, state: &AppState) -> bool {
+        let Ok(snapshot) = PersistedState::from_state(state).to_json() else {
+            return false;
+        };
+        if self.last_saved_json.as_deref() == Some(snapshot.as_str()) {
+            self.dirty_ms = 0;
+            self.last_failed_json = None;
+            return true;
+        }
+        match self.save_snapshot(&snapshot) {
+            Ok(()) => {
+                self.last_saved_json = Some(snapshot);
+                self.last_failed_json = None;
+                self.dirty_ms = 0;
+                true
+            }
+            Err(_) => {
+                self.last_failed_json = Some(snapshot);
+                false
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "x-music-storage-{}-{id}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn invalid_backups(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.to_string_lossy().contains(".invalid-"))
+            .collect()
+    }
+
+    fn preserved_backups(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.to_string_lossy().contains(".preserved-"))
+            .collect()
+    }
+
+    fn assert_no_temp_files(dir: &Path) {
+        let temps: Vec<_> = fs::read_dir(dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(temps.is_empty(), "unexpected temporary files: {temps:?}");
+    }
+
+    #[test]
+    fn temporary_snapshot_names_are_unique() {
+        let dir = temp_dir("unique-temp");
+        let (first_file, first_path) =
+            create_temp_snapshot_file(&dir, OsStr::new("state.json")).expect("first temp");
+        let (second_file, second_path) =
+            create_temp_snapshot_file(&dir, OsStr::new("state.json")).expect("second temp");
+
+        assert_ne!(first_path, second_path);
+        let first_name = first_path.file_name().expect("first name").to_string_lossy();
+        assert!(first_name.starts_with(".state.json.tmp-"));
+        drop(first_file);
+        drop(second_file);
+        fs::remove_file(first_path).expect("remove first temp");
+        fs::remove_file(second_path).expect("remove second temp");
+        assert_no_temp_files(&dir);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_file_starts_from_demo_without_writing() {
+        let dir = temp_dir("missing");
+        let path = dir.join("state.json");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.status, LoadStatus::FirstRun);
+        assert_eq!(loaded.state, AppState::demo());
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn save_and_load_roundtrip_preserves_settings_and_playlists() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("nested").join("state.json");
+        let mut state = AppState::demo();
+        state.library.settings.theme = x_music_core::ThemeId::EditorialMono;
+        state.playback.volume = 0.35;
+        state.create_playlist("Night Train", "Late drive", vec![x_music_core::TrackId(2)]);
+
+        save_to(&path, &state).expect("save");
+        assert!(path.exists());
+        let loaded = load_from(&path);
+        assert_eq!(loaded.status, LoadStatus::Loaded);
+        assert!(loaded.saved_json.is_some());
+        assert!(!loaded.state.playback.is_playing);
+        assert_eq!(loaded.state.library.settings.theme, x_music_core::ThemeId::EditorialMono);
+        assert!((loaded.state.playback.volume - 0.35).abs() < f32::EPSILON);
+        assert!(loaded.state.library.playlists.iter().any(|p| p.name == "Night Train"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_file_is_quarantined_and_falls_back_to_demo() {
+        let dir = temp_dir("invalid");
+        let path = dir.join("state.json");
+        fs::write(&path, "{ definitely not json").expect("write invalid");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.status, LoadStatus::RestoredDefaults);
+        assert_eq!(loaded.state, AppState::demo());
+        assert!(!path.exists());
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".invalid-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_utf8_is_quarantined_without_data_loss() {
+        let dir = temp_dir("invalid-utf8");
+        let path = dir.join("state.json");
+        let original = [0xff, 0xfe, b'{', b'}'];
+        fs::write(&path, original).expect("write invalid utf8");
+
+        let loaded = load_from(&path);
+        assert_eq!(loaded.status, LoadStatus::RestoredDefaults);
+        assert_eq!(loaded.state, AppState::demo());
+        assert!(!path.exists());
+
+        let backups = invalid_backups(&dir);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(&backups[0]).expect("read backup"), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quarantine_preserves_existing_backups() {
+        let dir = temp_dir("invalid-collision");
+        let path = dir.join("state.json");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time")
+            .as_secs();
+        let process_id = std::process::id();
+        let mut sentinels = Vec::new();
+        for offset in -3_i64..=3 {
+            let second = (stamp as i64 + offset) as u64;
+            for attempt in 0..=1 {
+                let backup = dir.join(format!(
+                    "state.json.invalid-{second}-{process_id}-{attempt}"
+                ));
+                let content = format!("existing-{offset}-{attempt}");
+                fs::write(&backup, &content).expect("write sentinel");
+                sentinels.push((backup, content));
+            }
+        }
+
+        fs::write(&path, b"first corrupt snapshot").expect("write first corrupt");
+        let first = load_from(&path);
+        assert_eq!(first.status, LoadStatus::RestoredDefaults);
+        assert!(!path.exists());
+
+        fs::write(&path, b"second corrupt snapshot").expect("write second corrupt");
+        let second = load_from(&path);
+        assert_eq!(second.status, LoadStatus::RestoredDefaults);
+        assert!(!path.exists());
+
+        for (backup, content) in &sentinels {
+            assert_eq!(fs::read_to_string(backup).expect("read sentinel"), *content);
+        }
+        let backups = invalid_backups(&dir);
+        assert!(backups.len() >= sentinels.len() + 2);
+        let contents: Vec<_> = backups
+            .iter()
+            .map(|backup| fs::read_to_string(backup).expect("read backup"))
+            .collect();
+        assert!(contents.iter().any(|content| content == "first corrupt snapshot"));
+        assert!(contents.iter().any(|content| content == "second corrupt snapshot"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_failed_load_preserves_existing_target_before_first_save() {
+        let dir = temp_dir("preserve-read-failed");
+        let path = dir.join("state.json");
+        let original = b"unreadable-but-user-owned-state".to_vec();
+        fs::write(&path, &original).expect("write original state");
+
+        let loaded = LoadResult {
+            state: AppState::demo(),
+            path: path.clone(),
+            saved_json: None,
+            status: LoadStatus::ReadFailed,
+        };
+        let mut manager = PersistenceManager::from_load(&loaded);
+        let mut state = loaded.state;
+
+        assert_eq!(
+            manager.tick(&state, AUTOSAVE_INTERVAL_MS),
+            AutoSaveOutcome::Idle
+        );
+        assert_eq!(fs::read(&path).expect("read original"), original);
+        assert!(preserved_backups(&dir).is_empty());
+
+        state.playback.volume = 0.62;
+        assert_eq!(
+            manager.tick(&state, AUTOSAVE_INTERVAL_MS),
+            AutoSaveOutcome::Saved
+        );
+        assert_no_temp_files(&dir);
+
+        let restored = restore_state(&fs::read_to_string(&path).expect("read new state"))
+            .expect("restore new state");
+        assert!((restored.playback.volume - 0.62).abs() < f32::EPSILON);
+        let backups = preserved_backups(&dir);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            fs::read(&backups[0]).expect("read preserved backup"),
+            original
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn preserving_unreadable_target_avoids_overwriting_existing_backups() {
+        let dir = temp_dir("preserve-collision");
+        let path = dir.join("state.json");
+        let original = b"original unreadable state".to_vec();
+        fs::write(&path, &original).expect("write original state");
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time")
+            .as_secs();
+        let process_id = std::process::id();
+        let mut sentinels = Vec::new();
+        for offset in -3_i64..=3 {
+            let second = (stamp as i64 + offset) as u64;
+            for attempt in 0..=1 {
+                let backup = dir.join(format!(
+                    "state.json.preserved-{second}-{process_id}-{attempt}"
+                ));
+                let content = format!("existing-preserved-{offset}-{attempt}");
+                fs::write(&backup, &content).expect("write sentinel");
+                sentinels.push((backup, content));
+            }
+        }
+
+        let loaded = LoadResult {
+            state: AppState::demo(),
+            path: path.clone(),
+            saved_json: None,
+            status: LoadStatus::ReadFailed,
+        };
+        let mut manager = PersistenceManager::from_load(&loaded);
+        let mut state = loaded.state;
+        state.playback.volume = 0.73;
+        assert_eq!(
+            manager.tick(&state, AUTOSAVE_INTERVAL_MS),
+            AutoSaveOutcome::Saved
+        );
+        assert_no_temp_files(&dir);
+
+        let restored = restore_state(&fs::read_to_string(&path).expect("read new state"))
+            .expect("restore new state");
+        assert!((restored.playback.volume - 0.73).abs() < f32::EPSILON);
+        for (backup, content) in &sentinels {
+            assert_eq!(fs::read_to_string(backup).expect("read sentinel"), *content);
+        }
+        let backups = preserved_backups(&dir);
+        assert_eq!(backups.len(), sentinels.len() + 1);
+        let contents: Vec<_> = backups
+            .iter()
+            .map(|backup| fs::read(backup).expect("read preserved backup"))
+            .collect();
+        assert!(
+            contents
+                .iter()
+                .any(|content| content.as_slice() == original.as_slice())
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn replacing_existing_snapshot_leaves_no_temporary_files() {
+        let dir = temp_dir("replace-existing");
+        let path = dir.join("state.json");
+        let mut state = AppState::demo();
+        state.playback.volume = 0.2;
+        let first = save_to(&path, &state).expect("first save");
+
+        state.playback.volume = 0.8;
+        let second = save_to(&path, &state).expect("second save");
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(&path).expect("read state"), second);
+        assert_no_temp_files(&dir);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failed_autosave_preserves_data_and_honors_retry_interval() {
+        let dir = temp_dir("autosave-failure");
+        let path = dir.join("state.json");
+        let occupied = path.join("occupied");
+        let sentinel = occupied.join("keep.txt");
+        fs::create_dir_all(&occupied).expect("block target");
+        fs::write(&sentinel, b"keep").expect("write sentinel");
+        let mut manager = PersistenceManager::new(path.clone(), None);
+        let state = AppState::demo();
+
+        assert_eq!(manager.tick(&state, 999), AutoSaveOutcome::Idle);
+        assert_eq!(manager.tick(&state, 1), AutoSaveOutcome::Failed);
+        assert_no_temp_files(&dir);
+        assert_eq!(fs::read(&sentinel).expect("read sentinel"), b"keep");
+
+        assert_eq!(manager.tick(&state, 4_999), AutoSaveOutcome::Idle);
+        assert_eq!(manager.tick(&state, 1), AutoSaveOutcome::Idle);
+        assert_no_temp_files(&dir);
+        assert_eq!(fs::read(&sentinel).expect("read sentinel"), b"keep");
+
+        fs::remove_dir_all(&path).expect("unblock target");
+        assert!(manager.flush(&state));
+        let restored = restore_state(&fs::read_to_string(&path).expect("read state"))
+            .expect("restore state");
+        assert!(!restored.playback.is_playing);
+        assert!((restored.playback.volume - state.playback.volume).abs() < f32::EPSILON);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn read_failure_during_lock_preserves_target_after_unlock() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = temp_dir("preserve-locked-read");
+        let path = dir.join("state.json");
+        let original = b"locked user state".to_vec();
+        fs::write(&path, &original).expect("write original state");
+
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("lock state file");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.status, LoadStatus::ReadFailed);
+        let mut manager = PersistenceManager::from_load(&loaded);
+        let mut state = loaded.state;
+        state.playback.volume = 0.67;
+
+        assert_eq!(
+            manager.tick(&state, AUTOSAVE_INTERVAL_MS),
+            AutoSaveOutcome::Failed
+        );
+        assert_no_temp_files(&dir);
+        assert!(preserved_backups(&dir).is_empty());
+        assert_eq!(
+            manager.tick(&state, AUTOSAVE_RETRY_MS - 1),
+            AutoSaveOutcome::Idle
+        );
+        drop(lock);
+
+        assert_eq!(
+            manager.tick(&state, AUTOSAVE_RETRY_MS),
+            AutoSaveOutcome::Saved
+        );
+        assert_no_temp_files(&dir);
+        let restored = restore_state(&fs::read_to_string(&path).expect("read new state"))
+            .expect("restore new state");
+        assert!((restored.playback.volume - 0.67).abs() < f32::EPSILON);
+        let backups = preserved_backups(&dir);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            fs::read(&backups[0]).expect("read preserved backup"),
+            original
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_save_preserves_previous_snapshot_and_cleans_temporary_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = temp_dir("locked-target");
+        let path = dir.join("state.json");
+        let mut state = AppState::demo();
+        state.playback.volume = 0.2;
+        let previous = save_to(&path, &state).expect("initial save");
+
+        state.playback.volume = 0.8;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("lock state file");
+        let result = save_to(&path, &state);
+        assert!(matches!(result, Err(StorageError::Io(_))));
+        assert_no_temp_files(&dir);
+        drop(lock);
+
+        assert_eq!(fs::read_to_string(&path).expect("read old state"), previous);
+        let next = save_to(&path, &state).expect("save after unlock");
+        assert_ne!(next, previous);
+        assert_eq!(fs::read_to_string(&path).expect("read new state"), next);
+        assert_no_temp_files(&dir);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_retries_transient_windows_share_violation() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::{Duration, Instant};
+
+        let dir = temp_dir("transient-lock");
+        let path = dir.join("state.json");
+        let mut state = AppState::demo();
+        state.playback.volume = 0.2;
+        let previous = save_to(&path, &state).expect("initial save");
+
+        state.playback.volume = 0.7;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("lock state file");
+        let watched = dir.clone();
+        let releaser = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                let temp_seen = fs::read_dir(&watched)
+                    .expect("read watched dir")
+                    .filter_map(Result::ok)
+                    .any(|entry| entry.file_name().to_string_lossy().contains(".tmp-"));
+                if temp_seen {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(3));
+            drop(lock);
+        });
+
+        let result = save_to(&path, &state);
+        releaser.join().expect("release state lock");
+        assert_no_temp_files(&dir);
+        let saved = result.expect("save should retry a transient rename lock");
+        assert_ne!(saved, previous);
+        assert_eq!(fs::read_to_string(&path).expect("read state"), saved);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn autosave_throttles_changes_and_flushes_immediately() {
+        let dir = temp_dir("autosave");
+        let path = dir.join("state.json");
+        let mut manager = PersistenceManager::new(path.clone(), None);
+        let mut state = AppState::demo();
+
+        assert_eq!(manager.tick(&state, 250), AutoSaveOutcome::Idle);
+        assert!(!path.exists());
+        assert_eq!(manager.tick(&state, 750), AutoSaveOutcome::Saved);
+        assert!(path.exists());
+        assert_eq!(manager.tick(&state, 1_000), AutoSaveOutcome::Idle);
+
+        state.playback.volume = 0.25;
+        assert_eq!(manager.tick(&state, 250), AutoSaveOutcome::Idle);
+        assert!(manager.flush(&state));
+        let restored = restore_state(&fs::read_to_string(&path).expect("read")).expect("restore");
+        assert!((restored.playback.volume - 0.25).abs() < f32::EPSILON);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn launch_does_not_write_until_state_changes() {
+        let dir = temp_dir("launch-baseline");
+        let path = dir.join("state.json");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.status, LoadStatus::FirstRun);
+        let mut manager = PersistenceManager::from_load(&loaded);
+        let mut state = loaded.state;
+
+        assert_eq!(manager.tick(&state, AUTOSAVE_INTERVAL_MS), AutoSaveOutcome::Idle);
+        assert!(!path.exists());
+
+        state.playback.volume = 0.6;
+        assert_eq!(manager.tick(&state, AUTOSAVE_INTERVAL_MS), AutoSaveOutcome::Saved);
+        assert!(path.exists());
+
+        state.playback.volume = 0.4;
+        assert_eq!(manager.tick(&state, AUTOSAVE_INTERVAL_MS), AutoSaveOutcome::Saved);
+        let restored = restore_state(&fs::read_to_string(&path).expect("read")).expect("restore");
+        assert!((restored.playback.volume - 0.4).abs() < f32::EPSILON);
+        let _ = fs::remove_dir_all(dir);
+    }
+}

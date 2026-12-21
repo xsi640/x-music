@@ -13,13 +13,121 @@ pub mod settings;
 pub mod sidebar;
 pub mod titlebar;
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Context, Div, ElementId, SharedString, Stateful, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, ElementId, KeyDownEvent, Role, SharedString, Stateful,
+    Toggled, Window, div, prelude::*, px,
 };
 use x_music_core::{CoverId, Playlist, Track};
-use x_music_i18n::{format_number, format_track_count, tr, MessageKey};
+use x_music_i18n::{format_number, format_track_count, tr, trf, MessageKey};
 
-use crate::{app::XMusicApp, covers, icons, theme::Theme};
+use crate::{a11y::{FocusKey, is_activation_key}, app::XMusicApp, covers, icons, theme::Theme};
+
+/// Accessible state announced by a shared control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum A11yState {
+    None,
+    Selected(bool),
+    Toggled(bool),
+}
+
+/// Deterministic accessibility id derived from a business-stable focus key.
+pub(crate) fn accessibility_id_for_key(key: &FocusKey) -> SharedString {
+    match key {
+        FocusKey::Named(name) => format!("xmusic-{name}"),
+        FocusKey::Scoped { namespace, id } => format!("xmusic-{namespace}-{id}"),
+    }
+    .into()
+}
+
+/// Shared focus, semantics, focus-ring, and activation toolkit for stateful
+/// controls.
+pub(crate) trait AccessibleControl: Sized {
+    /// Attach a persistent focus handle, role, localized label, optional ARIA
+    /// state, and a theme-aware keyboard focus ring.
+    fn a11y(
+        self,
+        app: &mut XMusicApp,
+        cx: &mut Context<XMusicApp>,
+        key: FocusKey,
+        role: Role,
+        label: impl Into<SharedString>,
+        state: A11yState,
+    ) -> Stateful<Div>;
+
+    /// Wire the same action to pointer click and Enter/Space activation.
+    fn a11y_activate(
+        self,
+        cx: &mut Context<XMusicApp>,
+        action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>) + 'static,
+    ) -> Stateful<Div>;
+}
+
+impl AccessibleControl for Stateful<Div> {
+    fn a11y(
+        self,
+        app: &mut XMusicApp,
+        cx: &mut Context<XMusicApp>,
+        key: FocusKey,
+        role: Role,
+        label: impl Into<SharedString>,
+        state: A11yState,
+    ) -> Stateful<Div> {
+        let theme = app.theme().clone();
+        let accessibility_id = accessibility_id_for_key(&key);
+        let focus_handle = app.focus_handle(key, cx);
+        let control = self
+            .track_focus(&focus_handle)
+            .role(role)
+            .aria_label(label)
+            .accessibility_id(accessibility_id)
+            .focus_visible(move |style| {
+                style
+                    .border_1()
+                    .border_color(theme.accent)
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.0),
+                        px(0.0),
+                        theme.accent.opacity(0.55),
+                    )
+                    .blur_radius(px(0.0))
+                    .spread_radius(px(2.0))])
+            });
+        match state {
+            A11yState::None => control,
+            A11yState::Selected(selected) => control.aria_selected(selected),
+            A11yState::Toggled(toggled) => control.aria_toggled(if toggled {
+                Toggled::True
+            } else {
+                Toggled::False
+            }),
+        }
+    }
+
+    fn a11y_activate(
+        self,
+        cx: &mut Context<XMusicApp>,
+        action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>) + 'static,
+    ) -> Stateful<Div> {
+        let action: Rc<dyn Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>)> =
+            Rc::new(action);
+        let click_action = action.clone();
+        let key_action = action;
+        self.on_click(cx.listener(move |app, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            click_action(app, window, cx);
+        }))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            key_action(app, window, cx);
+        }))
+    }
+}
 
 /// Shared square icon button used by dock and overlay controls.
 pub(crate) fn icon_button(
@@ -212,10 +320,36 @@ pub(crate) fn track_row(
     let row_hover = theme.panel_hover;
     let title_color = if active { theme.accent } else { theme.text };
     let index_label = format_number(region, (index + 1) as u64);
-    let play_key = format!("{list_id}-play-{}", track_id.0);
+    let play_element_id = format!("{list_id}-play-{}", track_id.0);
     let row_key = format!("{list_id}-row-{}", track_id.0);
-    let like_key = format!("{list_id}-like-{}", track_id.0);
-    let add_key = format!("{list_id}-add-{}", track_id.0);
+    let like_element_id = format!("{list_id}-like-{}", track_id.0);
+    let add_element_id = format!("{list_id}-add-{}", track_id.0);
+    let play_key = FocusKey::scoped("track-row-play", format!("{list_id}:{}", track_id.0));
+    let like_key = FocusKey::scoped("track-row-like", format!("{list_id}:{}", track_id.0));
+    let add_key = FocusKey::scoped("track-row-add", format!("{list_id}:{}", track_id.0));
+    let play_label = trf(
+        locale,
+        if is_playing {
+            MessageKey::A11yPauseTrack
+        } else {
+            MessageKey::A11yPlayTrack
+        },
+        &[("title", track.title.as_str())],
+    );
+    let like_label = trf(
+        locale,
+        if liked {
+            MessageKey::A11yUnlikeTrack
+        } else {
+            MessageKey::A11yLikeTrack
+        },
+        &[("title", track.title.as_str())],
+    );
+    let add_label = trf(
+        locale,
+        MessageKey::A11yAddTrackToPlaylist,
+        &[("title", track.title.as_str())],
+    );
 
     let index_color = if active {
         theme.accent
@@ -223,7 +357,7 @@ pub(crate) fn track_row(
         theme.text_faint
     };
     let mut play_area = div()
-        .id(play_key)
+        .id(play_element_id)
         .flex()
         .flex_1()
         .min_w(px(0.0))
@@ -231,7 +365,8 @@ pub(crate) fn track_row(
         .gap(px(12.0))
         .cursor_pointer()
         .rounded(px(theme.radius_sm))
-        .on_click(cx.listener(move |app, _, _, cx| app.play_track(track_id, cx)))
+        .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
+        .a11y_activate(cx, move |app, _, cx| app.play_track(track_id, cx))
         .child(
             div()
                 .w(px(22.0))
@@ -326,7 +461,7 @@ pub(crate) fn track_row(
     let like_hover = theme.panel_hover;
     let like_active = theme.panel_active;
     let like_button = div()
-        .id(like_key)
+        .id(like_element_id)
         .flex()
         .flex_none()
         .items_center()
@@ -336,7 +471,15 @@ pub(crate) fn track_row(
         .cursor_pointer()
         .hover(move |style| style.bg(like_hover))
         .active(move |style| style.bg(like_active))
-        .on_click(cx.listener(move |app, _, _, cx| app.toggle_like(track_id, cx)))
+        .a11y(
+            app,
+            cx,
+            like_key,
+            Role::Button,
+            like_label,
+            A11yState::Toggled(liked),
+        )
+        .a11y_activate(cx, move |app, _, cx| app.toggle_like(track_id, cx))
         .child(icons::icon(
             if liked {
                 icons::HEART_FILLED
@@ -347,10 +490,12 @@ pub(crate) fn track_row(
             like_color,
         ));
 
-    let add_button = icon_button(add_key, icons::PLUS, 15.0, 32.0, &theme)
-        .on_click(cx.listener(move |app, _, _, cx| app.open_add_to_playlist(track_id, cx)));
+    let add_button = icon_button(add_element_id, icons::PLUS, 15.0, 32.0, &theme)
+        .a11y(app, cx, add_key, Role::Button, add_label, A11yState::None)
+        .a11y_activate(cx, move |app, window, cx| {
+            app.open_add_to_playlist(track_id, window, cx)
+        });
 
-    let _ = locale;
     div()
         .id(row_key)
         .flex()
@@ -449,6 +594,13 @@ pub(crate) fn playlist_card(
         );
     }
 
+    let open_label = trf(
+        locale,
+        MessageKey::A11yOpenPlaylist,
+        &[("name", playlist.name.as_str())],
+    );
+    let open_key = FocusKey::scoped("playlist-card-open", format!("{id_prefix}:{}", playlist.id.0));
+
     div()
         .id(card_id)
         .flex()
@@ -461,7 +613,8 @@ pub(crate) fn playlist_card(
         .bg(theme.panel)
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(border_hover))
-        .on_click(cx.listener(move |app, _, _, cx| app.open_playlist(playlist_id.clone(), cx)))
+        .a11y(app, cx, open_key, Role::Button, open_label, A11yState::None)
+        .a11y_activate(cx, move |app, _, cx| app.open_playlist(playlist_id.clone(), cx))
         .child(covers::playlist_collage(
             &covers,
             collage_size,
@@ -497,4 +650,33 @@ pub(crate) fn playlist_card(
         )
         .child(icons::icon(icons::CHEV_RIGHT, 15.0, theme.text_faint))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accessibility_ids_derive_from_business_focus_keys() {
+        assert_eq!(
+            accessibility_id_for_key(&FocusKey::named("player.play")).to_string(),
+            "xmusic-player.play"
+        );
+        assert_eq!(
+            accessibility_id_for_key(&FocusKey::scoped("track-row-play", "library:42"))
+                .to_string(),
+            "xmusic-track-row-play-library:42"
+        );
+        assert_ne!(
+            accessibility_id_for_key(&FocusKey::scoped("track-row-play", "library:42")),
+            accessibility_id_for_key(&FocusKey::scoped("track-row-like", "library:42"))
+        );
+    }
+
+    #[test]
+    fn accessible_state_distinguishes_selection_and_toggle() {
+        assert_eq!(A11yState::Selected(true), A11yState::Selected(true));
+        assert_ne!(A11yState::Selected(true), A11yState::Toggled(true));
+        assert_ne!(A11yState::Toggled(true), A11yState::Toggled(false));
+    }
 }

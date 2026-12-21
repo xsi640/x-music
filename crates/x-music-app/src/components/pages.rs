@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use x_music_core::{AudioFormat, CoverId, Playlist, PlaylistId, PlaylistKind, Route, Track};
 use x_music_i18n::{
@@ -7,8 +7,9 @@ use x_music_i18n::{
 };
 
 use crate::{
+    a11y::FocusKey,
     app::{LibraryFilter, XMusicApp},
-    components::{discover, playlist_page, search_page, settings},
+    components::{A11yState, AccessibleControl, discover, playlist_page, search_page, settings},
     covers, icons,
     theme::Theme,
 };
@@ -639,9 +640,26 @@ pub(crate) fn playlist_card(
     let pinned = playlist.pinned;
     let liked = playlist.liked;
     let card_id = format!("{id_prefix}-{}", playlist.id.0);
-    let cover_id = format!("{card_id}-cover");
-    let info_id = format!("{card_id}-info");
+    let open_id = format!("{card_id}-open");
     let play_id = format!("{card_id}-play");
+    let open_key = FocusKey::scoped(
+        "page-playlist-open",
+        format!("{id_prefix}:{}", playlist.id.0),
+    );
+    let play_key = FocusKey::scoped(
+        "page-playlist-play",
+        format!("{id_prefix}:{}", playlist.id.0),
+    );
+    let open_label = trf(
+        locale,
+        MessageKey::A11yOpenPlaylist,
+        &[("name", playlist.name.as_str())],
+    );
+    let play_label = trf(
+        locale,
+        MessageKey::A11yPlayPlaylist,
+        &[("name", playlist.name.as_str())],
+    );
     let cover_size = (card_w - 20.0).max(120.0);
     let hover_bg = theme.panel_hover;
     let hover_border = theme.border_strong;
@@ -712,53 +730,17 @@ pub(crate) fn playlist_card(
         .relative()
         .w_full()
         .flex_none()
-        .child(
-            div()
-                .id(cover_id)
-                .w_full()
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.open_playlist(playlist_id.clone(), cx)
-                }))
-                .child(themed_collage(
-                    &theme,
-                    &cover_ids,
-                    cover_size,
-                    theme.radius_lg,
-                    2.0,
-                )),
-        );
+        .child(themed_collage(
+            &theme,
+            &cover_ids,
+            cover_size,
+            theme.radius_lg,
+            2.0,
+        ));
     if pinned || liked {
         cover_wrap = cover_wrap.child(overlay_badges);
     }
-    if track_count > 0 {
-        let play_playlist_id = playlist.id.clone();
-        cover_wrap = cover_wrap.child(
-            div()
-                .id(play_id)
-                .absolute()
-                .right(px(8.0))
-                .bottom(px(8.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(36.0))
-                .rounded(px(theme.radius_md))
-                .border_1()
-                .border_color(border_hover_color)
-                .bg(theme.accent)
-                .shadow(accent_shadow)
-                .cursor_pointer()
-                .hover(move |style| style.bg(play_hover))
-                .active(move |style| style.bg(play_active))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.play_playlist(play_playlist_id.clone(), 0, cx)
-                }))
-                .child(icons::icon(icons::PLAY, 14.0, ink)),
-        );
-    }
 
-    let info_playlist_id = playlist.id.clone();
     let mut top_info = div()
         .flex()
         .flex_col()
@@ -821,37 +803,73 @@ pub(crate) fn playlist_card(
                 .child(updated),
         );
 
-    div()
-        .id(card_id)
+    let info = div()
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(132.0))
+        .flex_col()
+        .justify_between()
+        .gap(px(8.0))
+        .child(top_info)
+        .child(meta);
+
+    let open_surface = div()
+        .id(open_id)
+        .flex()
         .flex_col()
         .gap(px(12.0))
-        .w(px(card_w))
+        .w_full()
         .p(px(10.0))
         .rounded(px(theme.radius_lg))
         .border_1()
         .border_color(theme.border)
         .bg(theme.panel)
+        .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .a11y(app, cx, open_key, Role::Button, open_label, A11yState::None)
+        .a11y_activate(cx, move |app, _, cx| {
+            app.open_playlist(playlist_id.clone(), cx)
+        })
         .child(cover_wrap)
-        .child(
+        .child(info);
+
+    let mut card_wrap = div()
+        .id(card_id)
+        .relative()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .w(px(card_w))
+        .child(open_surface);
+    if track_count > 0 {
+        let play_playlist_id = playlist.id.clone();
+        card_wrap = card_wrap.child(
             div()
-                .id(info_id)
+                .id(play_id)
+                .absolute()
+                .right(px(18.0))
+                .top(px(cover_size - 34.0))
                 .flex()
-                .flex_1()
-                .min_w(px(0.0))
-                .min_h(px(132.0))
-                .flex_col()
-                .justify_between()
-                .gap(px(8.0))
+                .items_center()
+                .justify_center()
+                .size(px(36.0))
+                .rounded(px(theme.radius_md))
+                .border_1()
+                .border_color(border_hover_color)
+                .bg(theme.accent)
+                .shadow(accent_shadow)
                 .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.open_playlist(info_playlist_id.clone(), cx)
-                }))
-                .child(top_info)
-                .child(meta),
-        )
+                .hover(move |style| style.bg(play_hover))
+                .active(move |style| style.bg(play_active))
+                .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
+                .a11y_activate(cx, move |app, _, cx| {
+                    app.play_playlist(play_playlist_id.clone(), 0, cx)
+                })
+                .child(icons::icon(icons::PLAY, 14.0, ink)),
+        );
+    }
+    card_wrap
 }
 
 pub(crate) fn playlist_grid(
@@ -936,6 +954,32 @@ pub(crate) fn track_table(
         let play_id = format!("{row_id}-play");
         let like_id = format!("{row_id}-like");
         let add_id = format!("{row_id}-add");
+        let play_key = FocusKey::scoped("page-track-play", format!("{list_id}:{}", track.id.0));
+        let like_key = FocusKey::scoped("page-track-like", format!("{list_id}:{}", track.id.0));
+        let add_key = FocusKey::scoped("page-track-add", format!("{list_id}:{}", track.id.0));
+        let play_label = trf(
+            locale,
+            if active && is_playing {
+                MessageKey::A11yPauseTrack
+            } else {
+                MessageKey::A11yPlayTrack
+            },
+            &[("title", track.title.as_str())],
+        );
+        let like_label = trf(
+            locale,
+            if liked {
+                MessageKey::A11yUnlikeTrack
+            } else {
+                MessageKey::A11yLikeTrack
+            },
+            &[("title", track.title.as_str())],
+        );
+        let add_label = trf(
+            locale,
+            MessageKey::A11yAddTrackToPlaylist,
+            &[("title", track.title.as_str())],
+        );
         let play_context = context.clone();
         let subtitle = if show_album || track.album.trim().is_empty() {
             track.artist.clone()
@@ -969,8 +1013,10 @@ pub(crate) fn track_table(
             .h_full()
             .items_center()
             .gap(px(10.0))
+            .rounded(px(theme.radius_sm))
             .cursor_pointer()
-            .on_click(cx.listener(move |app, _, _, cx| {
+            .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
+            .a11y_activate(cx, move |app, _, cx| {
                 if app.is_track_active(track_id) {
                     app.toggle_playback(cx);
                 } else {
@@ -981,7 +1027,7 @@ pub(crate) fn track_table(
                         }
                     }
                 }
-            }))
+            })
             .child(
                 div()
                     .w(px(26.0))
@@ -1097,10 +1143,21 @@ pub(crate) fn track_table(
             liked,
             &theme,
         )
-        .on_click(cx.listener(move |app, _, _, cx| app.toggle_like(track_id, cx)));
+        .a11y(
+            app,
+            cx,
+            like_key,
+            Role::Button,
+            like_label,
+            A11yState::Toggled(liked),
+        )
+        .a11y_activate(cx, move |app, _, cx| app.toggle_like(track_id, cx));
 
         let add_button = icon_square(add_id, icons::PLUS, 15.0, false, &theme)
-            .on_click(cx.listener(move |app, _, _, cx| app.open_add_to_playlist(track_id, cx)));
+            .a11y(app, cx, add_key, Role::Button, add_label, A11yState::None)
+            .a11y_activate(cx, move |app, window, cx| {
+                app.open_add_to_playlist(track_id, window, cx)
+            });
 
         let mut row = div()
             .id(row_id)
@@ -1142,7 +1199,6 @@ pub(crate) fn track_table(
         table = table.child(row);
     }
 
-    let _ = locale;
     table
 }
 
@@ -1216,9 +1272,17 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                         Some(icons::FOLDER),
                         &theme,
                     )
-                    .on_click(cx.listener(|app, _, _, cx| {
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::named("library-import-folder"),
+                        Role::Button,
+                        tr(locale, MessageKey::LibraryImportFolder).to_owned(),
+                        A11yState::None,
+                    )
+                    .a11y_activate(cx, |app, _, cx| {
                         app.notify_key(MessageKey::ToastDemoNotice, cx)
-                    })),
+                    }),
                 ),
         );
 
@@ -1233,15 +1297,24 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
             LibraryFilter::Downloaded => ("library-filter-downloaded", downloaded_count),
             LibraryFilter::HiRes => ("library-filter-hires", hi_res_count),
         };
+        let selected = filter == active_filter;
         filters = filters.child(
             filter_pill(
                 filter_id,
                 tr(locale, filter.message_key()),
                 Some(format_number(region, count as u64)),
-                filter == active_filter,
+                selected,
                 &theme,
             )
-            .on_click(cx.listener(move |app, _, _, cx| app.set_library_filter(filter, cx))),
+            .a11y(
+                app,
+                cx,
+                FocusKey::named(filter_id),
+                Role::RadioButton,
+                tr(locale, filter.message_key()).to_owned(),
+                A11yState::Toggled(selected),
+            )
+            .a11y_activate(cx, move |app, _, cx| app.set_library_filter(filter, cx)),
         );
     }
 
@@ -1284,9 +1357,17 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                     None,
                     &theme,
                 )
-                .on_click(cx.listener(|app, _, _, cx| {
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("library-empty-reset"),
+                    Role::Button,
+                    tr(locale, MessageKey::LibraryFilterAll).to_owned(),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| {
                     app.set_library_filter(LibraryFilter::All, cx)
-                })),
+                }),
             );
         }
         actions = actions.child(
@@ -1296,9 +1377,17 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 Some(icons::FOLDER),
                 &theme,
             )
-            .on_click(cx.listener(|app, _, _, cx| {
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("library-empty-import"),
+                Role::Button,
+                tr(locale, MessageKey::LibraryImportFolder).to_owned(),
+                A11yState::None,
+            )
+            .a11y_activate(cx, |app, _, cx| {
                 app.notify_key(MessageKey::ToastDemoNotice, cx)
-            })),
+            }),
         );
         root = root.child(
             empty_panel(
@@ -1418,7 +1507,15 @@ fn render_collection(
             Some(icons::COMPASS),
             &theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Discover, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::scoped("collection-empty-discover", list_id),
+            Role::Button,
+            tr(locale, MessageKey::NavDiscover).to_owned(),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx));
         root = root.child(
             empty_panel(
                 &theme,
@@ -1503,9 +1600,17 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                         Some(icons::FOLDER),
                         &theme,
                     )
-                    .on_click(cx.listener(|app, _, _, cx| {
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::named("local-scan-folder"),
+                        Role::Button,
+                        tr(locale, MessageKey::LocalScanFolder).to_owned(),
+                        A11yState::None,
+                    )
+                    .a11y_activate(cx, |app, _, cx| {
                         app.notify_key(MessageKey::ToastDemoNotice, cx)
-                    })),
+                    }),
                 ),
         );
 
@@ -1527,9 +1632,17 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
             Some(icons::FOLDER),
             &theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| {
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("local-empty-scan"),
+            Role::Button,
+            tr(locale, MessageKey::LocalScanFolder).to_owned(),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| {
             app.notify_key(MessageKey::ToastDemoNotice, cx)
-        }));
+        });
         return root.child(
             empty_panel(
                 &theme,

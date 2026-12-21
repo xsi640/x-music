@@ -31,6 +31,7 @@ pub struct Theme {
     pub divider: Hsla,
     pub text: Hsla,
     pub text_muted: Hsla,
+    pub text_tertiary: Hsla,
     pub text_faint: Hsla,
     pub accent: Hsla,
     pub accent_soft: Hsla,
@@ -91,6 +92,7 @@ impl Theme {
             divider: with_alpha(0xffffff, 0.06),
             text: color(0xf3faf8),
             text_muted: with_alpha(0xf3faf8, 0.59),
+            text_tertiary: with_alpha(0xf3faf8, 0.50),
             text_faint: with_alpha(0xf3faf8, 0.35),
             accent: color(0x7bffdf),
             accent_soft: with_alpha(0x7bffdf, 0.10),
@@ -134,6 +136,7 @@ impl Theme {
             divider: with_alpha(0xffffff, 0.075),
             text: color(0xf8f4ff),
             text_muted: with_alpha(0xf8f4ff, 0.59),
+            text_tertiary: with_alpha(0xf8f4ff, 0.50),
             text_faint: with_alpha(0xf8f4ff, 0.34),
             accent: color(0x16f2ff),
             accent_soft: with_alpha(0x16f2ff, 0.095),
@@ -177,6 +180,7 @@ impl Theme {
             divider: with_alpha(0xf4eadc, 0.07),
             text: color(0xf0e5d5),
             text_muted: with_alpha(0xf0e5d5, 0.61),
+            text_tertiary: with_alpha(0xf0e5d5, 0.54),
             text_faint: with_alpha(0xf0e5d5, 0.36),
             accent: color(0xc9995d),
             accent_soft: with_alpha(0xc9995d, 0.13),
@@ -205,21 +209,22 @@ impl Theme {
             id: ThemeId::EditorialMono,
             is_light: true,
             bg: color(0xf5f2eb),
-            bg_alt: color(0xeeeae1),
-            bg_deep: color(0xe7e2d7),
+            bg_alt: color(0xede9e0),
+            bg_deep: color(0xe4dfd4),
             glow_a: with_alpha(0x1746f5, 0.06),
             glow_b: with_alpha(0xefb242, 0.08),
             glow_c: with_alpha(0xffffff, 0.45),
-            panel: with_alpha(0x111212, 0.03),
-            panel_strong: with_alpha(0x111212, 0.055),
-            panel_hover: with_alpha(0x111212, 0.07),
+            panel: color(0xefebe2),
+            panel_strong: color(0xfbf9f4),
+            panel_hover: color(0xe3ded3),
             panel_active: with_alpha(0x1746f5, 0.095),
             panel_solid: color(0xfbf9f4),
-            border: color(0xcfc9bd),
+            border: color(0xb4ab9c),
             border_strong: color(0x111212),
             divider: with_alpha(0x111212, 0.13),
             text: color(0x111212),
             text_muted: color(0x655f56),
+            text_tertiary: color(0x6b655c),
             text_faint: color(0x928b80),
             accent: color(0x1746f5),
             accent_soft: with_alpha(0x1746f5, 0.09),
@@ -228,7 +233,7 @@ impl Theme {
             accent_3: color(0xdba63b),
             accent_ink: color(0xffffff),
             success: color(0x2a7d58),
-            warning: color(0xa36e10),
+            warning: color(0x805506),
             danger: color(0xc43838),
             dock_bg: with_alpha(0xfbf9f4, 0.98),
             titlebar_bg: with_alpha(0xf5f2eb, 0.97),
@@ -325,6 +330,9 @@ impl Theme {
     }
 
     pub fn accent_shadow(&self) -> Vec<BoxShadow> {
+        if self.id == ThemeId::EditorialMono {
+            return self.soft_shadow();
+        }
         vec![
             BoxShadow::new(px(0.), px(7.), self.accent.opacity(0.25))
                 .blur_radius(px(22.))
@@ -367,4 +375,80 @@ pub fn rgba_hex(hex: u32, alpha: f32) -> Hsla {
 #[allow(dead_code)]
 pub fn raw_rgba(hex: u32) -> Rgba {
     rgba(hex)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn composite(foreground: Rgba, background: Rgba) -> Rgba {
+        Rgba {
+            r: foreground.r * foreground.a + background.r * (1.0 - foreground.a),
+            g: foreground.g * foreground.a + background.g * (1.0 - foreground.a),
+            b: foreground.b * foreground.a + background.b * (1.0 - foreground.a),
+            a: 1.0,
+        }
+    }
+
+    fn luminance(color: Rgba) -> f32 {
+        fn channel(value: f32) -> f32 {
+            if value <= 0.03928 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    }
+
+    fn contrast_ratio(foreground: Hsla, background: Rgba) -> f32 {
+        let foreground = composite(foreground.to_rgb(), background);
+        let foreground_luminance = luminance(foreground);
+        let background_luminance = luminance(background);
+        (foreground_luminance.max(background_luminance) + 0.05)
+            / (foreground_luminance.min(background_luminance) + 0.05)
+    }
+
+    #[test]
+    fn functional_text_tokens_meet_wcag_aa_on_background_and_panel() {
+        let ids = [
+            ThemeId::AuroraGlass,
+            ThemeId::NeonPulse,
+            ThemeId::VinylAtelier,
+            ThemeId::EditorialMono,
+        ];
+        for id in ids {
+            let theme = Theme::from_id(id);
+            let background = composite(theme.bg.to_rgb(), Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+            let panel = composite(theme.panel.to_rgb(), background);
+            let tokens = [
+                ("text", theme.text),
+                ("text_muted", theme.text_muted),
+                ("text_tertiary", theme.text_tertiary),
+                ("warning", theme.warning),
+            ];
+            for (name, token) in tokens {
+                for (surface_name, surface) in [("bg", background), ("panel", panel)] {
+                    let ratio = contrast_ratio(token, surface);
+                    assert!(
+                        ratio >= 4.5,
+                        "{id:?} {name} on {surface_name} has contrast {ratio:.2}, expected >= 4.5"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_tertiary_is_stronger_than_decorative_faint() {
+        for id in [
+            ThemeId::AuroraGlass,
+            ThemeId::NeonPulse,
+            ThemeId::VinylAtelier,
+            ThemeId::EditorialMono,
+        ] {
+            let theme = Theme::from_id(id);
+            assert!(theme.text_tertiary.a > theme.text_faint.a || theme.is_light);
+        }
+    }
 }

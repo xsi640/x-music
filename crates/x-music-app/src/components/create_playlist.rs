@@ -1,12 +1,23 @@
-use gpui::{Context, Window, div, prelude::*, px};
-use x_music_core::{CoverId, Track};
+use std::rc::Rc;
+
+use gpui::{Context, KeyDownEvent, Role, Toggled, Window, div, prelude::*, px};
+use x_music_core::{CoverId, Track, TrackId};
 use x_music_i18n::{MessageKey, format_number, format_total_duration, tr, trf};
 
 use crate::{
-    app::XMusicApp,
-    components::{icon_button, pages},
+    a11y::is_activation_key,
+    app::{ModalFocusKey, XMusicApp, list_focus_move_for_key, list_focus_target},
+    components::{AccessibleControl, icon_button, pages},
     covers, icons,
 };
+
+const CREATE_NAME_LIMIT: usize = 48;
+const CREATE_DESC_LIMIT: usize = 140;
+
+fn char_count_and_over_limit(content: &str, limit: usize) -> (usize, bool) {
+    let count = content.chars().count();
+    (count, count > limit)
+}
 
 /// Modal dialog for naming a new playlist and selecting its tracks in order.
 pub fn render(
@@ -44,12 +55,15 @@ pub fn render(
         .filter_map(|id| app.state.library.track(*id).cloned())
         .collect();
     let candidates: Vec<Track> = app.create_candidates().into_iter().cloned().collect();
+    let candidate_ids: Rc<Vec<TrackId>> =
+        Rc::new(candidates.iter().map(|track| track.id).collect());
     let error = app.create_error;
 
     let name_content = app.create_name_input.read(cx).content().to_string();
     let desc_content = app.create_desc_input.read(cx).content().to_string();
-    let name_length = name_content.chars().count();
-    let desc_length = desc_content.chars().count();
+    let (name_length, name_over_limit) = char_count_and_over_limit(&name_content, CREATE_NAME_LIMIT);
+    let (desc_length, desc_over_limit) =
+        char_count_and_over_limit(&desc_content, CREATE_DESC_LIMIT);
     let trimmed_name = name_content.trim();
     let has_name = !trimmed_name.is_empty();
     let preview_title = if has_name {
@@ -57,23 +71,21 @@ pub fn render(
     } else {
         tr(locale, MessageKey::CreateNamePlaceholder).to_owned()
     };
-    let name_counter = format!(
-        "{} / {}",
-        format_number(region, name_length as u64),
-        format_number(region, 48)
-    );
-    let desc_counter = format!(
-        "{} / {}",
-        format_number(region, desc_length as u64),
-        format_number(region, 140)
-    );
-    let name_over_limit = name_length > 48;
-    let desc_over_limit = desc_length > 140;
+    let name_counter_current = format_number(region, name_length as u64);
+    let name_counter_limit = format_number(region, CREATE_NAME_LIMIT as u64);
+    let desc_counter_current = format_number(region, desc_length as u64);
+    let desc_counter_limit = format_number(region, CREATE_DESC_LIMIT as u64);
 
     let name_input = app.create_name_input.clone();
     let desc_input = app.create_desc_input.clone();
     let filter_input = app.create_filter_input.clone();
     let create_scroll = app.create_scroll.clone();
+    let container_focus = app.modal_focus_handle(ModalFocusKey::CreateContainer, cx);
+    let close_focus = app.modal_focus_handle(ModalFocusKey::CreateClose, cx);
+    let cancel_focus = app.modal_focus_handle(ModalFocusKey::CreateCancel, cx);
+    let submit_focus = app.modal_focus_handle(ModalFocusKey::CreateSubmit, cx);
+    let focus_bg = theme.accent_soft;
+    let focus_border = theme.accent_border;
 
     let total_duration_ms: u32 = selected_tracks
         .iter()
@@ -226,10 +238,15 @@ pub fn render(
         .child(
             div()
                 .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(if name_over_limit { theme.danger } else { theme.text_faint })
-                .child(name_counter),
+                .child(name_counter_current)
+                .child(pages::meta_dot(&theme))
+                .child(name_counter_limit),
         );
 
     let desc_label_row = div()
@@ -247,10 +264,15 @@ pub fn render(
         .child(
             div()
                 .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(if desc_over_limit { theme.danger } else { theme.text_faint })
-                .child(desc_counter),
+                .child(desc_counter_current)
+                .child(pages::meta_dot(&theme))
+                .child(desc_counter_limit),
         );
 
     let details_scroll = div()
@@ -315,6 +337,12 @@ pub fn render(
         let cover = track.cover;
         let order = format_number(region, (index + 1) as u64);
         let remove_hover = theme.danger.opacity(0.12);
+        let remove_focus = app.modal_focus_handle(ModalFocusKey::CreateRemove(track_id), cx);
+        let remove_label = trf(
+            locale,
+            MessageKey::A11yRemoveTrack,
+            &[("title", title.as_str())],
+        );
         let remove_button = div()
             .id(format!("create-remove-{}", track_id.0))
             .flex()
@@ -323,9 +351,26 @@ pub fn render(
             .justify_center()
             .size(px(30.0))
             .rounded(px(theme.radius_sm))
+            .border_1()
+            .border_color(theme.border.opacity(0.0))
             .cursor_pointer()
             .hover(move |style| style.bg(remove_hover))
+            .track_focus(&remove_focus)
+            .tab_stop(true)
+            .role(Role::Button)
+            .accessibility_id(format!("create-remove-{}", track_id.0))
+            .aria_label(remove_label)
+            .aria_description(title.clone())
+            .focus_visible(move |style| style.bg(focus_bg).border_color(focus_border))
             .on_click(cx.listener(move |app, _, _, cx| app.toggle_create_track(track_id, cx)))
+            .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                app.toggle_create_track(track_id, cx);
+            }))
             .child(icons::icon(icons::CLOSE, 13.0, theme.text_muted));
         selected_rows.push(
             div()
@@ -456,8 +501,9 @@ pub fn render(
         .child(selected_panel_body);
 
     let mut candidate_rows = Vec::new();
-    for track in &candidates {
+    for (candidate_index, track) in candidates.iter().enumerate() {
         let track_id = track.id;
+        let candidate_ids_for_keys = Rc::clone(&candidate_ids);
         let selected_position = selected_ids.iter().position(|id| *id == track_id);
         let selected = selected_position.is_some();
         let title = track.title.clone();
@@ -471,6 +517,17 @@ pub fn render(
         } else {
             theme.panel_hover
         };
+        let row_focus = app.modal_focus_handle(ModalFocusKey::CreateCandidate(track_id), cx);
+        let candidate_focus_bg = theme.panel_active;
+        let candidate_label = trf(
+            locale,
+            if selected {
+                MessageKey::A11yDeselectTrack
+            } else {
+                MessageKey::A11ySelectTrack
+            },
+            &[("title", title.as_str())],
+        );
         let indicator = if let Some(position) = selected_position {
             div()
                 .flex()
@@ -518,7 +575,44 @@ pub fn render(
             .when(selected, |el| el.bg(theme.active_row_bg()))
             .cursor_pointer()
             .hover(move |style| style.bg(row_hover))
-            .on_click(cx.listener(move |app, _, _, cx| app.toggle_create_track(track_id, cx)))
+            .track_focus(&row_focus)
+            .tab_stop(true)
+            .role(Role::CheckBox)
+            .accessibility_id(format!("create-candidate-{}", track_id.0))
+            .aria_label(candidate_label)
+            .aria_description(artist.clone())
+            .aria_toggled(if selected { Toggled::True } else { Toggled::False })
+            .focus_visible(move |style| {
+                style
+                    .bg(candidate_focus_bg)
+                    .border_color(focus_border)
+            })
+            .a11y_activate(cx, move |app, _, cx| app.toggle_create_track(track_id, cx))
+            .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                if app.ime_is_composing(window, cx) {
+                    return;
+                }
+                let Some(movement) = list_focus_move_for_key(
+                    &event.keystroke.key,
+                    &event.keystroke.modifiers,
+                ) else {
+                    return;
+                };
+                let Some(target) = list_focus_target(
+                    Some(candidate_index),
+                    candidate_ids_for_keys.len(),
+                    movement,
+                ) else {
+                    return;
+                };
+                window.prevent_default();
+                cx.stop_propagation();
+                app.create_scroll.scroll_to_item(target);
+                let target_track_id = candidate_ids_for_keys[target];
+                let handle =
+                    app.modal_focus_handle(ModalFocusKey::CreateCandidate(target_track_id), cx);
+                window.focus(&handle, cx);
+            }))
             .child(indicator)
             .child(covers::cover(cover, 36.0, theme.radius_sm))
             .child(
@@ -620,7 +714,7 @@ pub fn render(
                     .text_size(px(12.5))
                     .font(theme.ui_font(600.0))
                     .text_color(theme.text)
-                    .child(tr(locale, MessageKey::SearchNoResultsTitle)),
+                    .child(tr(locale, MessageKey::CreateCandidatesEmptyTitle)),
             )
             .child(
                 div()
@@ -628,7 +722,7 @@ pub fn render(
                     .text_size(px(11.5))
                     .line_height(px(17.0))
                     .text_color(theme.text_muted)
-                    .child(tr(locale, MessageKey::SearchNoResultsBody)),
+                    .child(tr(locale, MessageKey::CreateCandidatesEmptyBody)),
             )
             .into_any_element()
     } else {
@@ -759,11 +853,31 @@ pub fn render(
         )
         .child(
             icon_button("create-close", icons::CLOSE, 17.0, 34.0, &theme)
-                .on_click(cx.listener(|app, _, _, cx| app.close_create_playlist(cx))),
+                .border_1()
+                .border_color(theme.border.opacity(0.0))
+                .track_focus(&close_focus)
+                .tab_stop(true)
+                .role(Role::Button)
+                .accessibility_id("create-close")
+                .aria_label(tr(locale, MessageKey::A11yCloseCreatePlaylist))
+                .focus_visible(move |style| style.bg(focus_bg).border_color(focus_border))
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.close_create_playlist(window, cx);
+                }))
+                .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+                    if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    app.close_create_playlist(window, cx);
+                })),
         );
 
     let error_banner = error.map(|key| {
         div()
+            .id("create-error-banner")
+            .role(Role::Alert)
             .flex()
             .flex_none()
             .items_start()
@@ -800,14 +914,52 @@ pub fn render(
         None,
         &theme,
     )
-    .on_click(cx.listener(|app, _, _, cx| app.close_create_playlist(cx)));
+    .track_focus(&cancel_focus)
+    .tab_stop(true)
+    .role(Role::Button)
+    .accessibility_id("create-cancel")
+    .aria_label(tr(locale, MessageKey::CreateCancel))
+    .focus_visible(move |style| {
+        style
+            .bg(theme.panel_active)
+            .border_color(focus_border)
+    })
+    .on_click(cx.listener(|app, _, window, cx| {
+        app.close_create_playlist(window, cx);
+    }))
+    .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+        if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        app.close_create_playlist(window, cx);
+    }));
     let submit_button = pages::primary_button(
         "create-submit",
         tr(locale, MessageKey::CreateSubmit),
         Some(icons::PLUS),
         &theme,
     )
+    .track_focus(&submit_focus)
+    .tab_stop(true)
+    .role(Role::Button)
+    .accessibility_id("create-submit")
+    .aria_label(tr(locale, MessageKey::CreateSubmit))
+    .focus_visible(move |style| {
+        style
+            .bg(theme.accent_2)
+            .border_color(theme.accent_ink)
+    })
     .on_click(cx.listener(|app, _, window, cx| {
+        app.submit_create_playlist(window, cx);
+    }))
+    .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+        if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
         app.submit_create_playlist(window, cx);
     }));
     let footer = div()
@@ -859,6 +1011,12 @@ pub fn render(
         .id("create-playlist-modal")
         .relative()
         .occlude()
+        .track_focus(&container_focus)
+        .tab_stop(false)
+        .tab_group()
+        .role(Role::Dialog)
+        .accessibility_id("create-playlist-dialog")
+        .aria_label(tr(locale, MessageKey::CreateTitle))
         .on_click(|_, _, cx| cx.stop_propagation())
         .w(px(modal_width))
         .h(px(modal_height))
@@ -910,6 +1068,60 @@ pub fn render(
         .justify_center()
         .p(px(16.0))
         .bg(theme.overlay)
-        .on_click(cx.listener(|app, _, _, cx| app.close_create_playlist(cx)))
+        .on_click(cx.listener(|app, _, window, cx| {
+            app.close_create_playlist(window, cx);
+        }))
         .child(modal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::ListFocusMove;
+
+    #[test]
+    fn char_count_and_limit_handles_unicode_and_boundaries() {
+        assert_eq!(char_count_and_over_limit("", CREATE_NAME_LIMIT), (0, false));
+        let at_limit = "音".repeat(CREATE_NAME_LIMIT);
+        assert_eq!(
+            char_count_and_over_limit(&at_limit, CREATE_NAME_LIMIT),
+            (CREATE_NAME_LIMIT, false)
+        );
+        let over_limit = "音".repeat(CREATE_DESC_LIMIT + 1);
+        assert_eq!(
+            char_count_and_over_limit(&over_limit, CREATE_DESC_LIMIT),
+            (CREATE_DESC_LIMIT + 1, true)
+        );
+        assert_eq!(char_count_and_over_limit("🎵é", 1), (2, true));
+    }
+
+    #[test]
+    fn candidate_navigation_uses_positions_and_wraps_boundaries() {
+        let candidates = [TrackId(3), TrackId(5), TrackId(8)];
+        assert_eq!(list_focus_target(None, 0, ListFocusMove::Next), None);
+        assert_eq!(list_focus_target(Some(0), 1, ListFocusMove::Previous), Some(0));
+        assert_eq!(list_focus_target(Some(0), 1, ListFocusMove::Next), Some(0));
+
+        let next = list_focus_target(Some(0), candidates.len(), ListFocusMove::Next)
+            .expect("candidates are non-empty");
+        assert_eq!(candidates[next], TrackId(5));
+        let last = list_focus_target(Some(0), candidates.len(), ListFocusMove::Previous)
+            .expect("candidates are non-empty");
+        assert_eq!(candidates[last], TrackId(8));
+        let wrapped = list_focus_target(Some(2), candidates.len(), ListFocusMove::Next)
+            .expect("candidates are non-empty");
+        assert_eq!(wrapped, 0);
+        assert_eq!(
+            ModalFocusKey::CreateCandidate(candidates[wrapped]),
+            ModalFocusKey::CreateCandidate(TrackId(3))
+        );
+        assert_eq!(
+            list_focus_target(Some(2), candidates.len(), ListFocusMove::First),
+            Some(0)
+        );
+        assert_eq!(
+            list_focus_target(Some(0), candidates.len(), ListFocusMove::Last),
+            Some(2)
+        );
+    }
 }

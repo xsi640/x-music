@@ -1,32 +1,192 @@
 use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, Stateful, Window, div, prelude::*,
-    px, relative,
+    AccessibleAction, Context, Div, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Orientation, Role, Stateful, Window, div, prelude::*, px, relative,
 };
-use x_music_i18n::{MessageKey, format_number, tr};
+use x_music_i18n::{MessageKey, format_number, tr, trf};
 
 use crate::{
+    a11y::FocusKey,
     app::XMusicApp,
-    components::{PLAYER_DOCK_HEIGHT, icon_button},
+    components::{A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, icon_button},
     covers, icons,
 };
 
-/// Map a window-space x coordinate to a seek fraction.
-///
-/// GPUI 0.3 does not expose an element's hitbox bounds to mouse listeners, so
-/// this mirrors the dock's deterministic geometry: fixed side widths plus the
-/// progress row's 40px time labels and gaps.
-fn seek_fraction_from_window_x(app: &XMusicApp, x: f32) -> f32 {
-    let compact = app.is_compact();
-    let pad = if compact { 12.0 } else { 18.0 };
-    let left_width = if compact { 210.0 } else { 270.0 };
-    let center_pad = if compact { 10.0 } else { 24.0 };
-    let right_width = if compact { 180.0 } else { 198.0 };
-    let start = pad + left_width + center_pad + 49.0;
-    let end = app.width - pad - right_width - center_pad - 49.0;
-    if end <= start {
+const SEEK_SMALL_STEP: f32 = 0.02;
+const SEEK_LARGE_STEP: f32 = 0.10;
+const VOLUME_SMALL_STEP: f32 = 0.05;
+const VOLUME_LARGE_STEP: f32 = 0.10;
+const SLIDER_HIT_BORDER: f32 = 1.0;
+const SLIDER_HIT_HEIGHT: f32 = 16.0;
+
+/// Deterministic dock metrics shared by rendering and pointer hit-testing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DockGeometry {
+    outer_pad: f32,
+    left_width: f32,
+    center_pad: f32,
+    time_width: f32,
+    progress_gap: f32,
+    right_gap: f32,
+    volume_gap: f32,
+    mute_size: f32,
+    volume_slider_width: f32,
+    volume_percent_width: f32,
+    dock_button_size: f32,
+}
+
+impl DockGeometry {
+    fn new(compact: bool) -> Self {
+        if compact {
+            Self {
+                outer_pad: 12.0,
+                left_width: 210.0,
+                center_pad: 10.0,
+                time_width: 40.0,
+                progress_gap: 9.0,
+                right_gap: 6.0,
+                volume_gap: 4.0,
+                mute_size: 28.0,
+                volume_slider_width: 64.0,
+                volume_percent_width: 42.0,
+                dock_button_size: 32.0,
+            }
+        } else {
+            Self {
+                outer_pad: 18.0,
+                left_width: 270.0,
+                center_pad: 24.0,
+                time_width: 40.0,
+                progress_gap: 9.0,
+                right_gap: 10.0,
+                volume_gap: 6.0,
+                mute_size: 28.0,
+                volume_slider_width: 92.0,
+                volume_percent_width: 48.0,
+                dock_button_size: 32.0,
+            }
+        }
+    }
+
+    fn volume_group_width(&self) -> f32 {
+        self.mute_size
+            + self.volume_slider_width
+            + self.volume_percent_width
+            + self.volume_gap * 2.0
+    }
+
+    fn right_width(&self) -> f32 {
+        self.volume_group_width() + (self.right_gap + self.dock_button_size) * 2.0
+    }
+
+    fn seek_hit_bounds(&self, window_width: f32) -> (f32, f32) {
+        let start = self.outer_pad
+            + self.left_width
+            + self.center_pad
+            + self.time_width
+            + self.progress_gap;
+        let end = window_width
+            - self.outer_pad
+            - self.right_width()
+            - self.center_pad
+            - self.time_width
+            - self.progress_gap;
+        (start, end)
+    }
+
+    fn seek_rail_bounds(&self, window_width: f32) -> (f32, f32) {
+        let (start, end) = self.seek_hit_bounds(window_width);
+        (start + SLIDER_HIT_BORDER, end - SLIDER_HIT_BORDER)
+    }
+
+    fn volume_slider_hit_bounds(&self, window_width: f32) -> (f32, f32) {
+        let right_start = window_width - self.outer_pad - self.right_width();
+        let start = right_start + self.mute_size + self.volume_gap;
+        (start, start + self.volume_slider_width)
+    }
+
+    fn volume_rail_bounds(&self, window_width: f32) -> (f32, f32) {
+        let (start, end) = self.volume_slider_hit_bounds(window_width);
+        (start + SLIDER_HIT_BORDER, end - SLIDER_HIT_BORDER)
+    }
+}
+
+fn clamp_slider_value(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn slider_value_with_delta(current: f32, delta: f32) -> f32 {
+    clamp_slider_value(current + delta)
+}
+
+fn slider_fraction_from_x(x: f32, start: f32, end: f32) -> f32 {
+    if !x.is_finite() || end <= start {
         return 0.0;
     }
-    ((x - start) / (end - start)).clamp(0.0, 1.0)
+    clamp_slider_value((x - start) / (end - start))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SliderAction {
+    DecreaseSmall,
+    IncreaseSmall,
+    DecreaseLarge,
+    IncreaseLarge,
+    Minimum,
+    Maximum,
+}
+
+fn slider_action_for_key(key: &str, modifiers: &Modifiers) -> Option<SliderAction> {
+    if modifiers.modified() {
+        return None;
+    }
+    match key {
+        "left" | "down" => Some(SliderAction::DecreaseSmall),
+        "right" | "up" => Some(SliderAction::IncreaseSmall),
+        "pageup" | "page_up" => Some(SliderAction::IncreaseLarge),
+        "pagedown" | "page_down" => Some(SliderAction::DecreaseLarge),
+        "home" => Some(SliderAction::Minimum),
+        "end" => Some(SliderAction::Maximum),
+        _ => None,
+    }
+}
+
+fn slider_value_after_key(
+    key: &str,
+    modifiers: &Modifiers,
+    current: f32,
+    small_step: f32,
+    large_step: f32,
+) -> Option<f32> {
+    let action = slider_action_for_key(key, modifiers)?;
+    let current = clamp_slider_value(current);
+    Some(match action {
+        SliderAction::DecreaseSmall => clamp_slider_value(current - small_step),
+        SliderAction::IncreaseSmall => clamp_slider_value(current + small_step),
+        SliderAction::DecreaseLarge => clamp_slider_value(current - large_step),
+        SliderAction::IncreaseLarge => clamp_slider_value(current + large_step),
+        SliderAction::Minimum => 0.0,
+        SliderAction::Maximum => 1.0,
+    })
+}
+
+fn seek_fraction_from_window_x(app: &XMusicApp, x: f32) -> f32 {
+    let geometry = DockGeometry::new(app.is_compact());
+    let (start, end) = geometry.seek_rail_bounds(app.width);
+    slider_fraction_from_x(x, start, end)
+}
+
+fn volume_fraction_from_window_x(app: &XMusicApp, x: f32) -> f32 {
+    let geometry = DockGeometry::new(app.is_compact());
+    let (start, end) = geometry.volume_rail_bounds(app.width);
+    slider_fraction_from_x(x, start, end)
+}
+
+fn volume_drag_active(dragging: bool, pressed_left: bool) -> bool {
+    dragging && pressed_left
 }
 
 /// Bottom playback dock with transport, seek bar, volume, and panel toggles.
@@ -39,6 +199,7 @@ pub fn render(
     let locale = app.locale();
     let region = app.region();
     let compact = app.is_compact();
+    let geometry = DockGeometry::new(compact);
     let track = app.current_track().cloned();
     let is_playing = app.is_playing();
     let progress = app.progress_fraction();
@@ -49,6 +210,15 @@ pub fn render(
     let lyrics_open = app.lyrics_open;
     let queue_open = app.queue_open;
     let has_track = track.is_some();
+    let slider_focus_bg = theme.accent_soft;
+    let slider_focus_border = theme.accent;
+    let slider_hover_bg = theme.panel_hover;
+    let slider_active_bg = theme.panel_active;
+    let slider_base_border = theme.dock_bg;
+    let seek_increment_entity = cx.entity().downgrade();
+    let seek_decrement_entity = cx.entity().downgrade();
+    let volume_increment_entity = cx.entity().downgrade();
+    let volume_decrement_entity = cx.entity().downgrade();
 
     let elapsed = track
         .as_ref()
@@ -58,6 +228,15 @@ pub fn render(
         .as_ref()
         .map(|track| app.format_time(track.duration_ms))
         .unwrap_or_else(|| app.format_time(0));
+    let seek_description = track.as_ref().map(|track| {
+        let elapsed = app.format_time(position_ms.min(track.duration_ms));
+        let duration = app.format_time(track.duration_ms);
+        trf(
+            locale,
+            MessageKey::A11ySeekPosition,
+            &[("elapsed", elapsed.as_str()), ("duration", duration.as_str())],
+        )
+    });
 
     let control_button = |id: &'static str,
                           data: &'static [u8],
@@ -84,9 +263,23 @@ pub fn render(
 
     let track_info = if let Some(track) = track.as_ref() {
         let track_id = track.id;
+        let track_title = track.title.clone();
         let liked = track.liked;
         let title_color = if is_playing { theme.text } else { theme.text_muted };
         let like_color = if liked { theme.accent } else { theme.text_faint };
+        let like_aria = if liked {
+            trf(
+                locale,
+                MessageKey::A11yUnlikeTrack,
+                &[("title", track_title.as_str())],
+            )
+        } else {
+            trf(
+                locale,
+                MessageKey::A11yLikeTrack,
+                &[("title", track_title.as_str())],
+            )
+        };
         div()
             .flex()
             .items_center()
@@ -129,7 +322,15 @@ pub fn render(
                         .rounded(px(theme.radius_sm))
                         .cursor_pointer()
                         .hover(move |style| style.bg(theme.panel_hover))
-                        .on_click(cx.listener(move |app, _, _, cx| app.toggle_like(track_id, cx)))
+                        .a11y(
+                            app,
+                            cx,
+                            FocusKey::named("player.like"),
+                            Role::Button,
+                            like_aria,
+                            A11yState::Toggled(liked),
+                        )
+                        .a11y_activate(cx, move |app, _, cx| app.toggle_like(track_id, cx))
                         .child(icons::icon(
                             if liked {
                                 icons::HEART_FILLED
@@ -172,14 +373,34 @@ pub fn render(
         .flex()
         .flex_none()
         .items_center()
-        .w(px(if compact { 210.0 } else { 270.0 }))
+        .w(px(geometry.left_width))
         .min_w(px(0.0))
         .child(track_info);
 
     let shuffle_button = control_button("dock-shuffle", icons::SHUFFLE, shuffle, 32.0)
-        .on_click(cx.listener(|app, _, _, cx| app.toggle_shuffle(cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("player.shuffle"),
+            Role::Button,
+            tr(locale, MessageKey::PlayerShuffle),
+            A11yState::Toggled(shuffle),
+        )
+        .a11y_activate(cx, |app, _, cx| app.toggle_shuffle(cx));
     let previous_button = control_button("dock-previous", icons::PREV, false, 32.0)
-        .on_click(cx.listener(|app, _, _, cx| app.previous_track(cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("player.previous"),
+            Role::Button,
+            tr(locale, MessageKey::PlayerPrevious),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| {
+            if app.current_track().is_some() {
+                app.previous_track(cx);
+            }
+        });
     let play_button = div()
         .id("dock-play")
         .flex()
@@ -192,7 +413,26 @@ pub fn render(
         .cursor_pointer()
         .opacity(if has_track { 1.0 } else { 0.45 })
         .hover(|style| style.opacity(0.9))
-        .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx)))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("player.play"),
+            Role::Button,
+            tr(
+                locale,
+                if is_playing {
+                    MessageKey::PlayerPause
+                } else {
+                    MessageKey::PlayerPlay
+                },
+            ),
+            A11yState::Toggled(is_playing),
+        )
+        .a11y_activate(cx, |app, _, cx| {
+            if app.current_track().is_some() {
+                app.toggle_playback(cx);
+            }
+        })
         .child(icons::icon(
             if is_playing {
                 icons::PAUSE
@@ -203,14 +443,36 @@ pub fn render(
             theme.accent_ink,
         ));
     let next_button = control_button("dock-next", icons::NEXT, false, 32.0)
-        .on_click(cx.listener(|app, _, _, cx| app.next_track(cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("player.next"),
+            Role::Button,
+            tr(locale, MessageKey::PlayerNext),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| {
+            if app.current_track().is_some() {
+                app.next_track(cx);
+            }
+        });
+    let repeat_enabled = app.state.playback.repeat != x_music_core::RepeatMode::Off;
+    let repeat_aria = tr(locale, app.repeat_label_key());
     let mut repeat_button = control_button(
         "dock-repeat",
         icons::REPEAT,
-        app.state.playback.repeat != x_music_core::RepeatMode::Off,
+        repeat_enabled,
         32.0,
     )
-    .on_click(cx.listener(|app, _, _, cx| app.cycle_repeat(cx)));
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("player.repeat"),
+        Role::Button,
+        repeat_aria,
+        A11yState::Toggled(repeat_enabled),
+    )
+    .a11y_activate(cx, |app, _, cx| app.cycle_repeat(cx));
     if !compact {
         repeat_button = repeat_button
             .w(px(84.0))
@@ -236,85 +498,163 @@ pub fn render(
         .child(next_button)
         .child(repeat_button);
 
-    let mut seek_track = div()
-        .id("dock-seek-track")
+    let seek_slider = div()
+        .id("dock-seek-slider")
         .relative()
+        .flex()
         .flex_1()
         .min_w(px(0.0))
-        .h(px(6.0))
-        .rounded_full()
-        .bg(theme.border_strong)
+        .h(px(SLIDER_HIT_HEIGHT))
+        .items_center()
+        .rounded(px(theme.radius_sm))
+        .border_1()
+        .border_color(slider_base_border)
         .cursor_pointer()
-        .child(
-            div()
-                .h_full()
-                .w(relative(progress))
-                .rounded_full()
-                .bg(theme.accent),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(relative(progress))
-                .ml(px(-5.0))
-                .top(px(-2.0))
-                .size(px(10.0))
-                .rounded_full()
-                .bg(theme.accent)
-                .border_1()
-                .border_color(theme.panel_solid),
-        );
-    if has_track {
-        seek_track = seek_track
-            .on_mouse_down(MouseButton::Left, cx.listener(|app, event: &MouseDownEvent, _, cx| {
-                app.seek_dragging = true;
-                let fraction = seek_fraction_from_window_x(app, f32::from(event.position.x));
-                app.seek_fraction(fraction, cx);
-            }))
-            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
-                if app.seek_dragging && event.pressed_button == Some(MouseButton::Left) {
+        .track_focus(&app.dock_seek_focus)
+        .tab_stop(true)
+        .role(Role::Slider)
+        .accessibility_id("dock-seek-slider")
+        .aria_label(tr(locale, MessageKey::PlayerSeek))
+        .aria_orientation(Orientation::Horizontal)
+        .when(has_track, move |el| {
+            el.aria_numeric_value(progress as f64)
+                .aria_numeric_value_step(SEEK_SMALL_STEP as f64)
+                .aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(1.0)
+                .aria_description(seek_description.unwrap_or_default())
+        })
+        .hover(move |style| style.bg(slider_hover_bg))
+        .active(move |style| style.bg(slider_active_bg))
+        .focus_visible(move |style| style.bg(slider_focus_bg).border_color(slider_focus_border))
+        .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx) {
+                return;
+            }
+            if app.current_track().is_none() {
+                return;
+            }
+            let Some(next) = slider_value_after_key(
+                &event.keystroke.key,
+                &event.keystroke.modifiers,
+                app.progress_fraction(),
+                SEEK_SMALL_STEP,
+                SEEK_LARGE_STEP,
+            ) else {
+                return;
+            };
+            app.seek_fraction(next, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }))
+        .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| {
+            seek_increment_entity
+                .update(cx, |app, cx| {
+                    if app.current_track().is_some() {
+                        let next =
+                            slider_value_with_delta(app.progress_fraction(), SEEK_SMALL_STEP);
+                        app.seek_fraction(next, cx);
+                    }
+                })
+                .ok();
+        })
+        .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| {
+            seek_decrement_entity
+                .update(cx, |app, cx| {
+                    if app.current_track().is_some() {
+                        let next =
+                            slider_value_with_delta(app.progress_fraction(), -SEEK_SMALL_STEP);
+                        app.seek_fraction(next, cx);
+                    }
+                })
+                .ok();
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                window.focus(&app.dock_seek_focus, cx);
+                window.prevent_default();
+                if app.current_track().is_some() {
+                    app.seek_dragging = true;
                     let fraction = seek_fraction_from_window_x(app, f32::from(event.position.x));
                     app.seek_fraction(fraction, cx);
                 }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, cx| {
-                app.seek_dragging = false;
-                cx.notify();
-            }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, cx| {
-                app.seek_dragging = false;
-                cx.notify();
-            }));
-    }
+            }),
+        )
+        .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
+            if app.seek_dragging
+                && app.current_track().is_some()
+                && event.pressed_button == Some(MouseButton::Left)
+            {
+                let fraction = seek_fraction_from_window_x(app, f32::from(event.position.x));
+                app.seek_fraction(fraction, cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|app, _, _, cx| {
+                if app.seek_dragging {
+                    app.seek_dragging = false;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|app, _, _, cx| {
+                if app.seek_dragging {
+                    app.seek_dragging = false;
+                    cx.notify();
+                }
+            }),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(6.0))
+                .rounded_full()
+                .bg(theme.border_strong)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(progress))
+                        .rounded_full()
+                        .bg(theme.accent),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(progress))
+                        .ml(px(-5.0))
+                        .top(px(-2.0))
+                        .size(px(10.0))
+                        .rounded_full()
+                        .bg(theme.accent)
+                        .border_1()
+                        .border_color(theme.panel_solid),
+                ),
+        );
 
     let progress_row = div()
         .flex()
         .items_center()
-        .gap(px(9.0))
+        .gap(px(geometry.progress_gap))
         .w_full()
         .pt(px(4.0))
         .child(
             div()
                 .flex_none()
-                .w(px(40.0))
+                .w(px(geometry.time_width))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(theme.text_faint)
                 .child(elapsed),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(px(2.0))
-                .child(seek_track),
-        )
+        .child(seek_slider)
         .child(
             div()
                 .flex_none()
-                .w(px(40.0))
+                .w(px(geometry.time_width))
                 .flex()
                 .justify_end()
                 .text_size(px(11.0))
@@ -331,7 +671,7 @@ pub fn render(
         .items_center()
         .justify_center()
         .gap(px(4.0))
-        .px(px(if compact { 10.0 } else { 24.0 }))
+        .px(px(geometry.center_pad))
         .child(playback_controls)
         .child(progress_row);
 
@@ -339,52 +679,213 @@ pub fn render(
         "{}%",
         format_number(region, (volume * 100.0).round() as u64)
     );
+    let mute_button = icon_button(
+        "dock-volume-mute",
+        icons::VOLUME,
+        14.0,
+        geometry.mute_size,
+        &theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("player.mute"),
+        Role::Button,
+        tr(locale, MessageKey::PlayerMute),
+        A11yState::Toggled(volume <= 0.0),
+    )
+    .a11y_activate(cx, |app, _, cx| app.toggle_mute(cx));
+    let volume_slider = div()
+        .id("dock-volume-slider")
+        .relative()
+        .flex()
+        .flex_none()
+        .w(px(geometry.volume_slider_width))
+        .h(px(SLIDER_HIT_HEIGHT))
+        .items_center()
+        .rounded(px(theme.radius_sm))
+        .border_1()
+        .border_color(slider_base_border)
+        .cursor_pointer()
+        .track_focus(&app.dock_volume_focus)
+        .tab_stop(true)
+        .role(Role::Slider)
+        .accessibility_id("dock-volume-slider")
+        .aria_label(tr(locale, MessageKey::PlayerVolume))
+        .aria_numeric_value(volume as f64)
+        .aria_numeric_value_step(VOLUME_SMALL_STEP as f64)
+        .aria_min_numeric_value(0.0)
+        .aria_max_numeric_value(1.0)
+        .aria_orientation(Orientation::Horizontal)
+        .aria_description(volume_text.clone())
+        .hover(move |style| style.bg(slider_hover_bg))
+        .active(move |style| style.bg(slider_active_bg))
+        .focus_visible(move |style| style.bg(slider_focus_bg).border_color(slider_focus_border))
+        .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx) {
+                return;
+            }
+            let Some(next) = slider_value_after_key(
+                &event.keystroke.key,
+                &event.keystroke.modifiers,
+                app.state.playback.volume,
+                VOLUME_SMALL_STEP,
+                VOLUME_LARGE_STEP,
+            ) else {
+                return;
+            };
+            app.set_volume(next, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }))
+        .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| {
+            volume_increment_entity
+                .update(cx, |app, cx| {
+                    let next = slider_value_with_delta(
+                        app.state.playback.volume,
+                        VOLUME_SMALL_STEP,
+                    );
+                    app.set_volume(next, cx);
+                })
+                .ok();
+        })
+        .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| {
+            volume_decrement_entity
+                .update(cx, |app, cx| {
+                    let next = slider_value_with_delta(
+                        app.state.playback.volume,
+                        -VOLUME_SMALL_STEP,
+                    );
+                    app.set_volume(next, cx);
+                })
+                .ok();
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, event: &MouseDownEvent, window, cx| {
+                window.focus(&app.dock_volume_focus, cx);
+                window.prevent_default();
+                let fraction = volume_fraction_from_window_x(app, f32::from(event.position.x));
+                app.set_volume(fraction, cx);
+                app.volume_dragging = true;
+            }),
+        )
+        .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
+            if volume_drag_active(
+                app.volume_dragging,
+                event.pressed_button == Some(MouseButton::Left),
+            ) {
+                let fraction = volume_fraction_from_window_x(app, f32::from(event.position.x));
+                app.set_volume(fraction, cx);
+            }
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|app, _, _, cx| {
+                if app.volume_dragging {
+                    app.volume_dragging = false;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|app, _, _, cx| {
+                if app.volume_dragging {
+                    app.volume_dragging = false;
+                    cx.notify();
+                }
+            }),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(4.0))
+                .rounded_full()
+                .bg(theme.border_strong)
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(volume))
+                        .rounded_full()
+                        .bg(theme.accent),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(volume))
+                        .ml(px(-4.0))
+                        .top(px(-2.0))
+                        .size(px(8.0))
+                        .rounded_full()
+                        .bg(theme.accent)
+                        .border_1()
+                        .border_color(theme.panel_solid),
+                ),
+        );
     let volume_group = div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(2.0))
-        .child(
-            icon_button("dock-volume-down", icons::MINUS, 13.0, 28.0, &theme)
-                .on_click(cx.listener(|app, _, _, cx| app.adjust_volume(-0.1, cx))),
-        )
+        .gap(px(geometry.volume_gap))
+        .child(mute_button)
+        .child(volume_slider)
         .child(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .justify_center()
-                .gap(px(4.0))
-                .w(px(if compact { 44.0 } else { 54.0 }))
+                .justify_end()
+                .w(px(geometry.volume_percent_width))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
                 .text_color(theme.text_muted)
-                .child(icons::icon(icons::VOLUME, 14.0, theme.text_faint))
                 .child(volume_text),
-        )
-        .child(
-            icon_button("dock-volume-up", icons::PLUS, 13.0, 28.0, &theme)
-                .on_click(cx.listener(|app, _, _, cx| app.adjust_volume(0.1, cx))),
         );
 
     let lyrics_button = {
-        let mut button = control_button("dock-lyrics", icons::MIC, lyrics_open, 32.0);
-        button = button.on_click(
-            cx.listener(|app, _, _, cx| {
-                let next = !app.lyrics_open;
-                app.set_lyrics_open(next, cx);
-            }),
-        );
+        let button = control_button(
+            "dock-lyrics",
+            icons::MIC,
+            lyrics_open,
+            geometry.dock_button_size,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("player.lyrics"),
+            Role::Button,
+            tr(locale, MessageKey::PlayerLyrics),
+            A11yState::Toggled(lyrics_open),
+        )
+        .a11y_activate(cx, |app, _, cx| {
+            let next = !app.lyrics_open;
+            app.set_lyrics_open(next, cx);
+        });
         button
     };
-    let queue_button = control_button("dock-queue", icons::QUEUE, queue_open, 32.0)
-        .on_click(cx.listener(|app, _, _, cx| app.toggle_queue(cx)));
+    let queue_button = control_button(
+        "dock-queue",
+        icons::QUEUE,
+        queue_open,
+        geometry.dock_button_size,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("player.queue"),
+        Role::Button,
+        tr(locale, MessageKey::PlayerQueue),
+        A11yState::Toggled(queue_open),
+    )
+    .a11y_activate(cx, |app, _, cx| app.toggle_queue(cx));
 
     let right = div()
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(if compact { 6.0 } else { 10.0 }))
+        .gap(px(geometry.right_gap))
         .child(volume_group)
         .child(lyrics_button)
         .child(queue_button);
@@ -395,11 +896,232 @@ pub fn render(
         .items_center()
         .w_full()
         .h(px(PLAYER_DOCK_HEIGHT))
-        .px(px(if compact { 12.0 } else { 18.0 }))
+        .px(px(geometry.outer_pad))
         .bg(theme.dock_bg)
         .border_t_1()
         .border_color(theme.divider)
         .child(left)
         .child(center)
         .child(right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_close(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 1e-5,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn volume_drag_only_follows_held_left_button() {
+        assert!(!volume_drag_active(false, false));
+        assert!(!volume_drag_active(false, true));
+        assert!(volume_drag_active(true, true));
+        assert!(!volume_drag_active(true, false));
+    }
+
+    #[test]
+    fn slider_values_are_clamped_to_unit_range() {
+        assert_eq!(clamp_slider_value(-0.25), 0.0);
+        assert_eq!(clamp_slider_value(0.0), 0.0);
+        assert_eq!(clamp_slider_value(0.45), 0.45);
+        assert_eq!(clamp_slider_value(1.0), 1.0);
+        assert_eq!(clamp_slider_value(1.75), 1.0);
+        assert_eq!(clamp_slider_value(f32::NAN), 0.0);
+        assert_eq!(slider_value_with_delta(0.98, 0.05), 1.0);
+        assert_eq!(slider_value_with_delta(0.02, -0.05), 0.0);
+    }
+
+    #[test]
+    fn slider_fraction_maps_geometry_boundaries() {
+        assert_eq!(slider_fraction_from_x(99.0, 100.0, 200.0), 0.0);
+        assert_eq!(slider_fraction_from_x(100.0, 100.0, 200.0), 0.0);
+        assert_eq!(slider_fraction_from_x(150.0, 100.0, 200.0), 0.5);
+        assert_eq!(slider_fraction_from_x(200.0, 100.0, 200.0), 1.0);
+        assert_eq!(slider_fraction_from_x(240.0, 100.0, 200.0), 1.0);
+        assert_eq!(slider_fraction_from_x(150.0, 200.0, 200.0), 0.0);
+        assert_eq!(slider_fraction_from_x(f32::NAN, 100.0, 200.0), 0.0);
+    }
+
+    #[test]
+    fn compact_dock_geometry_matches_rendered_bounds() {
+        let geometry = DockGeometry::new(true);
+        assert_eq!(geometry.volume_group_width(), 142.0);
+        assert_eq!(geometry.right_width(), 218.0);
+
+        let (seek_start, seek_end) = geometry.seek_rail_bounds(960.0);
+        assert_eq!(seek_start, 282.0);
+        assert_eq!(seek_end, 670.0);
+        assert_close(seek_end - seek_start, 388.0);
+        assert_eq!(slider_fraction_from_x(seek_start, seek_start, seek_end), 0.0);
+        assert_eq!(slider_fraction_from_x(seek_end, seek_start, seek_end), 1.0);
+        assert_close(
+            slider_fraction_from_x((seek_start + seek_end) / 2.0, seek_start, seek_end),
+            0.5,
+        );
+
+        let (volume_start, volume_end) = geometry.volume_rail_bounds(960.0);
+        assert_eq!(volume_start, 763.0);
+        assert_eq!(volume_end, 825.0);
+        assert_close(volume_end - volume_start, 62.0);
+        assert_eq!(slider_fraction_from_x(volume_start, volume_start, volume_end), 0.0);
+        assert_eq!(slider_fraction_from_x(volume_end, volume_start, volume_end), 1.0);
+    }
+
+    #[test]
+    fn regular_dock_geometry_matches_rendered_bounds() {
+        let geometry = DockGeometry::new(false);
+        assert_eq!(geometry.volume_group_width(), 180.0);
+        assert_eq!(geometry.right_width(), 264.0);
+
+        let (seek_start, seek_end) = geometry.seek_rail_bounds(1120.0);
+        assert_eq!(seek_start, 362.0);
+        assert_eq!(seek_end, 764.0);
+        assert_close(seek_end - seek_start, 402.0);
+        assert_eq!(slider_fraction_from_x(seek_start, seek_start, seek_end), 0.0);
+        assert_eq!(slider_fraction_from_x(seek_end, seek_start, seek_end), 1.0);
+
+        let (volume_start, volume_end) = geometry.volume_rail_bounds(1120.0);
+        assert_eq!(volume_start, 873.0);
+        assert_eq!(volume_end, 963.0);
+        assert_close(volume_end - volume_start, 90.0);
+
+        let (wide_seek_start, wide_seek_end) = geometry.seek_rail_bounds(1360.0);
+        assert_close(wide_seek_start - seek_start, 0.0);
+        assert_close(wide_seek_end - seek_end, 240.0);
+        let (wide_volume_start, wide_volume_end) = geometry.volume_rail_bounds(1360.0);
+        assert_close(wide_volume_start - volume_start, 240.0);
+        assert_close(wide_volume_end - volume_end, 240.0);
+    }
+
+    #[test]
+    fn seek_keyboard_steps_use_two_and_ten_percent() {
+        let none = Modifiers::none();
+        assert_close(
+            slider_value_after_key("right", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP)
+                .unwrap(),
+            0.52,
+        );
+        assert_close(
+            slider_value_after_key("up", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP).unwrap(),
+            0.52,
+        );
+        assert_close(
+            slider_value_after_key("left", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP)
+                .unwrap(),
+            0.48,
+        );
+        assert_close(
+            slider_value_after_key("down", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP)
+                .unwrap(),
+            0.48,
+        );
+        assert_close(
+            slider_value_after_key("pageup", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP)
+                .unwrap(),
+            0.60,
+        );
+        assert_close(
+            slider_value_after_key("pagedown", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP)
+                .unwrap(),
+            0.40,
+        );
+        assert_eq!(
+            slider_value_after_key("home", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP),
+            Some(0.0)
+        );
+        assert_eq!(
+            slider_value_after_key("end", &none, 0.50, SEEK_SMALL_STEP, SEEK_LARGE_STEP),
+            Some(1.0)
+        );
+        assert_eq!(
+            slider_value_after_key("right", &none, 0.99, SEEK_SMALL_STEP, SEEK_LARGE_STEP),
+            Some(1.0)
+        );
+        assert_eq!(
+            slider_value_after_key("left", &none, 0.01, SEEK_SMALL_STEP, SEEK_LARGE_STEP),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn volume_keyboard_steps_use_five_and_ten_percent() {
+        let none = Modifiers::none();
+        assert_close(
+            slider_value_after_key("right", &none, 0.50, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP)
+                .unwrap(),
+            0.55,
+        );
+        assert_close(
+            slider_value_after_key("left", &none, 0.50, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP)
+                .unwrap(),
+            0.45,
+        );
+        assert_close(
+            slider_value_after_key("pageup", &none, 0.50, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP)
+                .unwrap(),
+            0.60,
+        );
+        assert_close(
+            slider_value_after_key("pagedown", &none, 0.50, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP)
+                .unwrap(),
+            0.40,
+        );
+        assert_eq!(
+            slider_value_after_key("home", &none, 0.50, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP),
+            Some(0.0)
+        );
+        assert_eq!(
+            slider_value_after_key("end", &none, 0.50, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP),
+            Some(1.0)
+        );
+        assert_eq!(
+            slider_value_after_key("pageup", &none, 0.95, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP),
+            Some(1.0)
+        );
+        assert_eq!(
+            slider_value_after_key("pagedown", &none, 0.05, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn keyboard_ignores_modifiers_and_unknown_keys() {
+        let control = Modifiers {
+            control: true,
+            ..Default::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let meta = Modifiers {
+            platform: true,
+            ..Default::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        for modifiers in [control, alt, meta, shift] {
+            assert_eq!(slider_action_for_key("right", &modifiers), None);
+            assert_eq!(slider_action_for_key("left", &modifiers), None);
+            assert_eq!(slider_action_for_key("home", &modifiers), None);
+            assert_eq!(slider_action_for_key("end", &modifiers), None);
+        }
+        assert_eq!(slider_action_for_key("space", &Modifiers::none()), None);
+        assert_eq!(slider_action_for_key("tab", &Modifiers::none()), None);
+        assert_eq!(
+            slider_action_for_key("page_up", &Modifiers::none()),
+            Some(SliderAction::IncreaseLarge)
+        );
+        assert_eq!(
+            slider_action_for_key("page_down", &Modifiers::none()),
+            Some(SliderAction::DecreaseLarge)
+        );
+    }
 }

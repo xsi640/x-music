@@ -4,8 +4,8 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, Hsla, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, div, fill, point, prelude::*, px, relative, size,
+    Role, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -48,6 +48,9 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
+    accessibility_id: SharedString,
+    aria_label: SharedString,
+    aria_description: Option<SharedString>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -71,10 +74,14 @@ impl TextInput {
         style: InputStyle,
         cx: &mut Context<Self>,
     ) -> Self {
+        let placeholder = placeholder.into();
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: "".into(),
-            placeholder: placeholder.into(),
+            placeholder: placeholder.clone(),
+            accessibility_id: "xmusic.text-input".into(),
+            aria_label: placeholder,
+            aria_description: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -85,8 +92,30 @@ impl TextInput {
         }
     }
 
+    pub fn with_accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = id.into();
+        self
+    }
+
+    pub fn with_aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = label.into();
+        self
+    }
+
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    pub fn accessibility_id(&self) -> &str {
+        &self.accessibility_id
+    }
+
+    pub fn aria_label(&self) -> &str {
+        &self.aria_label
+    }
+
+    pub fn aria_description(&self) -> Option<&str> {
+        self.aria_description.as_deref()
     }
 
     pub fn set_style(&mut self, style: InputStyle, cx: &mut Context<Self>) {
@@ -97,6 +126,53 @@ impl TextInput {
     pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.placeholder = placeholder.into();
         cx.notify();
+    }
+
+    pub fn set_accessibility_id(
+        &mut self,
+        id: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.into();
+        if self.accessibility_id != id {
+            self.accessibility_id = id;
+            cx.notify();
+        }
+    }
+
+    pub fn set_aria_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let label = label.into();
+        if self.aria_label != label {
+            self.aria_label = label;
+            cx.notify();
+        }
+    }
+
+    pub fn set_aria_description(
+        &mut self,
+        description: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let description = description.into();
+        if self.aria_description.as_ref() != Some(&description) {
+            self.aria_description = Some(description);
+            cx.notify();
+        }
+    }
+
+    pub fn set_aria_description_option(
+        &mut self,
+        description: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.aria_description != description {
+            self.aria_description = description;
+            cx.notify();
+        }
+    }
+
+    pub fn clear_aria_description(&mut self, cx: &mut Context<Self>) {
+        self.set_aria_description_option(None, cx);
     }
 
     pub fn set_value(&mut self, value: impl Into<SharedString>, window: &Window, cx: &mut Context<Self>) {
@@ -123,6 +199,7 @@ impl TextInput {
         let len = self.content.len();
         self.selected_range = 0..len;
         self.selection_reversed = false;
+        self.marked_range = None;
         window.focus(&self.focus_handle, cx);
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
@@ -299,58 +376,76 @@ impl TextInput {
         cx.notify()
     }
 
-    fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8_offset = 0;
-        let mut utf16_count = 0;
-
-        for ch in self.content.chars() {
-            if utf16_count >= offset {
-                break;
-            }
-            utf16_count += ch.len_utf16();
-            utf8_offset += ch.len_utf8();
-        }
-
-        utf8_offset
-    }
-
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        let mut utf16_offset = 0;
-        let mut utf8_count = 0;
-
-        for ch in self.content.chars() {
-            if utf8_count >= offset {
-                break;
-            }
-            utf8_count += ch.len_utf8();
-            utf16_offset += ch.len_utf16();
-        }
-
-        utf16_offset
+        offset_to_utf16_in(&self.content, offset)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
+        range_to_utf16_in(&self.content, range)
     }
 
     fn range_from_utf16(&self, range_utf16: &Range<usize>) -> Range<usize> {
-        self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
+        range_from_utf16_in(&self.content, range_utf16)
     }
 
     fn previous_boundary(&self, offset: usize) -> usize {
-        self.content
-            .grapheme_indices(true)
-            .rev()
-            .find_map(|(idx, _)| (idx < offset).then_some(idx))
-            .unwrap_or(0)
+        previous_boundary_in(&self.content, offset)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
-        self.content
-            .grapheme_indices(true)
-            .find_map(|(idx, _)| (idx > offset).then_some(idx))
-            .unwrap_or(self.content.len())
+        next_boundary_in(&self.content, offset)
     }
+}
+
+fn offset_from_utf16_in(text: &str, offset: usize) -> usize {
+    let mut utf8_offset = 0;
+    let mut utf16_count = 0;
+
+    for ch in text.chars() {
+        if utf16_count >= offset {
+            break;
+        }
+        utf16_count += ch.len_utf16();
+        utf8_offset += ch.len_utf8();
+    }
+
+    utf8_offset
+}
+
+fn offset_to_utf16_in(text: &str, offset: usize) -> usize {
+    let mut utf16_offset = 0;
+    let mut utf8_count = 0;
+
+    for ch in text.chars() {
+        if utf8_count >= offset {
+            break;
+        }
+        utf8_count += ch.len_utf8();
+        utf16_offset += ch.len_utf16();
+    }
+
+    utf16_offset
+}
+
+fn range_to_utf16_in(text: &str, range: &Range<usize>) -> Range<usize> {
+    offset_to_utf16_in(text, range.start)..offset_to_utf16_in(text, range.end)
+}
+
+fn range_from_utf16_in(text: &str, range_utf16: &Range<usize>) -> Range<usize> {
+    offset_from_utf16_in(text, range_utf16.start)..offset_from_utf16_in(text, range_utf16.end)
+}
+
+fn previous_boundary_in(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .rev()
+        .find_map(|(idx, _)| (idx < offset).then_some(idx))
+        .unwrap_or(0)
+}
+
+fn next_boundary_in(text: &str, offset: usize) -> usize {
+    text.grapheme_indices(true)
+        .find_map(|(idx, _)| (idx > offset).then_some(idx))
+        .unwrap_or(text.len())
 }
 
 impl EntityInputHandler for TextInput {
@@ -673,8 +768,7 @@ impl Element for TextElement {
         cx: &mut App,
     ) {
         let focus_handle = self.input.read(cx).focus_handle.clone();
-        let cursor_visible = focus_handle.is_focused(window) && self.input.read(cx).marked_range.is_some()
-            || focus_handle.is_focused(window);
+        let cursor_visible = focus_handle.is_focused(window);
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.input.clone()),
@@ -711,7 +805,18 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = self.style.clone();
         let focused = self.focus_handle.is_focused(window);
-        div()
+        let accessibility_id = self.accessibility_id.clone();
+        let mut root = div()
+            .id(accessibility_id.clone())
+            .role(Role::TextInput)
+            .accessibility_id(accessibility_id)
+            .aria_label(self.aria_label.clone())
+            .aria_placeholder(self.placeholder.clone())
+            .aria_value(self.content.clone());
+        if let Some(description) = self.aria_description.clone() {
+            root = root.aria_description(description);
+        }
+        root
             .flex()
             .items_center()
             .w_full()
@@ -745,14 +850,14 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .font(style_font(self.style.font_size, style.line_height))
+            .font(style_font())
             .text_size(px(style.font_size))
             .line_height(px(style.line_height))
             .child(TextElement { input: cx.entity() })
     }
 }
 
-fn style_font(size: f32, line_height: f32) -> gpui::Font {
+fn style_font() -> gpui::Font {
     let mut font = gpui::font("Sora");
     font.weight = gpui::FontWeight(450.);
     font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
@@ -760,12 +865,124 @@ fn style_font(size: f32, line_height: f32) -> gpui::Font {
         "Noto Sans SC".into(),
         "Segoe UI".into(),
     ]));
-    let _ = (size, line_height);
     font
 }
 
 impl Focusable for TextInput {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf16_ranges_convert_to_utf8_char_boundaries() {
+        let text = "e🙂漢";
+        assert_eq!(text.len(), 8);
+        assert_eq!(text.encode_utf16().count(), 4);
+
+        assert_eq!(offset_from_utf16_in(text, 0), 0);
+        assert_eq!(offset_from_utf16_in(text, 1), 1);
+        assert_eq!(offset_from_utf16_in(text, 2), 5);
+        assert_eq!(offset_from_utf16_in(text, 3), 5);
+        assert_eq!(offset_from_utf16_in(text, 4), 8);
+        assert_eq!(offset_from_utf16_in(text, 99), 8);
+
+        assert_eq!(offset_to_utf16_in(text, 0), 0);
+        assert_eq!(offset_to_utf16_in(text, 1), 1);
+        assert_eq!(offset_to_utf16_in(text, 5), 3);
+        assert_eq!(offset_to_utf16_in(text, 8), 4);
+        assert_eq!(offset_to_utf16_in(text, 99), 4);
+
+        assert_eq!(range_from_utf16_in(text, &(1..3)), 1..5);
+        assert_eq!(range_from_utf16_in(text, &(3..99)), 5..8);
+        assert_eq!(&text[1..5], "🙂");
+        assert_eq!(&text[5..8], "漢");
+        assert_eq!(range_to_utf16_in(text, &(1..5)), 1..3);
+        assert_eq!(range_to_utf16_in(text, &(5..8)), 3..4);
+    }
+
+    #[test]
+    fn marked_ranges_follow_gpui_utf8_byte_conventions() {
+        let text = "A🙂Z";
+        assert_eq!(text.len(), 6);
+        assert_eq!(text.encode_utf16().count(), 4);
+        assert_eq!(range_from_utf16_in(text, &(1..3)), 1..5);
+
+        let replaced_range = range_from_utf16_in(text, &(1..3));
+        let inserted = "é🙂";
+        let content = format!(
+            "{}{}{}",
+            &text[..replaced_range.start],
+            inserted,
+            &text[replaced_range.end..]
+        );
+        assert_eq!(content, "Aé🙂Z");
+
+        let marked_range = replaced_range.start..replaced_range.start + inserted.len();
+        assert_eq!(marked_range, 1..7);
+        assert_eq!(&content[marked_range.clone()], "é🙂");
+
+        let insertion_start_utf16 = offset_to_utf16_in(&content, replaced_range.start);
+        let inserted_length_utf16 = inserted.encode_utf16().count();
+        let selected_range = range_from_utf16_in(
+            &content,
+            &(insertion_start_utf16 + 1..insertion_start_utf16 + inserted_length_utf16),
+        );
+        assert_eq!(selected_range, 3..7);
+        assert_eq!(&content[selected_range], "🙂");
+    }
+
+    #[test]
+    fn valid_utf8_boundaries_roundtrip_through_utf16() {
+        let text = "Aé🙂漢Z";
+        let mut utf8_offsets: Vec<_> = text.char_indices().map(|(index, _)| index).collect();
+        utf8_offsets.push(text.len());
+
+        for offset in utf8_offsets {
+            let utf16_offset = offset_to_utf16_in(text, offset);
+            assert_eq!(offset_from_utf16_in(text, utf16_offset), offset);
+        }
+    }
+
+    #[test]
+    fn all_ordered_utf16_ranges_map_to_safe_utf8_slices() {
+        for text in ["", "A", "e🙂漢", "Aé🙂Z", "你好", "e\u{301}", "a👍🏽b"] {
+            let utf16_len = text.encode_utf16().count();
+            for start in 0..=utf16_len {
+                for end in start..=utf16_len {
+                    let range = range_from_utf16_in(text, &(start..end));
+                    assert!(range.start <= range.end);
+                    assert!(text.is_char_boundary(range.start));
+                    assert!(text.is_char_boundary(range.end));
+                    let _ = &text[range];
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grapheme_boundaries_use_utf8_offsets() {
+        assert_eq!(previous_boundary_in("你好", 6), 3);
+        assert_eq!(previous_boundary_in("你好", 3), 0);
+        assert_eq!(next_boundary_in("你好", 0), 3);
+        assert_eq!(next_boundary_in("你好", 3), 6);
+
+        assert_eq!(previous_boundary_in("e\u{301}", 3), 0);
+        assert_eq!(next_boundary_in("e\u{301}", 0), 3);
+
+        assert_eq!(previous_boundary_in("a👍🏽b", 10), 9);
+        assert_eq!(previous_boundary_in("a👍🏽b", 9), 1);
+        assert_eq!(next_boundary_in("a👍🏽b", 0), 1);
+        assert_eq!(next_boundary_in("a👍🏽b", 1), 9);
+        assert_eq!(next_boundary_in("a👍🏽b", 9), 10);
+        assert_eq!(next_boundary_in("a👍🏽b", 10), 10);
+        assert_eq!(next_boundary_in("a👍🏽b", 99), 10);
+
+        assert_eq!(previous_boundary_in("", 0), 0);
+        assert_eq!(next_boundary_in("", 0), 0);
     }
 }

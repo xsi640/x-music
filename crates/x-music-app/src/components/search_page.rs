@@ -1,5 +1,6 @@
 use gpui::{
-    Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+    Context, Div, ElementId, KeyDownEvent, Role, SharedString, Stateful, Window, div, prelude::*,
+    px,
 };
 use x_music_core::{Playlist, Route, SearchFilter, Track};
 use x_music_i18n::{
@@ -8,19 +9,53 @@ use x_music_i18n::{
 };
 
 use crate::{
+    a11y::FocusKey,
     app::XMusicApp,
-    components::pages::{self, TrackPlayContext},
+    components::{
+        A11yState, AccessibleControl,
+        pages::{self, TrackPlayContext},
+    },
     icons,
     theme::Theme,
 };
 
+fn search_filter_name(filter: SearchFilter) -> &'static str {
+    match filter {
+        SearchFilter::All => "all",
+        SearchFilter::Playlists => "playlists",
+        SearchFilter::Tracks => "tracks",
+    }
+}
+
+fn search_filter_focus_key(filter: SearchFilter) -> FocusKey {
+    FocusKey::scoped("search.filter", search_filter_name(filter))
+}
+
+fn search_filter_step(current: usize, key: &str, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let current = current.min(count - 1);
+    match key {
+        "right" | "down" => Some((current + 1) % count),
+        "left" | "up" => Some((current + count - 1) % count),
+        "home" => Some(0),
+        "end" => Some(count - 1),
+        _ => None,
+    }
+}
+
 fn segmented_pill(
     id: impl Into<ElementId>,
+    key: FocusKey,
     label: impl Into<SharedString>,
     count: Option<String>,
     selected: bool,
     theme: &Theme,
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     let bg = if selected { theme.accent_soft } else { theme.panel };
     let border = if selected {
         theme.accent_border
@@ -83,7 +118,7 @@ fn segmented_pill(
                 .rounded_full()
                 .bg(dot_color),
         )
-        .child(label.into());
+        .child(label.clone());
     if let Some(count) = count {
         pill = pill.child(
             div()
@@ -93,7 +128,7 @@ fn segmented_pill(
                 .child(count),
         );
     }
-    pill
+    pill.a11y(app, cx, key, Role::Tab, label, A11yState::Selected(selected))
 }
 
 fn heading_block(theme: &Theme, title: String, summary: String, title_size: f32) -> Div {
@@ -234,6 +269,7 @@ fn section_header(
 }
 
 fn filter_tray(
+    app: &mut XMusicApp,
     theme: &Theme,
     locale: Locale,
     region: Region,
@@ -252,16 +288,45 @@ fn filter_tray(
         "search-filter-playlists",
         "search-filter-tracks",
     ];
-    let mut pills = div().flex().items_center().flex_wrap().gap(px(6.0));
+    let mut pills = div()
+        .id("search-filter-tabs")
+        .role(Role::TabList)
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0));
     for (index, filter) in filters.into_iter().enumerate() {
         let pill = segmented_pill(
             ids[index],
+            search_filter_focus_key(filter),
             tr(locale, XMusicApp::search_filter_label(filter)),
             Some(format_number(region, counts[index] as u64)),
             filter == active,
             theme,
+            app,
+            cx,
         )
-        .on_click(cx.listener(move |app, _, _, cx| app.set_search_filter(filter, cx)));
+        .a11y_activate(cx, move |app, _, cx| app.set_search_filter(filter, cx))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx)
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.function
+            {
+                return;
+            }
+            let Some(next_index) = search_filter_step(index, &event.keystroke.key, filters.len())
+            else {
+                return;
+            };
+            let next_filter = filters[next_index];
+            window.prevent_default();
+            cx.stop_propagation();
+            let next_handle = app.focus_handle(search_filter_focus_key(next_filter), cx);
+            window.focus(&next_handle, cx);
+            app.set_search_filter(next_filter, cx);
+        }));
         pills = pills.child(pill);
     }
 
@@ -310,6 +375,7 @@ fn new_playlist_button(
     id: &'static str,
     theme: &Theme,
     locale: Locale,
+    app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
     pages::primary_button(
@@ -318,13 +384,24 @@ fn new_playlist_button(
         Some(icons::PLUS),
         theme,
     )
-    .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)))
+    .a11y(
+        app,
+        cx,
+        FocusKey::scoped("search.create-playlist", id),
+        Role::Button,
+        tr(locale, MessageKey::SearchCreatePlaylist),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, window, cx| {
+        app.open_create_playlist(window, cx);
+    })
 }
 
 fn clear_search_button(
     id: &'static str,
     theme: &Theme,
     locale: Locale,
+    app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
     pages::secondary_button(
@@ -333,7 +410,17 @@ fn clear_search_button(
         Some(icons::CLOSE),
         theme,
     )
-    .on_click(cx.listener(|app, _, window, cx| app.clear_search(window, cx)))
+    .a11y(
+        app,
+        cx,
+        FocusKey::scoped("search.clear", id),
+        Role::Button,
+        tr(locale, MessageKey::SearchClearQuery),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, window, cx| {
+        app.clear_search(window, cx);
+    })
 }
 
 fn render_queryless_all(
@@ -349,7 +436,7 @@ fn render_queryless_all(
 ) -> Div {
     if playlists.is_empty() && library_tracks.is_empty() && recent.is_empty() && favorites.is_empty()
     {
-        let create = new_playlist_button("search-empty-library-create", theme, locale, cx);
+        let create = new_playlist_button("search-empty-library-create", theme, locale, app, cx);
         return pages::empty_panel(
             theme,
             icons::SEARCH,
@@ -383,9 +470,17 @@ fn render_queryless_all(
             Some(icons::CHEV_RIGHT),
             theme,
         )
-        .on_click(
-            cx.listener(|app, _, _, cx| app.set_search_filter(SearchFilter::Playlists, cx)),
-        );
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("search.empty_all.playlists.view_all"),
+            Role::Button,
+            tr(locale, MessageKey::CommonViewAll),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| {
+            app.set_search_filter(SearchFilter::Playlists, cx);
+        });
         column = column.child(
             div()
                 .flex()
@@ -416,7 +511,15 @@ fn render_queryless_all(
             Some(icons::CHEV_RIGHT),
             theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Recent, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("search.empty_all.recent.view_all"),
+            Role::Button,
+            tr(locale, MessageKey::CommonViewAll),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Recent, cx));
         column = column.child(
             div()
                 .flex()
@@ -448,7 +551,15 @@ fn render_queryless_all(
             Some(icons::CHEV_RIGHT),
             theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Favorites, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("search.empty_all.favorites.view_all"),
+            Role::Button,
+            tr(locale, MessageKey::CommonViewAll),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Favorites, cx));
         column = column.child(
             div()
                 .flex()
@@ -481,7 +592,17 @@ fn render_queryless_all(
             Some(icons::CHEV_RIGHT),
             theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.set_search_filter(SearchFilter::Tracks, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("search.empty_all.tracks.view_all"),
+            Role::Button,
+            tr(locale, MessageKey::CommonViewAll),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| {
+            app.set_search_filter(SearchFilter::Tracks, cx);
+        });
         column = column.child(
             div()
                 .flex()
@@ -517,7 +638,7 @@ fn render_queryless_playlists(
     playlists: &[Playlist],
 ) -> Div {
     if playlists.is_empty() {
-        let create = new_playlist_button("search-empty-playlists-create", theme, locale, cx);
+        let create = new_playlist_button("search-empty-playlists-create", theme, locale, app, cx);
         return pages::empty_panel(
             theme,
             icons::DISC,
@@ -596,16 +717,29 @@ fn render_queryless_tracks(
         ))
 }
 
-fn no_results_panel(theme: &Theme, locale: Locale, cx: &mut Context<XMusicApp>) -> Div {
-    let create = new_playlist_button("search-no-results-create", theme, locale, cx);
+fn no_results_panel(
+    app: &mut XMusicApp,
+    theme: &Theme,
+    locale: Locale,
+    cx: &mut Context<XMusicApp>,
+) -> Div {
+    let create = new_playlist_button("search-no-results-create", theme, locale, app, cx);
     let discover = pages::secondary_button(
         "search-no-results-discover",
         tr(locale, MessageKey::NavDiscover),
         Some(icons::COMPASS),
         theme,
     )
-    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Discover, cx)));
-    let clear = clear_search_button("search-no-results-clear", theme, locale, cx);
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("search.no_results.discover"),
+        Role::Button,
+        tr(locale, MessageKey::NavDiscover),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx));
+    let clear = clear_search_button("search-no-results-clear", theme, locale, app, cx);
     pages::empty_panel(
         theme,
         icons::SEARCH,
@@ -627,6 +761,7 @@ fn no_results_panel(theme: &Theme, locale: Locale, cx: &mut Context<XMusicApp>) 
 }
 
 fn filtered_empty_panel(
+    app: &mut XMusicApp,
     theme: &Theme,
     locale: Locale,
     icon_data: &'static [u8],
@@ -648,13 +783,24 @@ fn filtered_empty_panel(
                 None,
                 theme,
             )
-            .on_click(cx.listener(|app, _, _, cx| app.set_search_filter(SearchFilter::All, cx))),
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("search.filtered_empty.show_all"),
+                Role::Button,
+                tr(locale, MessageKey::SearchFilterAll),
+                A11yState::None,
+            )
+            .a11y_activate(cx, |app, _, cx| {
+                app.set_search_filter(SearchFilter::All, cx);
+            }),
         );
     }
     actions = actions.child(clear_search_button(
         "search-filter-empty-clear",
         theme,
         locale,
+        app,
         cx,
     ));
     pages::empty_panel(
@@ -678,7 +824,7 @@ fn render_results_body(
     total_matches: usize,
 ) -> Div {
     if total_matches == 0 {
-        return no_results_panel(theme, locale, cx);
+        return no_results_panel(app, theme, locale, cx);
     }
 
     match active_filter {
@@ -698,9 +844,17 @@ fn render_results_body(
                     Some(icons::CHEV_RIGHT),
                     theme,
                 )
-                .on_click(
-                    cx.listener(|app, _, _, cx| app.set_search_filter(SearchFilter::Playlists, cx)),
-                );
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("search.results.playlists.view_all"),
+                    Role::Button,
+                    tr(locale, MessageKey::CommonViewAll),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| {
+                    app.set_search_filter(SearchFilter::Playlists, cx);
+                });
                 column = column.child(
                     div()
                         .flex()
@@ -731,9 +885,17 @@ fn render_results_body(
                     Some(icons::CHEV_RIGHT),
                     theme,
                 )
-                .on_click(
-                    cx.listener(|app, _, _, cx| app.set_search_filter(SearchFilter::Tracks, cx)),
-                );
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("search.results.tracks.view_all"),
+                    Role::Button,
+                    tr(locale, MessageKey::CommonViewAll),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| {
+                    app.set_search_filter(SearchFilter::Tracks, cx);
+                });
                 column = column.child(
                     div()
                         .flex()
@@ -760,7 +922,7 @@ fn render_results_body(
         }
         SearchFilter::Playlists => {
             if matched_playlists.is_empty() {
-                filtered_empty_panel(theme, locale, icons::DISC, total_matches, cx)
+                filtered_empty_panel(app, theme, locale, icons::DISC, total_matches, cx)
             } else {
                 div()
                     .w_full()
@@ -786,7 +948,7 @@ fn render_results_body(
         }
         SearchFilter::Tracks => {
             if matched_tracks.is_empty() {
-                filtered_empty_panel(theme, locale, icons::LIBRARY, total_matches, cx)
+                filtered_empty_panel(app, theme, locale, icons::LIBRARY, total_matches, cx)
             } else {
                 div()
                     .w_full()
@@ -928,6 +1090,7 @@ pub fn render(
             "search-header-clear",
             &theme,
             locale,
+            app,
             cx,
         ));
     }
@@ -935,6 +1098,7 @@ pub fn render(
         "search-header-create",
         &theme,
         locale,
+        app,
         cx,
     ));
     let header = div()
@@ -967,6 +1131,7 @@ pub fn render(
         None
     };
     let tray = filter_tray(
+        app,
         &theme,
         locale,
         region,
@@ -1061,4 +1226,47 @@ pub fn render(
 
     let _ = window;
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_filter_step_moves_in_both_axes_and_wraps() {
+        assert_eq!(search_filter_step(0, "right", 3), Some(1));
+        assert_eq!(search_filter_step(1, "right", 3), Some(2));
+        assert_eq!(search_filter_step(2, "right", 3), Some(0));
+        assert_eq!(search_filter_step(0, "left", 3), Some(2));
+        assert_eq!(search_filter_step(0, "down", 3), Some(1));
+        assert_eq!(search_filter_step(1, "up", 3), Some(0));
+        assert_eq!(search_filter_step(0, "up", 3), Some(2));
+    }
+
+    #[test]
+    fn search_filter_step_handles_home_end_and_invalid_input() {
+        assert_eq!(search_filter_step(2, "home", 3), Some(0));
+        assert_eq!(search_filter_step(0, "end", 3), Some(2));
+        assert_eq!(search_filter_step(1, "tab", 3), None);
+        assert_eq!(search_filter_step(0, "right", 0), None);
+        assert_eq!(search_filter_step(9, "left", 3), Some(1));
+        assert_eq!(search_filter_step(0, "right", 1), Some(0));
+    }
+
+    #[test]
+    fn search_filter_focus_keys_are_stable_and_distinct() {
+        let all = search_filter_focus_key(SearchFilter::All);
+        let playlists = search_filter_focus_key(SearchFilter::Playlists);
+        let tracks = search_filter_focus_key(SearchFilter::Tracks);
+
+        assert_eq!(all, FocusKey::scoped("search.filter", "all"));
+        assert_eq!(
+            playlists,
+            FocusKey::scoped("search.filter", "playlists")
+        );
+        assert_eq!(tracks, FocusKey::scoped("search.filter", "tracks"));
+        assert_ne!(all, playlists);
+        assert_ne!(playlists, tracks);
+        assert_ne!(all, tracks);
+    }
 }

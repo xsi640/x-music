@@ -162,6 +162,11 @@ message_keys! {
     DiscoverLike => "discover.like",
     DiscoverUnlike => "discover.unlike",
     DiscoverAddToPlaylist => "discover.add_to_playlist",
+    AddPlaylistEmptyTitle => "add_playlist.empty_title",
+    AddPlaylistEmptyBody => "add_playlist.empty_body",
+    AddPlaylistCreateLabel => "add_playlist.create_label",
+    AddPlaylistCreatePlaceholder => "add_playlist.create_placeholder",
+    AddPlaylistCreateSubmit => "add_playlist.create_submit",
     DiscoverMore => "discover.more",
     DiscoverLyrics => "discover.lyrics",
     DiscoverTrackInfo => "discover.track_info",
@@ -180,8 +185,12 @@ message_keys! {
     PlayerRepeatOff => "player.repeat_off",
     PlayerRepeatAll => "player.repeat_all",
     PlayerRepeatOne => "player.repeat_one",
+    PlayerSeek => "player.seek",
     PlayerVolume => "player.volume",
+    PlayerMute => "player.mute",
     PlayerQueue => "player.queue",
+    QueueEmptyTitle => "queue.empty_title",
+    QueueEmptyBody => "queue.empty_body",
     PlayerLyrics => "player.lyrics",
     PlayerNowPlaying => "player.now_playing",
     PlayerFollowLyrics => "player.follow_lyrics",
@@ -217,6 +226,10 @@ message_keys! {
     PlaylistUpdatedWeeks => "playlist.updated_weeks",
     PlaylistUpdatedPrefix => "playlist.updated_prefix",
     PlaylistDescriptionFallback => "playlist.description_fallback",
+    PlaylistMissingTitle => "playlist.missing_title",
+    PlaylistMissingBody => "playlist.missing_body",
+    PlaylistEmptyTitle => "playlist.empty_title",
+    PlaylistEmptyBody => "playlist.empty_body",
     LibraryTitle => "library.title",
     LibrarySubtitle => "library.subtitle",
     LibraryImportFolder => "library.import_folder",
@@ -274,6 +287,8 @@ message_keys! {
     CreateSelectedCount => "create.selected_count",
     CreateSelectedOrderHint => "create.selected_order_hint",
     CreateEmptySelection => "create.empty_selection",
+    CreateCandidatesEmptyTitle => "create.candidates_empty_title",
+    CreateCandidatesEmptyBody => "create.candidates_empty_body",
     CreateCancel => "create.cancel",
     CreateSubmit => "create.submit",
     CreateSubmitHint => "create.submit_hint",
@@ -282,6 +297,7 @@ message_keys! {
     CreateDescriptionTooLong => "create.description_too_long",
     CreateRemoveTrack => "create.remove_track",
     ToastPlaylistCreated => "toast.playlist_created",
+    ToastPlaylistCreatedWithTrack => "toast.playlist_created_with_track",
     ToastAddedToPlaylist => "toast.added_to_playlist",
     ToastAlreadyInPlaylist => "toast.already_in_playlist",
     ToastLiked => "toast.liked",
@@ -289,6 +305,9 @@ message_keys! {
     ToastLanguageChanged => "toast.language_changed",
     ToastThemeChanged => "toast.theme_changed",
     ToastDemoNotice => "toast.demo_notice",
+    ToastStateReset => "toast.state_reset",
+    ToastStateUnreadable => "toast.state_unreadable",
+    ToastAutosaveFailed => "toast.autosave_failed",
     CountTrackOne => "count.track_one",
     CountTrackOther => "count.track_other",
     CountPlaylistOne => "count.playlist_one",
@@ -309,6 +328,39 @@ message_keys! {
     CommonEdit => "common.edit",
     CommonSave => "common.save",
     CommonSelected => "common.selected",
+    A11yPlayTrack => "a11y.play_track",
+    A11yPauseTrack => "a11y.pause_track",
+    A11yLikeTrack => "a11y.like_track",
+    A11yUnlikeTrack => "a11y.unlike_track",
+    A11yAddTrackToPlaylist => "a11y.add_track_to_playlist",
+    A11yOpenPlaylist => "a11y.open_playlist",
+    A11yPlayPlaylist => "a11y.play_playlist",
+    A11ySelectTrack => "a11y.select_track",
+    A11yDeselectTrack => "a11y.deselect_track",
+    A11yRemoveTrack => "a11y.remove_track",
+    A11ySeekPosition => "a11y.seek_position",
+    A11yLyricLine => "a11y.lyric_line",
+    A11yFilterGroup => "a11y.filter_group",
+    A11yCurrentTheme => "a11y.current_theme",
+    A11yCurrentLanguage => "a11y.current_language",
+    PlayerNowPlayingTrack => "player.now_playing_track",
+    A11yDismissToast => "a11y.dismiss_toast",
+    AddPlaylistAlreadyIncluded => "add_playlist.already_included",
+    A11yResultsUpdated => "a11y.results_updated",
+    A11yCrossfadePreset => "a11y.crossfade_preset",
+    UnitMilliseconds => "unit.milliseconds",
+    UnitKilohertz => "unit.kilohertz",
+    LyricsAudioDepth => "lyrics.audio_depth",
+    LyricsEmptyTitle => "lyrics.empty_title",
+    LyricsEmptyBody => "lyrics.empty_body",
+    A11yCloseQueue => "a11y.close_queue",
+    A11yCloseLyrics => "a11y.close_lyrics",
+    A11yCloseCreatePlaylist => "a11y.close_create_playlist",
+    A11yCloseAddToPlaylist => "a11y.close_add_to_playlist",
+    CombinedPlaylistsTracks => "format.combined_playlists_tracks",
+    CombinedArtistAlbum => "format.combined_artist_album",
+    CombinedQualitiesTracks => "format.combined_qualities_tracks",
+    AudioQualityRate => "format.audio_quality_rate",
 }
 
 impl MessageKey {
@@ -343,6 +395,11 @@ impl MessageKey {
             Self::DiscoverLike => ("收藏", "Like"),
             Self::DiscoverUnlike => ("取消收藏", "Unlike"),
             Self::DiscoverAddToPlaylist => ("添加到歌单", "Add to playlist"),
+            Self::AddPlaylistEmptyTitle => ("还没有歌单", "No playlists yet"),
+            Self::AddPlaylistEmptyBody => ("在上方创建新歌单，这首歌会自动加入其中。", "Create a new playlist above and this track will be added automatically."),
+            Self::AddPlaylistCreateLabel => ("新建歌单并添加", "Create a new playlist"),
+            Self::AddPlaylistCreatePlaceholder => ("输入新歌单名称", "New playlist name"),
+            Self::AddPlaylistCreateSubmit => ("创建并添加", "Create & add"),
             Self::DiscoverMore => ("更多操作", "More actions"),
             Self::DiscoverLyrics => ("歌词", "Lyrics"),
             Self::DiscoverTrackInfo => ("歌曲信息", "Track info"),
@@ -361,8 +418,12 @@ impl MessageKey {
             Self::PlayerRepeatOff => ("循环关闭", "Repeat off"),
             Self::PlayerRepeatAll => ("列表循环", "Repeat all"),
             Self::PlayerRepeatOne => ("单曲循环", "Repeat one"),
+            Self::PlayerSeek => ("播放进度", "Playback position"),
             Self::PlayerVolume => ("音量", "Volume"),
+            Self::PlayerMute => ("静音", "Mute"),
             Self::PlayerQueue => ("播放队列", "Play queue"),
+            Self::QueueEmptyTitle => ("播放队列为空", "Your queue is empty"),
+            Self::QueueEmptyBody => ("从音乐库或歌单播放歌曲后，队列会显示在这里。", "Play a track from your library or a playlist and it will appear here."),
             Self::PlayerLyrics => ("显示歌词", "Show lyrics"),
             Self::PlayerNowPlaying => ("当前播放", "Now playing"),
             Self::PlayerFollowLyrics => ("跟随歌词", "Follow lyrics"),
@@ -398,6 +459,10 @@ impl MessageKey {
             Self::PlaylistUpdatedWeeks => ("{count} 周前更新", "Updated {count} weeks ago"),
             Self::PlaylistUpdatedPrefix => ("更新于 {value}", "Updated {value}"),
             Self::PlaylistDescriptionFallback => ("还没有描述。给这个歌单加一句话，让它更容易被记住。", "No description yet. Add a line that makes this playlist easy to remember."),
+            Self::PlaylistMissingTitle => ("找不到这个歌单", "Playlist not found"),
+            Self::PlaylistMissingBody => ("它可能已被移除、重命名，或尚未同步。", "It may have been removed, renamed, or not synced yet."),
+            Self::PlaylistEmptyTitle => ("这个歌单还是空的", "This playlist is empty"),
+            Self::PlaylistEmptyBody => ("去发现页挑选一些歌曲加入进来，或创建一个新歌单。", "Find something to add from Discover, or create a new playlist."),
             Self::LibraryTitle => ("音乐库", "Your library"),
             Self::LibrarySubtitle => ("所有可播放的音乐，在一个安静而清晰的地方。", "Every playable track, gathered in one calm, clear place."),
             Self::LibraryImportFolder => ("导入文件夹", "Import folder"),
@@ -455,6 +520,8 @@ impl MessageKey {
             Self::CreateSelectedCount => ("已选 {count} 首", "{count} selected"),
             Self::CreateSelectedOrderHint => ("已选择的歌曲会按照下方顺序保存。", "Selected tracks keep the order shown below."),
             Self::CreateEmptySelection => ("可以先创建空白歌单，之后再添加歌曲。", "You can create an empty playlist and add tracks later."),
+            Self::CreateCandidatesEmptyTitle => ("没有可添加的歌曲", "No tracks to add"),
+            Self::CreateCandidatesEmptyBody => ("换个关键词，或先导入本地音乐。", "Try another search or import local music first."),
             Self::CreateCancel => ("取消", "Cancel"),
             Self::CreateSubmit => ("创建歌单", "Create playlist"),
             Self::CreateSubmitHint => ("创建后会立即出现在侧栏中", "Your playlist appears in the sidebar immediately"),
@@ -463,6 +530,7 @@ impl MessageKey {
             Self::CreateDescriptionTooLong => ("描述请控制在 140 个字符以内。", "Keep the description within 140 characters."),
             Self::CreateRemoveTrack => ("从已选歌曲中移除", "Remove from selection"),
             Self::ToastPlaylistCreated => ("歌单「{name}」已创建", "Playlist “{name}” created"),
+            Self::ToastPlaylistCreatedWithTrack => ("已创建「{name}」并添加这首歌", "Created “{name}” and added this track"),
             Self::ToastAddedToPlaylist => ("已添加到「{name}」", "Added to “{name}”"),
             Self::ToastAlreadyInPlaylist => ("「{name}」中已有这首歌", "This track is already in “{name}”"),
             Self::ToastLiked => ("已加入收藏", "Added to favorites"),
@@ -470,6 +538,9 @@ impl MessageKey {
             Self::ToastLanguageChanged => ("界面语言已切换为简体中文", "Interface language changed to English"),
             Self::ToastThemeChanged => ("主题已切换为「{name}」", "Theme changed to “{name}”"),
             Self::ToastDemoNotice => ("当前为演示曲库与本地模拟播放", "Demo library and simulated playback"),
+            Self::ToastStateReset => ("本地数据格式异常，已备份并恢复默认内容", "Local data was invalid; a backup was kept and defaults restored"),
+            Self::ToastStateUnreadable => ("无法读取本地数据，更改可能无法保存", "Couldn't read local data; changes may not be saved"),
+            Self::ToastAutosaveFailed => ("自动保存失败，将稍后重试", "Autosave failed; retrying shortly"),
             Self::CountTrackOne => ("{count} 首歌曲", "{count} track"),
             Self::CountTrackOther => ("{count} 首歌曲", "{count} tracks"),
             Self::CountPlaylistOne => ("{count} 个歌单", "{count} playlist"),
@@ -490,6 +561,45 @@ impl MessageKey {
             Self::CommonEdit => ("编辑", "Edit"),
             Self::CommonSave => ("保存", "Save"),
             Self::CommonSelected => ("已选择", "Selected"),
+            Self::A11yPlayTrack => ("播放 {title}", "Play {title}"),
+            Self::A11yPauseTrack => ("暂停 {title}", "Pause {title}"),
+            Self::A11yLikeTrack => ("收藏 {title}", "Like {title}"),
+            Self::A11yUnlikeTrack => ("取消收藏 {title}", "Unlike {title}"),
+            Self::A11yAddTrackToPlaylist => ("添加 {title} 到歌单", "Add {title} to playlist"),
+            Self::A11yOpenPlaylist => ("打开歌单 {name}", "Open playlist {name}"),
+            Self::A11yPlayPlaylist => ("播放歌单 {name}", "Play playlist {name}"),
+            Self::A11ySelectTrack => ("选择 {title}", "Select {title}"),
+            Self::A11yDeselectTrack => ("取消选择 {title}", "Deselect {title}"),
+            Self::A11yRemoveTrack => ("从已选歌曲中移除 {title}", "Remove {title} from selection"),
+            Self::A11ySeekPosition => (
+                "播放进度：{elapsed} / {duration}",
+                "Playback position: {elapsed} of {duration}",
+            ),
+            Self::A11yLyricLine => (
+                "第 {index} 行歌词：{text}，{time}，按 Enter 跳转",
+                "Lyric line {index}: {text}, {time}, press Enter to seek",
+            ),
+            Self::A11yFilterGroup => ("{name} 筛选", "{name} filters"),
+            Self::A11yCurrentTheme => ("当前主题：{name}", "Current theme: {name}"),
+            Self::A11yCurrentLanguage => ("当前语言：{name}", "Current language: {name}"),
+            Self::PlayerNowPlayingTrack => ("当前播放：{title}", "Now playing: {title}"),
+            Self::A11yDismissToast => ("关闭通知", "Dismiss notification"),
+            Self::AddPlaylistAlreadyIncluded => ("已添加到 {name}", "Already in {name}"),
+            Self::A11yResultsUpdated => ("找到 {count} 个结果", "{count} results"),
+            Self::A11yCrossfadePreset => ("{value} 毫秒交叉淡入淡出", "{value} ms crossfade"),
+            Self::UnitMilliseconds => ("{value} 毫秒", "{value} ms"),
+            Self::UnitKilohertz => ("{value} 千赫兹", "{value} kHz"),
+            Self::LyricsAudioDepth => ("{depth} 位", "{depth}-bit"),
+            Self::LyricsEmptyTitle => ("暂无歌词", "No lyrics"),
+            Self::LyricsEmptyBody => ("当前曲目暂无可用歌词", "No lyrics available for this track"),
+            Self::A11yCloseQueue => ("关闭队列", "Close queue"),
+            Self::A11yCloseLyrics => ("关闭歌词", "Close lyrics"),
+            Self::A11yCloseCreatePlaylist => ("关闭创建歌单", "Close create playlist"),
+            Self::A11yCloseAddToPlaylist => ("关闭添加到歌单", "Close add to playlist"),
+            Self::CombinedPlaylistsTracks => ("{playlists} · {tracks}", "{playlists} · {tracks}"),
+            Self::CombinedArtistAlbum => ("{artist} · {album}", "{artist} · {album}"),
+            Self::CombinedQualitiesTracks => ("{qualities} · {tracks}", "{qualities} · {tracks}"),
+            Self::AudioQualityRate => ("{depth}/{rate}", "{depth}/{rate}"),
         };
         match locale {
             Locale::ZhHansCn => zh,
@@ -690,6 +800,157 @@ mod tests {
     }
 
     #[test]
+    fn a11y_and_supporting_keys_have_expected_copy_and_placeholders() {
+        let cases: &[(MessageKey, &[&str], &str, &str)] = &[
+            (MessageKey::A11yPlayTrack, &["title"], "播放 {title}", "Play {title}"),
+            (MessageKey::A11yPauseTrack, &["title"], "暂停 {title}", "Pause {title}"),
+            (MessageKey::A11yLikeTrack, &["title"], "收藏 {title}", "Like {title}"),
+            (MessageKey::A11yUnlikeTrack, &["title"], "取消收藏 {title}", "Unlike {title}"),
+            (
+                MessageKey::A11yAddTrackToPlaylist,
+                &["title"],
+                "添加 {title} 到歌单",
+                "Add {title} to playlist",
+            ),
+            (
+                MessageKey::A11yOpenPlaylist,
+                &["name"],
+                "打开歌单 {name}",
+                "Open playlist {name}",
+            ),
+            (
+                MessageKey::A11yPlayPlaylist,
+                &["name"],
+                "播放歌单 {name}",
+                "Play playlist {name}",
+            ),
+            (MessageKey::A11ySelectTrack, &["title"], "选择 {title}", "Select {title}"),
+            (
+                MessageKey::A11yDeselectTrack,
+                &["title"],
+                "取消选择 {title}",
+                "Deselect {title}",
+            ),
+            (
+                MessageKey::A11yRemoveTrack,
+                &["title"],
+                "从已选歌曲中移除 {title}",
+                "Remove {title} from selection",
+            ),
+            (
+                MessageKey::A11ySeekPosition,
+                &["elapsed", "duration"],
+                "播放进度：{elapsed} / {duration}",
+                "Playback position: {elapsed} of {duration}",
+            ),
+            (
+                MessageKey::A11yLyricLine,
+                &["index", "text", "time"],
+                "第 {index} 行歌词：{text}，{time}，按 Enter 跳转",
+                "Lyric line {index}: {text}, {time}, press Enter to seek",
+            ),
+            (MessageKey::A11yFilterGroup, &["name"], "{name} 筛选", "{name} filters"),
+            (
+                MessageKey::A11yCurrentTheme,
+                &["name"],
+                "当前主题：{name}",
+                "Current theme: {name}",
+            ),
+            (
+                MessageKey::A11yCurrentLanguage,
+                &["name"],
+                "当前语言：{name}",
+                "Current language: {name}",
+            ),
+            (
+                MessageKey::PlayerNowPlayingTrack,
+                &["title"],
+                "当前播放：{title}",
+                "Now playing: {title}",
+            ),
+            (MessageKey::A11yDismissToast, &[], "关闭通知", "Dismiss notification"),
+            (
+                MessageKey::AddPlaylistAlreadyIncluded,
+                &["name"],
+                "已添加到 {name}",
+                "Already in {name}",
+            ),
+            (
+                MessageKey::A11yResultsUpdated,
+                &["count"],
+                "找到 {count} 个结果",
+                "{count} results",
+            ),
+            (
+                MessageKey::A11yCrossfadePreset,
+                &["value"],
+                "{value} 毫秒交叉淡入淡出",
+                "{value} ms crossfade",
+            ),
+            (MessageKey::UnitMilliseconds, &["value"], "{value} 毫秒", "{value} ms"),
+            (MessageKey::UnitKilohertz, &["value"], "{value} 千赫兹", "{value} kHz"),
+            (MessageKey::LyricsAudioDepth, &["depth"], "{depth} 位", "{depth}-bit"),
+            (MessageKey::LyricsEmptyTitle, &[], "暂无歌词", "No lyrics"),
+            (
+                MessageKey::LyricsEmptyBody,
+                &[],
+                "当前曲目暂无可用歌词",
+                "No lyrics available for this track",
+            ),
+            (MessageKey::A11yCloseQueue, &[], "关闭队列", "Close queue"),
+            (MessageKey::A11yCloseLyrics, &[], "关闭歌词", "Close lyrics"),
+            (
+                MessageKey::A11yCloseCreatePlaylist,
+                &[],
+                "关闭创建歌单",
+                "Close create playlist",
+            ),
+            (
+                MessageKey::A11yCloseAddToPlaylist,
+                &[],
+                "关闭添加到歌单",
+                "Close add to playlist",
+            ),
+            (
+                MessageKey::CombinedPlaylistsTracks,
+                &["playlists", "tracks"],
+                "{playlists} · {tracks}",
+                "{playlists} · {tracks}",
+            ),
+            (
+                MessageKey::CombinedArtistAlbum,
+                &["artist", "album"],
+                "{artist} · {album}",
+                "{artist} · {album}",
+            ),
+            (
+                MessageKey::CombinedQualitiesTracks,
+                &["qualities", "tracks"],
+                "{qualities} · {tracks}",
+                "{qualities} · {tracks}",
+            ),
+            (
+                MessageKey::AudioQualityRate,
+                &["depth", "rate"],
+                "{depth}/{rate}",
+                "{depth}/{rate}",
+            ),
+        ];
+
+        for &(key, expected_placeholders, expected_zh, expected_en) in cases {
+            let zh = key.text(Locale::ZhHansCn);
+            let en = key.text(Locale::EnUs);
+            assert!(!zh.trim().is_empty(), "empty zh text for {}", key.key());
+            assert!(!en.trim().is_empty(), "empty en text for {}", key.key());
+            assert_eq!(zh, expected_zh, "unexpected zh text for {}", key.key());
+            assert_eq!(en, expected_en, "unexpected en text for {}", key.key());
+            let expected: HashSet<&str> = expected_placeholders.iter().copied().collect();
+            assert_eq!(placeholders(zh), expected, "zh placeholders for {}", key.key());
+            assert_eq!(placeholders(en), expected, "en placeholders for {}", key.key());
+        }
+    }
+
+    #[test]
     fn interpolation_preserves_original_values() {
         let text = trf(
             Locale::EnUs,
@@ -697,6 +958,26 @@ mod tests {
             &[("name", "深夜漫游")],
         );
         assert_eq!(text, "From playlist “深夜漫游”");
+    }
+
+    #[test]
+    fn inline_playlist_creation_toast_localizes_and_interpolates_name() {
+        assert_eq!(
+            trf(
+                Locale::EnUs,
+                MessageKey::ToastPlaylistCreatedWithTrack,
+                &[("name", "Late Night")],
+            ),
+            "Created “Late Night” and added this track"
+        );
+        assert_eq!(
+            trf(
+                Locale::ZhHansCn,
+                MessageKey::ToastPlaylistCreatedWithTrack,
+                &[("name", "深夜漫游")],
+            ),
+            "已创建「深夜漫游」并添加这首歌"
+        );
     }
 
     #[test]

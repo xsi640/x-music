@@ -1,5 +1,5 @@
 use gpui::{
-    Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px,
+    Context, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use x_music_core::{Route, Track};
 use x_music_i18n::{
@@ -7,19 +7,25 @@ use x_music_i18n::{
 };
 
 use crate::{
+    a11y::FocusKey,
     app::XMusicApp,
-    components::pages,
+    components::{AccessibleControl, A11yState, pages},
     covers, icons,
     theme::Theme,
 };
 
 fn hero_action(
     id: impl Into<ElementId>,
+    key: FocusKey,
     label: impl Into<SharedString>,
     icon_data: &'static [u8],
     active: bool,
+    state: A11yState,
     theme: &Theme,
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
+    let label: SharedString = label.into();
     let bg = if active { theme.accent_soft } else { theme.panel };
     let border = if active { theme.accent_border } else { theme.border };
     let color = if active { theme.accent } else { theme.text };
@@ -49,7 +55,8 @@ fn hero_action(
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
         .child(icons::icon(icon_data, 15.0, color))
-        .child(label.into())
+        .child(label.clone())
+        .a11y(app, cx, key, Role::Button, label, state)
 }
 
 fn meta_chip(label: impl Into<SharedString>, mono: bool, theme: &Theme) -> Div {
@@ -256,6 +263,11 @@ pub fn render(
                 MessageKey::DiscoverFromPlaylist,
                 &[("name", playlist.name.as_str())],
             );
+            let source_aria_label = trf(
+                locale,
+                MessageKey::A11yOpenPlaylist,
+                &[("name", playlist.name.as_str())],
+            );
             let hover_bg = theme.panel_hover;
             let hover_border = theme.border_strong;
             let hover_text = theme.text;
@@ -285,11 +297,19 @@ pub fn render(
                             .border_color(hover_border)
                             .text_color(hover_text)
                     })
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.open_playlist(source_id.clone(), cx)
-                    }))
                     .child(icons::icon(icons::DISC, 11.0, chip_icon))
-                    .child(div().min_w(px(0.0)).truncate().child(source_label)),
+                    .child(div().min_w(px(0.0)).truncate().child(source_label.clone()))
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::scoped("discover.hero.source", source_id.0.clone()),
+                        Role::Button,
+                        source_aria_label,
+                        A11yState::None,
+                    )
+                    .a11y_activate(cx, move |app, _, cx| {
+                        app.open_playlist(source_id.clone(), cx)
+                    }),
             );
         }
 
@@ -406,43 +426,62 @@ pub fn render(
                     Some(play_icon),
                     &theme,
                 )
-                .on_click(cx.listener(|app, _, _, cx| app.toggle_playback(cx))),
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("discover.hero.play", track_id.0.to_string()),
+                    Role::Button,
+                    play_label,
+                    A11yState::Toggled(is_playing),
+                )
+                .a11y_activate(cx, |app, _, cx| app.toggle_playback(cx)),
             )
             .child(
                 hero_action(
                     "discover-hero-like",
+                    FocusKey::scoped("discover.hero.like", track_id.0.to_string()),
                     like_label,
                     like_icon,
                     liked,
+                    A11yState::Toggled(liked),
                     &theme,
+                    app,
+                    cx,
                 )
-                .on_click(
-                    cx.listener(move |app, _, _, cx| app.toggle_like(track_id, cx)),
-                ),
+                .a11y_activate(cx, move |app, _, cx| app.toggle_like(track_id, cx)),
             )
             .child(
                 hero_action(
                     "discover-hero-add",
+                    FocusKey::scoped("discover.hero.add", track_id.0.to_string()),
                     tr(locale, MessageKey::DiscoverAddToPlaylist),
                     icons::PLUS,
                     false,
+                    A11yState::None,
                     &theme,
+                    app,
+                    cx,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.open_add_to_playlist(track_id, cx)
-                })),
+                .a11y_activate(cx, move |app, window, cx| {
+                    app.open_add_to_playlist(track_id, window, cx);
+                }),
             )
             .child(
                 hero_action(
                     "discover-hero-lyrics",
+                    FocusKey::scoped("discover.hero.lyrics", track_id.0.to_string()),
                     tr(locale, MessageKey::DiscoverLyrics),
                     icons::MIC,
                     lyrics_open,
+                    A11yState::Toggled(lyrics_open),
                     &theme,
+                    app,
+                    cx,
                 )
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.set_lyrics_open(!lyrics_open, cx)
-                })),
+                .a11y_activate(cx, move |app, _, cx| {
+                    let next = !app.lyrics_open;
+                    app.set_lyrics_open(next, cx);
+                }),
             );
 
         let info = div()
@@ -540,7 +579,17 @@ pub fn render(
         None,
         &theme,
     )
-    .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)));
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("discover.playlists.create"),
+        Role::Button,
+        tr(locale, MessageKey::SidebarCreatePlaylist),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, window, cx| {
+        app.open_create_playlist(window, cx);
+    });
     let playlists_section = {
         let mut section = div()
             .flex()
@@ -559,7 +608,17 @@ pub fn render(
                 Some(icons::PLUS),
                 &theme,
             )
-            .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)));
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("discover.playlists.empty_create"),
+                Role::Button,
+                tr(locale, MessageKey::SidebarCreatePlaylist),
+                A11yState::None,
+            )
+            .a11y_activate(cx, |app, window, cx| {
+                app.open_create_playlist(window, cx);
+            });
             section = section.child(
                 pages::empty_panel(
                     &theme,
@@ -591,7 +650,15 @@ pub fn render(
             Some(icons::CHEV_RIGHT),
             &theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Recent, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("discover.recent.view_all"),
+            Role::Button,
+            tr(locale, MessageKey::CommonViewAll),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Recent, cx));
         Some(
             div()
                 .flex()
@@ -624,7 +691,15 @@ pub fn render(
             Some(icons::CHEV_RIGHT),
             &theme,
         )
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Favorites, cx)));
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("discover.favorites.view_all"),
+            Role::Button,
+            tr(locale, MessageKey::CommonViewAll),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Favorites, cx));
         Some(
             div()
                 .flex()

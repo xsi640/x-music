@@ -2,14 +2,22 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+mod persistence;
+
+pub use persistence::{
+    MAX_CROSSFADE_MS, PERSISTED_STATE_SCHEMA_VERSION, PersistedState, PersistenceError,
+    restore_state, sanitize_state,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TrackId(pub u32);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PlaylistId(pub String);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CoverId {
+    #[default]
     Polaris,
     Night,
     Tidal,
@@ -20,8 +28,9 @@ pub enum CoverId {
     Static,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AudioFormat {
+    #[default]
     Flac,
     Alac,
     Mp3,
@@ -37,14 +46,16 @@ impl AudioFormat {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LyricLine {
     pub at_ms: u32,
     pub original: String,
     pub translation: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Track {
     pub id: TrackId,
     pub title: String,
@@ -76,13 +87,15 @@ impl Track {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistKind {
     Curated,
+    #[default]
     User,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Playlist {
     pub id: PlaylistId,
     pub name: String,
@@ -106,8 +119,9 @@ impl Playlist {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThemeId {
+    #[default]
     AuroraGlass,
     NeonPulse,
     VinylAtelier,
@@ -133,13 +147,16 @@ impl ThemeId {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "crate::persistence::deserialize_theme_or_default")]
     pub theme: ThemeId,
     pub interface_locale: Option<String>,
     pub region: String,
     pub use_24_hour_clock: bool,
     pub follow_system_locale: bool,
     pub reduce_motion: bool,
+    #[serde(deserialize_with = "crate::persistence::deserialize_crossfade_ms")]
     pub crossfade_ms: u16,
 }
 
@@ -157,8 +174,9 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Route {
+    #[default]
     Discover,
     Search,
     Library,
@@ -169,8 +187,9 @@ pub enum Route {
     Settings,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepeatMode {
+    #[default]
     Off,
     All,
     One,
@@ -187,6 +206,7 @@ impl RepeatMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlaybackSession {
     pub queue: Vec<TrackId>,
     pub queue_index: usize,
@@ -335,7 +355,8 @@ pub enum SearchFilter {
     Tracks,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Library {
     pub tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
@@ -344,6 +365,7 @@ pub struct Library {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppState {
     pub library: Library,
     pub playback: PlaybackSession,
@@ -353,6 +375,21 @@ pub struct AppState {
     pub forward_history: Vec<Route>,
     history_selection: Vec<Option<PlaylistId>>,
     forward_selection: Vec<Option<PlaylistId>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            library: Library::default(),
+            playback: PlaybackSession::default(),
+            route: Route::Discover,
+            selected_playlist: None,
+            history: Vec::new(),
+            forward_history: Vec::new(),
+            history_selection: Vec::new(),
+            forward_selection: Vec::new(),
+        }
+    }
 }
 
 impl AppState {

@@ -1,8 +1,10 @@
 mod app;
+mod a11y;
 mod components;
 mod covers;
 mod icons;
 mod responsive;
+mod storage;
 mod text_input;
 mod theme;
 
@@ -16,9 +18,8 @@ use gpui_platform::application;
 
 use crate::{
     app::{
-        CloseModal, CreatePlaylist, GoBack, GoForward, NextTrack, OpenSearch, OpenSettings,
-        PreviousTrack, SeekBackward, SeekForward, SubmitModal, ToggleLyrics, ToggleMute,
-        TogglePlayback, ToggleQueue, XMusicApp,
+        CloseModal, CreatePlaylist, GoBack, GoForward, OpenSearch, OpenSettings, SeekBackward,
+        SeekForward, SubmitModal, ToggleLyrics, ToggleMute, ToggleQueue, XMusicApp,
     },
     text_input::{
         Backspace, Copy, Cut, Delete, End, Home, Left, Paste, Right, SelectAll, SelectLeft,
@@ -46,7 +47,6 @@ fn main() {
             KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
             KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
             // Keep single-letter and seek shortcuts from stealing text input.
-            KeyBinding::new("space", NoAction {}, Some("TextInput")),
             KeyBinding::new("m", NoAction {}, Some("TextInput")),
             KeyBinding::new("l", NoAction {}, Some("TextInput")),
             KeyBinding::new("q", NoAction {}, Some("TextInput")),
@@ -54,8 +54,8 @@ fn main() {
             KeyBinding::new("ctrl-right", NoAction {}, Some("TextInput")),
             KeyBinding::new("alt-left", NoAction {}, Some("TextInput")),
             KeyBinding::new("alt-right", NoAction {}, Some("TextInput")),
-            // Global shortcuts.
-            KeyBinding::new("space", TogglePlayback, None),
+            // Global shortcuts. Space playback is handled as a raw key event
+            // so focused buttons and sliders keep their native Space behaviour.
             KeyBinding::new("m", ToggleMute, None),
             KeyBinding::new("l", ToggleLyrics, None),
             KeyBinding::new("q", ToggleQueue, None),

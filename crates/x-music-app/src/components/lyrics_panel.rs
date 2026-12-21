@@ -1,11 +1,84 @@
-use gpui::{Context, Window, div, prelude::*, px};
-use x_music_i18n::{MessageKey, tr};
+use gpui::{
+    AnyElement, Context, KeyDownEvent, Modifiers, Role, Window, div, prelude::*, px,
+};
+use x_music_core::Track;
+use x_music_i18n::{Locale, MessageKey, Region, format_number, tr, trf};
 
 use crate::{
+    a11y::FocusKey,
     app::XMusicApp,
-    components::{empty_state, icon_button, pill_button},
+    components::{A11yState, AccessibleControl, empty_state, icon_button, pill_button},
     covers, icons,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LyricFocusMove {
+    Previous,
+    Next,
+    First,
+    Last,
+}
+
+fn lyric_focus_move_for_key(key: &str, modifiers: &Modifiers) -> Option<LyricFocusMove> {
+    if modifiers.modified() {
+        return None;
+    }
+    match key {
+        "up" => Some(LyricFocusMove::Previous),
+        "down" => Some(LyricFocusMove::Next),
+        "home" => Some(LyricFocusMove::First),
+        "end" => Some(LyricFocusMove::Last),
+        _ => None,
+    }
+}
+
+fn lyric_focus_target(current: usize, len: usize, movement: LyricFocusMove) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match movement {
+        LyricFocusMove::First => 0,
+        LyricFocusMove::Last => len - 1,
+        LyricFocusMove::Previous => {
+            if current < len {
+                (current + len - 1) % len
+            } else {
+                len - 1
+            }
+        }
+        LyricFocusMove::Next => {
+            if current < len {
+                (current + 1) % len
+            } else {
+                0
+            }
+        }
+    })
+}
+
+fn lyric_quality_spans(track: &Track, locale: Locale, region: Region) -> Vec<String> {
+    let mut spans = vec![track.format.label().to_owned()];
+    if let Some(depth) = track.bit_depth {
+        let depth_label = format_number(region, depth as u64);
+        spans.push(trf(
+            locale,
+            MessageKey::LyricsAudioDepth,
+            &[("depth", depth_label.as_str())],
+        ));
+    }
+    match track.sample_rate_khz {
+        Some(rate) => {
+            let rate_label = format_number(region, rate as u64);
+            spans.push(trf(
+                locale,
+                MessageKey::UnitKilohertz,
+                &[("value", rate_label.as_str())],
+            ));
+        }
+        None => spans.push(tr(locale, MessageKey::CommonDemoMode).to_owned()),
+    }
+    spans
+}
 
 /// Synchronized lyrics panel. Renders as a docked column on medium/wide
 /// layouts and as an overlay drawer on compact layouts.
@@ -16,10 +89,12 @@ pub fn render(
 ) -> impl IntoElement {
     let theme = app.theme().clone();
     let locale = app.locale();
+    let region = app.region();
     let metrics = app.metrics();
     let track = app.current_track().cloned();
     let position_ms = app.state.playback.position_ms;
     let show_translation = app.lyrics_translation;
+    let lyrics_follow = app.lyrics_follow;
     let lyrics_scroll = app.lyrics_scroll.clone();
     let has_track = track.is_some();
 
@@ -33,6 +108,7 @@ pub fn render(
     }
 
     let header = div()
+        .id("lyrics-header")
         .flex()
         .flex_none()
         .items_center()
@@ -41,6 +117,9 @@ pub fn render(
         .px(px(16.0))
         .border_b_1()
         .border_color(theme.divider)
+        .role(Role::Header)
+        .aria_label(tr(locale, MessageKey::PlayerLyrics))
+        .accessibility_id("lyrics-header")
         .child(
             div()
                 .flex()
@@ -61,9 +140,16 @@ pub fn render(
                 ),
         )
         .child(
-            icon_button("lyrics-close", icons::CLOSE, 15.0, 30.0, &theme).on_click(
-                cx.listener(|app, _, _, cx| app.set_lyrics_open(false, cx)),
-            ),
+            icon_button("lyrics-close", icons::CLOSE, 15.0, 30.0, &theme)
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("lyrics.close"),
+                    Role::Button,
+                    tr(locale, MessageKey::A11yCloseLyrics),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, window, cx| app.close_lyrics(window, cx)),
         );
 
     let track_header = if let Some(track) = track.as_ref() {
@@ -119,7 +205,15 @@ pub fn render(
         show_translation,
         &theme,
     )
-    .on_click(cx.listener(|app, _, _, cx| app.toggle_lyrics_translation(cx)));
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("lyrics.translation"),
+        Role::Button,
+        tr(locale, MessageKey::CommonTranslation),
+        A11yState::Toggled(show_translation),
+    )
+    .a11y_activate(cx, |app, _, cx| app.toggle_lyrics_translation(cx));
 
     let follow_toggle = pill_button(
         "lyrics-follow-toggle",
@@ -127,10 +221,18 @@ pub fn render(
         app.lyrics_follow,
         &theme,
     )
-    .on_click(cx.listener(|app, _, _, cx| {
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("lyrics.follow"),
+        Role::Button,
+        tr(locale, MessageKey::PlayerFollowLyrics),
+        A11yState::Toggled(lyrics_follow),
+    )
+    .a11y_activate(cx, |app, _, cx| {
         let follow = !app.lyrics_follow;
         app.set_lyrics_follow(follow, cx);
-    }));
+    });
 
     let toolbar = div()
         .flex()
@@ -166,13 +268,12 @@ pub fn render(
         Some(track) if track.lyrics.is_empty() => vec![div()
             .px(px(12.0))
             .py(px(16.0))
-            .child(empty_state(
-                &theme,
-                tr(locale, MessageKey::DiscoverLyricsSource),
-            ))
+            .child(empty_state(&theme, tr(locale, MessageKey::LyricsEmptyBody)))
             .into_any_element()],
         Some(track) => {
             let active = track.active_lyric_index(position_ms);
+            let track_id = track.id.0;
+            let lyric_count = track.lyrics.len();
             track
                 .lyrics
                 .iter()
@@ -180,8 +281,19 @@ pub fn render(
                 .map(|(index, line)| {
                     let is_active = index == active;
                     let at_ms = line.at_ms;
+                    let index_label = format_number(region, (index + 1) as u64);
+                    let time_label = app.format_time(at_ms);
+                    let line_aria = trf(
+                        locale,
+                        MessageKey::A11yLyricLine,
+                        &[
+                            ("index", index_label.as_str()),
+                            ("text", line.original.as_str()),
+                            ("time", time_label.as_str()),
+                        ],
+                    );
                     let mut row = div()
-                        .id(format!("lyrics-line-{index}"))
+                        .id(format!("lyrics-line-{track_id}-{index}"))
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -191,7 +303,38 @@ pub fn render(
                         .cursor_pointer()
                         .when(is_active, |el| el.bg(theme.accent_soft))
                         .hover(move |style| style.bg(theme.panel_hover))
-                        .on_click(cx.listener(move |app, _, _, cx| app.seek_to_ms(at_ms, cx)))
+                        .a11y(
+                            app,
+                            cx,
+                            FocusKey::scoped("lyrics.line", format!("{track_id}-{index}")),
+                            Role::Button,
+                            line_aria,
+                            A11yState::Selected(is_active),
+                        )
+                        .a11y_activate(cx, move |app, _, cx| app.seek_to_ms(at_ms, cx))
+                        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                            if app.ime_is_composing(window, cx) {
+                                return;
+                            }
+                            let Some(movement) = lyric_focus_move_for_key(
+                                &event.keystroke.key,
+                                &event.keystroke.modifiers,
+                            ) else {
+                                return;
+                            };
+                            let Some(target) = lyric_focus_target(index, lyric_count, movement)
+                            else {
+                                return;
+                            };
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            app.lyrics_scroll.scroll_to_item(target);
+                            let handle = app.focus_handle(
+                                FocusKey::scoped("lyrics.line", format!("{track_id}-{target}")),
+                                cx,
+                            );
+                            window.focus(&handle, cx);
+                        }))
                         .child(
                             div()
                                 .text_size(px(if is_active { 14.5 } else { 13.0 }))
@@ -261,20 +404,49 @@ pub fn render(
             ),
     );
 
-    let quality_label = track
-        .as_ref()
-        .map(|track| {
-            let bits = track
-                .bit_depth
-                .map(|depth| format!(" · {depth}-bit"))
-                .unwrap_or_default();
-            let rate = track
-                .sample_rate_khz
-                .map(|rate| format!("{rate} kHz"))
-                .unwrap_or_else(|| tr(locale, MessageKey::CommonDemoMode).to_owned());
-            format!("{}{} · {rate}", track.format.label(), bits)
-        })
-        .unwrap_or_default();
+    let quality_meta = if let Some(track) = track.as_ref() {
+        let spans = lyric_quality_spans(track, locale, region);
+        let mut children: Vec<AnyElement> = Vec::with_capacity(spans.len() * 2);
+        for (index, span) in spans.into_iter().enumerate() {
+            if index > 0 {
+                children.push(
+                    div()
+                        .flex_none()
+                        .size(px(3.0))
+                        .rounded_full()
+                        .bg(theme.text_faint.opacity(0.8))
+                        .into_any_element(),
+                );
+            }
+            children.push(
+                div()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .child(span)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(5.0))
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .text_size(px(11.0))
+            .font(theme.mono_font(500.0))
+            .text_color(theme.text_faint)
+            .children(children)
+    } else {
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .min_w(px(0.0))
+            .text_size(px(11.0))
+            .font(theme.mono_font(500.0))
+            .text_color(theme.text_faint)
+    };
     let body = body.child(
         div()
             .flex()
@@ -294,12 +466,7 @@ pub fn render(
                     .child(tr(locale, MessageKey::DiscoverLyricsSource)),
             )
             .child(
-                div()
-                    .truncate()
-                    .text_size(px(11.0))
-                    .font(theme.mono_font(500.0))
-                    .text_color(theme.text_faint)
-                    .child(quality_label),
+                quality_meta,
             ),
     );
 
@@ -317,7 +484,7 @@ pub fn render(
                     .inset_0()
                     .occlude()
                     .bg(theme.overlay)
-                    .on_click(cx.listener(|app, _, _, cx| app.set_lyrics_open(false, cx))),
+                    .on_click(cx.listener(|app, _, window, cx| app.close_lyrics(window, cx))),
             )
             .child(
                 div()
@@ -334,6 +501,9 @@ pub fn render(
                     .shadow(theme.soft_shadow())
                     .overflow_hidden()
                     .occlude()
+                    .role(Role::Dialog)
+                    .aria_label(tr(locale, MessageKey::PlayerLyrics))
+                    .accessibility_id("lyrics-drawer")
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(body),
             )
@@ -349,7 +519,70 @@ pub fn render(
             .border_l_1()
             .border_color(theme.border)
             .overflow_hidden()
+            .role(Role::Dialog)
+            .aria_label(tr(locale, MessageKey::PlayerLyrics))
+            .accessibility_id("lyrics-panel")
             .child(body)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use x_music_core::AudioFormat;
+
+    #[test]
+    fn lyric_quality_spans_localize_depth_and_rate() {
+        let mut track = Track::default();
+        track.format = AudioFormat::Flac;
+        track.bit_depth = Some(24);
+        track.sample_rate_khz = Some(96);
+
+        assert_eq!(
+            lyric_quality_spans(&track, Locale::EnUs, Region::EnUs),
+            vec!["FLAC", "24-bit", "96 kHz"]
+        );
+        assert_eq!(
+            lyric_quality_spans(&track, Locale::ZhHansCn, Region::ZhCn),
+            vec!["FLAC", "24 位", "96 千赫兹"]
+        );
+    }
+
+    #[test]
+    fn lyric_quality_spans_format_rate_by_region_and_fall_back_without_rate() {
+        let mut track = Track::default();
+        track.format = AudioFormat::Alac;
+        track.bit_depth = Some(16);
+        track.sample_rate_khz = Some(1024);
+
+        assert_eq!(
+            lyric_quality_spans(&track, Locale::EnUs, Region::EnGb),
+            vec!["ALAC", "16-bit", "1 024 kHz"]
+        );
+        assert_eq!(
+            lyric_quality_spans(&track, Locale::EnUs, Region::EnUs),
+            vec!["ALAC", "16-bit", "1,024 kHz"]
+        );
+
+        track.bit_depth = None;
+        track.sample_rate_khz = None;
+        assert_eq!(
+            lyric_quality_spans(&track, Locale::EnUs, Region::EnUs),
+            vec![
+                "ALAC".to_owned(),
+                tr(Locale::EnUs, MessageKey::CommonDemoMode).to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn lyric_focus_navigation_wraps_and_handles_empty_and_single_lines() {
+        assert_eq!(lyric_focus_target(0, 0, LyricFocusMove::Next), None);
+        assert_eq!(lyric_focus_target(0, 1, LyricFocusMove::Next), Some(0));
+        assert_eq!(lyric_focus_target(0, 3, LyricFocusMove::Previous), Some(2));
+        assert_eq!(lyric_focus_target(2, 3, LyricFocusMove::Next), Some(0));
+        assert_eq!(lyric_focus_target(1, 3, LyricFocusMove::First), Some(0));
+        assert_eq!(lyric_focus_target(1, 3, LyricFocusMove::Last), Some(2));
     }
 }

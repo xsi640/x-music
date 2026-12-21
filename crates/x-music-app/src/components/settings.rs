@@ -1,15 +1,61 @@
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
+use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
 use x_music_core::ThemeId;
 use x_music_i18n::{
-    Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number, tr,
+    Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number, tr, trf,
 };
 
 use crate::{
+    a11y::FocusKey,
     app::XMusicApp,
-    components::pages,
+    components::{AccessibleControl, A11yState, pages},
     icons,
     theme::Theme,
 };
+
+const CROSSFADE_PRESETS: [u16; 5] = [0, 500, 1000, 2000, 3000];
+
+fn radio_option_step(current: usize, key: &str, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let current = current.min(count - 1);
+    match key {
+        "right" | "down" => Some((current + 1) % count),
+        "left" | "up" => Some((current + count - 1) % count),
+        "home" => Some(0),
+        "end" => Some(count - 1),
+        _ => None,
+    }
+}
+
+fn navigation_modifiers_clear(event: &KeyDownEvent) -> bool {
+    let modifiers = &event.keystroke.modifiers;
+    !modifiers.control && !modifiers.alt && !modifiers.platform && !modifiers.function
+}
+
+fn theme_focus_key(id: ThemeId) -> FocusKey {
+    FocusKey::scoped("settings.theme", theme_slug(id))
+}
+
+fn locale_focus_key(candidate: Locale) -> FocusKey {
+    FocusKey::scoped("settings.locale", candidate.tag())
+}
+
+fn region_focus_key(candidate: Region) -> FocusKey {
+    FocusKey::scoped("settings.region", candidate.tag())
+}
+
+fn time_focus_key(is_24_hour: bool) -> FocusKey {
+    FocusKey::named(if is_24_hour {
+        "settings.time.24"
+    } else {
+        "settings.time.12"
+    })
+}
+
+fn crossfade_focus_key(preset: u16) -> FocusKey {
+    FocusKey::scoped("settings.crossfade", preset.to_string())
+}
 
 fn settings_card(theme: &Theme, width: f32) -> Div {
     div()
@@ -356,6 +402,7 @@ fn theme_preview(theme: &Theme) -> Div {
 }
 
 fn theme_option(
+    app: &mut XMusicApp,
     theme: &Theme,
     locale: Locale,
     id: ThemeId,
@@ -364,6 +411,10 @@ fn theme_option(
     cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
     let swatch = Theme::from_id(id);
+    let current_index = ThemeId::ALL
+        .iter()
+        .position(|candidate| *candidate == id)
+        .unwrap_or(0);
     let border = if selected {
         theme.accent
     } else {
@@ -427,7 +478,32 @@ fn theme_option(
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
-        .on_click(cx.listener(move |app, _, _, cx| app.set_theme(id, cx)))
+        .a11y(
+            app,
+            cx,
+            theme_focus_key(id),
+            Role::RadioButton,
+            title.clone(),
+            A11yState::Selected(selected),
+        )
+        .accessibility_id(format!("settings-theme-{}", theme_slug(id)))
+        .a11y_activate(cx, move |app, _window, cx| app.set_theme(id, cx))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
+                return;
+            }
+            let Some(next_index) =
+                radio_option_step(current_index, &event.keystroke.key, ThemeId::ALL.len())
+            else {
+                return;
+            };
+            let next_id = ThemeId::ALL[next_index];
+            window.prevent_default();
+            cx.stop_propagation();
+            let next_handle = app.focus_handle(theme_focus_key(next_id), cx);
+            window.focus(&next_handle, cx);
+            app.set_theme(next_id, cx);
+        }))
         .child(theme_preview(&swatch))
         .child(
             div()
@@ -666,6 +742,7 @@ fn appearance_card(
         let mut row = div().w_full().min_w(px(0.0)).flex().gap(px(gap));
         for id in chunk {
             row = row.child(theme_option(
+                app,
                 theme,
                 locale,
                 *id,
@@ -686,11 +763,14 @@ fn appearance_card(
         ))
         .child(
             div()
+                .id("settings-theme-group")
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
                 .gap(px(gap))
+                .role(Role::RadioGroup)
+                .aria_label(tr(locale, MessageKey::SettingsTheme))
                 .children(rows),
         )
 }
@@ -717,6 +797,7 @@ fn language_card(
         let mut row = div().w_full().min_w(px(0.0)).flex().gap(px(locale_gap));
         for candidate in chunk {
             row = row.child(locale_option(
+                app,
                 theme,
                 locale,
                 *candidate,
@@ -729,8 +810,8 @@ fn language_card(
     }
 
     let detected = Locale::detect_system();
-    let system_desc = format!("{} · {}", detected.native_name(), detected.tag());
     let follow_row = div()
+        .id("settings-follow-system-row")
         .w_full()
         .min_w(px(0.0))
         .flex()
@@ -749,6 +830,28 @@ fn language_card(
             theme.accent_soft
         } else {
             theme.panel
+        })
+        .cursor_pointer()
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.follow_system"),
+            Role::Switch,
+            tr(locale, MessageKey::SettingsFollowSystem),
+            A11yState::Toggled(follow_system),
+        )
+        .aria_description(detected.native_name().to_owned())
+        .a11y_activate(cx, |app, _window, cx| {
+            let enable = !app.state.library.settings.follow_system_locale;
+            app.state.library.settings.follow_system_locale = enable;
+            if enable {
+                app.state.library.settings.interface_locale = None;
+                app.locale = Locale::detect_system();
+            } else {
+                app.state.library.settings.interface_locale = Some(app.locale.tag().to_owned());
+            }
+            app.sync_text_inputs(cx);
+            cx.notify();
         })
         .child(
             div()
@@ -799,31 +902,25 @@ fn language_card(
                         )
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .min_w(px(0.0))
                                 .truncate()
                                 .text_size(px(11.0))
                                 .font(theme.mono_font(500.0))
                                 .text_color(theme.text_muted)
-                                .child(system_desc),
+                                .child(detected.native_name())
+                                .child(pages::meta_dot(theme))
+                                .child(detected.tag()),
                         ),
                 ),
         )
-        .child(
-            toggle_switch(theme, "settings-follow-system", follow_system).on_click(cx.listener(
-                |app, _, _, cx| {
-                    let enable = !app.state.library.settings.follow_system_locale;
-                    app.state.library.settings.follow_system_locale = enable;
-                    if enable {
-                        app.state.library.settings.interface_locale = None;
-                        app.locale = Locale::detect_system();
-                    } else {
-                        app.state.library.settings.interface_locale =
-                            Some(app.locale.tag().to_owned());
-                    }
-                    app.sync_text_inputs(cx);
-                    cx.notify();
-                },
-            )),
-        );
+        .child(toggle_switch(
+            theme,
+            "settings-follow-system",
+            follow_system,
+        ));
 
     let region_columns = if available >= 520.0 { 3 } else { 1 };
     let region_gap = 10.0;
@@ -835,6 +932,7 @@ fn language_card(
         let mut row = div().w_full().min_w(px(0.0)).flex().gap(px(region_gap));
         for candidate in chunk {
             row = row.child(region_option(
+                app,
                 theme,
                 active_region == *candidate,
                 *candidate,
@@ -848,10 +946,14 @@ fn language_card(
     let time_gap = 10.0;
     let time_width = ((available - time_gap) / 2.0).max(100.0);
     let time_row = div()
+        .id("settings-time-group")
         .w_full()
         .flex()
         .gap(px(time_gap))
+        .role(Role::RadioGroup)
+        .aria_label(tr(locale, MessageKey::SettingsTimeFormat))
         .child(time_option(
+            app,
             theme,
             locale,
             true,
@@ -860,6 +962,7 @@ fn language_card(
             cx,
         ))
         .child(time_option(
+            app,
             theme,
             locale,
             false,
@@ -896,11 +999,14 @@ fn language_card(
         ))
         .child(
             div()
+                .id("settings-locale-group")
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
                 .gap(px(locale_gap))
+                .role(Role::RadioGroup)
+                .aria_label(tr(locale, MessageKey::SettingsInterfaceLanguage))
                 .children(locale_rows),
         )
         .child(follow_row)
@@ -911,11 +1017,14 @@ fn language_card(
         ))
         .child(
             div()
+                .id("settings-region-group")
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
                 .gap(px(region_gap))
+                .role(Role::RadioGroup)
+                .aria_label(tr(locale, MessageKey::SettingsRegionFormat))
                 .children(region_rows),
         )
         .child(div().w_full().h(px(1.0)).bg(theme.divider))
@@ -957,6 +1066,7 @@ fn note_row(theme: &Theme, text: String) -> Div {
 }
 
 fn locale_option(
+    app: &mut XMusicApp,
     theme: &Theme,
     locale: Locale,
     candidate: Locale,
@@ -964,6 +1074,10 @@ fn locale_option(
     width: f32,
     cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
+    let current_index = Locale::ALL
+        .iter()
+        .position(|entry| *entry == candidate)
+        .unwrap_or(0);
     let hover_bg = if selected {
         theme.accent_soft
     } else {
@@ -1014,7 +1128,32 @@ fn locale_option(
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
-        .on_click(cx.listener(move |app, _, _, cx| app.set_locale(candidate, cx)))
+        .a11y(
+            app,
+            cx,
+            locale_focus_key(candidate),
+            Role::RadioButton,
+            candidate.native_name(),
+            A11yState::Selected(selected),
+        )
+        .accessibility_id(format!("settings-locale-{}", candidate.tag()))
+        .a11y_activate(cx, move |app, _window, cx| app.set_locale(candidate, cx))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
+                return;
+            }
+            let Some(next_index) =
+                radio_option_step(current_index, &event.keystroke.key, Locale::ALL.len())
+            else {
+                return;
+            };
+            let next_locale = Locale::ALL[next_index];
+            window.prevent_default();
+            cx.stop_propagation();
+            let next_handle = app.focus_handle(locale_focus_key(next_locale), cx);
+            window.focus(&next_handle, cx);
+            app.set_locale(next_locale, cx);
+        }))
         .child(
             div()
                 .flex()
@@ -1064,12 +1203,17 @@ fn locale_option(
 }
 
 fn region_option(
+    app: &mut XMusicApp,
     theme: &Theme,
     selected: bool,
     candidate: Region,
     width: f32,
     cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
+    let current_index = Region::ALL
+        .iter()
+        .position(|entry| *entry == candidate)
+        .unwrap_or(0);
     let hover_bg = if selected {
         theme.accent_soft
     } else {
@@ -1107,7 +1251,32 @@ fn region_option(
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
-        .on_click(cx.listener(move |app, _, _, cx| app.set_region(candidate, cx)))
+        .a11y(
+            app,
+            cx,
+            region_focus_key(candidate),
+            Role::RadioButton,
+            candidate.native_name(),
+            A11yState::Selected(selected),
+        )
+        .accessibility_id(format!("settings-region-{}", candidate.tag()))
+        .a11y_activate(cx, move |app, _window, cx| app.set_region(candidate, cx))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
+                return;
+            }
+            let Some(next_index) =
+                radio_option_step(current_index, &event.keystroke.key, Region::ALL.len())
+            else {
+                return;
+            };
+            let next_region = Region::ALL[next_index];
+            window.prevent_default();
+            cx.stop_propagation();
+            let next_handle = app.focus_handle(region_focus_key(next_region), cx);
+            window.focus(&next_handle, cx);
+            app.set_region(next_region, cx);
+        }))
         .child(
             div()
                 .flex()
@@ -1155,6 +1324,7 @@ fn region_option(
 }
 
 fn time_option(
+    app: &mut XMusicApp,
     theme: &Theme,
     locale: Locale,
     is_24_hour: bool,
@@ -1163,6 +1333,7 @@ fn time_option(
     cx: &mut Context<XMusicApp>,
 ) -> Stateful<Div> {
     const SAMPLE_MS: u32 = 13 * 3_600_000 + 45 * 60_000;
+    let current_index = if is_24_hour { 0 } else { 1 };
     let preview = if is_24_hour {
         format_clock_24h(SAMPLE_MS)
     } else {
@@ -1215,8 +1386,37 @@ fn time_option(
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
-        .on_click(cx.listener(move |app, _, _, cx| {
+        .a11y(
+            app,
+            cx,
+            time_focus_key(is_24_hour),
+            Role::RadioButton,
+            label.clone(),
+            A11yState::Selected(selected),
+        )
+        .accessibility_id(if is_24_hour {
+            "settings-time-24"
+        } else {
+            "settings-time-12"
+        })
+        .aria_description(preview.clone())
+        .a11y_activate(cx, move |app, _window, cx| {
             app.state.library.settings.use_24_hour_clock = is_24_hour;
+            cx.notify();
+        })
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
+                return;
+            }
+            let Some(next_index) = radio_option_step(current_index, &event.keystroke.key, 2) else {
+                return;
+            };
+            let next_is_24 = next_index == 0;
+            window.prevent_default();
+            cx.stop_propagation();
+            let next_handle = app.focus_handle(time_focus_key(next_is_24), cx);
+            window.focus(&next_handle, cx);
+            app.state.library.settings.use_24_hour_clock = next_is_24;
             cx.notify();
         }))
         .child(
@@ -1277,7 +1477,12 @@ fn playback_card(
     let crossfade_value = if crossfade_ms == 0 {
         tr(locale, MessageKey::SettingsCrossfadeOff).to_owned()
     } else {
-        format!("{} ms", format_number(region, crossfade_ms as u64))
+        let value = format_number(region, crossfade_ms as u64);
+        trf(
+            locale,
+            MessageKey::UnitMilliseconds,
+            &[("value", &value)],
+        )
     };
 
     let reduce_hover = theme.panel_hover;
@@ -1314,11 +1519,20 @@ fn playback_card(
             })
         })
         .active(move |style| style.bg(reduce_active))
-        .on_click(cx.listener(|app, _, _, cx| {
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.reduce_motion"),
+            Role::Switch,
+            reduce_label.clone(),
+            A11yState::Toggled(reduce_motion),
+        )
+        .aria_description(coming_soon.clone())
+        .a11y_activate(cx, |app, _window, cx| {
             let settings = &mut app.state.library.settings;
             settings.reduce_motion = !settings.reduce_motion;
             cx.notify();
-        }))
+        })
         .child(
             div()
                 .flex()
@@ -1372,12 +1586,18 @@ fn playback_card(
         .child(toggle_switch(theme, "settings-reduce-motion", reduce_motion));
 
     let mut crossfade_chips = Vec::new();
-    for preset in [0_u16, 500, 1000, 2000, 3000] {
+    for preset in CROSSFADE_PRESETS {
         let selected = crossfade_ms == preset;
         let chip_label = if preset == 0 {
             tr(locale, MessageKey::SettingsCrossfadeOff).to_owned()
         } else {
             format_number(region, preset as u64)
+        };
+        let accessible_label = if preset == 0 {
+            tr(locale, MessageKey::SettingsCrossfadeOff).to_owned()
+        } else {
+            let value = format_number(region, preset as u64);
+            trf(locale, MessageKey::A11yCrossfadePreset, &[("value", &value)])
         };
         let chip_hover_bg = if selected {
             theme.accent_soft
@@ -1418,10 +1638,19 @@ fn playback_card(
                         .border_color(chip_hover_border)
                 })
                 .active(move |style| style.bg(chip_active))
-                .on_click(cx.listener(move |app, _, _, cx| {
+                .a11y(
+                    app,
+                    cx,
+                    crossfade_focus_key(preset),
+                    Role::RadioButton,
+                    accessible_label,
+                    A11yState::Selected(selected),
+                )
+                .accessibility_id(format!("settings-crossfade-{preset}"))
+                .a11y_activate(cx, move |app, _window, cx| {
                     app.state.library.settings.crossfade_ms = preset;
                     cx.notify();
-                }))
+                })
                 .child(
                     div()
                         .text_size(px(11.5))
@@ -1493,7 +1722,7 @@ fn playback_card(
                                         .line_height(px(17.0))
                                         .font(theme.ui_font(600.0))
                                         .text_color(theme.text)
-                                        .child(crossfade_label),
+                                        .child(crossfade_label.clone()),
                                 )
                                 .child(
                                     div()
@@ -1509,11 +1738,14 @@ fn playback_card(
         )
         .child(
             div()
+                .id("settings-crossfade-group")
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_wrap()
                 .gap(px(6.0))
+                .role(Role::RadioGroup)
+                .aria_label(crossfade_label.clone())
                 .children(crossfade_chips),
         );
 
@@ -1617,4 +1849,60 @@ fn data_card(_app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) 
                 .child(pages::pill_badge(demo_label, false, None, theme))
                 .child(pages::pill_badge(coming_label, false, None, theme)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn radio_option_step_wraps_and_honors_home_end() {
+        assert_eq!(radio_option_step(3, "right", 4), Some(0));
+        assert_eq!(radio_option_step(0, "left", 4), Some(3));
+        assert_eq!(radio_option_step(2, "down", 4), Some(3));
+        assert_eq!(radio_option_step(1, "up", 4), Some(0));
+        assert_eq!(radio_option_step(2, "home", 4), Some(0));
+        assert_eq!(radio_option_step(0, "end", 4), Some(3));
+        assert_eq!(radio_option_step(9, "left", 4), Some(2));
+        assert_eq!(radio_option_step(1, "enter", 4), None);
+        assert_eq!(radio_option_step(0, "right", 0), None);
+    }
+
+    #[test]
+    fn settings_option_keys_are_stable_and_distinct() {
+        let theme_keys: Vec<_> = ThemeId::ALL.iter().map(|id| theme_focus_key(*id)).collect();
+        let locale_keys: Vec<_> = Locale::ALL
+            .iter()
+            .map(|locale| locale_focus_key(*locale))
+            .collect();
+        let region_keys: Vec<_> = Region::ALL
+            .iter()
+            .map(|region| region_focus_key(*region))
+            .collect();
+        let unique: HashSet<_> = theme_keys
+            .iter()
+            .chain(locale_keys.iter())
+            .chain(region_keys.iter())
+            .cloned()
+            .collect();
+        let expected = theme_keys.len() + locale_keys.len() + region_keys.len();
+        assert_eq!(theme_keys.len(), 4);
+        assert_eq!(locale_keys.len(), 2);
+        assert_eq!(region_keys.len(), 3);
+        assert_eq!(unique.len(), expected);
+        assert_eq!(
+            theme_focus_key(ThemeId::AuroraGlass),
+            FocusKey::scoped("settings.theme", "aurora")
+        );
+        assert_eq!(time_focus_key(true), FocusKey::named("settings.time.24"));
+        assert_ne!(time_focus_key(true), time_focus_key(false));
+        assert_eq!(
+            crossfade_focus_key(500),
+            FocusKey::scoped("settings.crossfade", "500")
+        );
+        assert_ne!(crossfade_focus_key(0), crossfade_focus_key(500));
+        assert!(CROSSFADE_PRESETS.windows(2).all(|pair| pair[0] < pair[1]));
+    }
 }

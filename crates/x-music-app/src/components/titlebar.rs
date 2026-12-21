@@ -1,8 +1,13 @@
-use gpui::{Context, Div, Stateful, Window, WindowControlArea, div, prelude::*, px};
+use gpui::{Context, Div, Role, Stateful, Window, WindowControlArea, div, prelude::*, px};
 use x_music_core::Route;
-use x_music_i18n::{MessageKey, tr};
+use x_music_i18n::{MessageKey, tr, trf};
 
-use crate::{app::XMusicApp, components::TITLEBAR_HEIGHT, icons};
+use crate::{
+    a11y::FocusKey,
+    app::XMusicApp,
+    components::{A11yState, AccessibleControl, TITLEBAR_HEIGHT},
+    icons,
+};
 
 const BRAND: &str = "X-MUSIC";
 
@@ -96,7 +101,16 @@ pub fn render(
         tr(locale, MessageKey::TitleBack).to_string(),
     );
     if can_back {
-        back = back.on_click(cx.listener(|app, _, _, cx| app.back(cx)));
+        back = back
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("title.back"),
+                Role::Button,
+                tr(locale, MessageKey::TitleBack),
+                A11yState::None,
+            )
+            .a11y_activate(cx, |app, _, cx| app.back(cx));
     } else {
         back = back.opacity(0.34);
     }
@@ -106,7 +120,16 @@ pub fn render(
         tr(locale, MessageKey::TitleForward).to_string(),
     );
     if can_forward {
-        forward = forward.on_click(cx.listener(|app, _, _, cx| app.forward(cx)));
+        forward = forward
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("title.forward"),
+                Role::Button,
+                tr(locale, MessageKey::TitleForward),
+                A11yState::None,
+            )
+            .a11y_activate(cx, |app, _, cx| app.forward(cx));
     } else {
         forward = forward.opacity(0.34);
     }
@@ -152,7 +175,15 @@ pub fn render(
                 .cursor_pointer()
                 .hover(move |style| style.bg(clear_hover))
                 .active(move |style| style.bg(clear_active))
-                .on_click(cx.listener(|app, _, window, cx| app.clear_search(window, cx)))
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("title.search_clear"),
+                    Role::Button,
+                    tr(locale, MessageKey::SearchClearQuery),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, window, cx| app.clear_search(window, cx))
                 .child(icons::icon(icons::CLOSE, 13.0, theme.text_faint)),
         );
     }
@@ -174,6 +205,11 @@ pub fn render(
 
     let theme_hover = theme.panel_hover;
     let theme_active = theme.panel_active;
+    let theme_a11y_label = trf(
+        locale,
+        MessageKey::A11yCurrentTheme,
+        &[("name", theme_label)],
+    );
     let theme_button = div()
         .id("title-theme")
         .flex()
@@ -184,10 +220,17 @@ pub fn render(
         .px(px(if compact { 8.0 } else { 10.0 }))
         .rounded(px(theme.radius_sm))
         .cursor_pointer()
-        .aria_label(tr(locale, MessageKey::TitleTheme))
         .hover(move |style| style.bg(theme_hover))
         .active(move |style| style.bg(theme_active))
-        .on_click(cx.listener(|app, _, _, cx| app.cycle_theme(cx)))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("title.theme"),
+            Role::Button,
+            theme_a11y_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.cycle_theme(cx))
         .child(icons::icon(icons::PALETTE, 15.5, theme.accent))
         .when(!compact, |el| {
             el.child(
@@ -204,6 +247,11 @@ pub fn render(
     let locale_hover = theme.panel_hover;
     let locale_active = theme.panel_active;
     let locale_native = locale.native_name();
+    let locale_a11y_label = trf(
+        locale,
+        MessageKey::A11yCurrentLanguage,
+        &[("name", locale_native)],
+    );
     let locale_button = div()
         .id("title-locale")
         .flex()
@@ -214,10 +262,17 @@ pub fn render(
         .px(px(if compact { 8.0 } else { 10.0 }))
         .rounded(px(theme.radius_sm))
         .cursor_pointer()
-        .aria_label(tr(locale, MessageKey::SettingsLanguage))
         .hover(move |style| style.bg(locale_hover))
         .active(move |style| style.bg(locale_active))
-        .on_click(cx.listener(|app, _, _, cx| app.cycle_locale(cx)))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("title.locale"),
+            Role::Button,
+            locale_a11y_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.cycle_locale(cx))
         .child(icons::icon(icons::TRANSLATE, 15.0, theme.text_muted))
         .child(
             div()
@@ -239,11 +294,18 @@ pub fn render(
         .size(px(32.0))
         .rounded(px(theme.radius_sm))
         .cursor_pointer()
-        .aria_label(tr(locale, MessageKey::NavSettings))
         .when(settings_active, |el| el.bg(theme.accent_soft))
         .hover(move |style| style.bg(settings_hover))
         .active(move |style| style.bg(settings_active_bg))
-        .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Settings, cx)))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("title.settings"),
+            Role::Button,
+            tr(locale, MessageKey::NavSettings),
+            A11yState::Selected(settings_active),
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx))
         .child(icons::icon(
             icons::SETTINGS,
             16.0,

@@ -1,8 +1,72 @@
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, px};
+use std::rc::Rc;
+
+use gpui::{
+    Context, Div, KeyDownEvent, Modifiers, Role, Stateful, Window, div, prelude::*, px,
+};
 use x_music_core::Route;
 use x_music_i18n::{MessageKey, format_number, format_track_count, tr, trf};
 
-use crate::{app::XMusicApp, covers, icons};
+use crate::{
+    a11y::FocusKey,
+    app::XMusicApp,
+    components::{A11yState, AccessibleControl},
+    covers, icons,
+};
+
+const NAV_FOCUS_KEYS: [&str; 6] = [
+    "sidebar.nav.discover",
+    "sidebar.nav.search",
+    "sidebar.nav.library",
+    "sidebar.nav.recent",
+    "sidebar.nav.favorites",
+    "sidebar.nav.local",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarFocusMove {
+    Previous,
+    Next,
+    First,
+    Last,
+}
+
+fn sidebar_focus_action_for_key(
+    key: &str,
+    modifiers: &Modifiers,
+) -> Option<SidebarFocusMove> {
+    if modifiers.modified() {
+        return None;
+    }
+    match key {
+        "up" => Some(SidebarFocusMove::Previous),
+        "down" => Some(SidebarFocusMove::Next),
+        "home" => Some(SidebarFocusMove::First),
+        "end" => Some(SidebarFocusMove::Last),
+        _ => None,
+    }
+}
+
+fn sidebar_focus_target(
+    current: Option<usize>,
+    len: usize,
+    movement: SidebarFocusMove,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match movement {
+        SidebarFocusMove::First => 0,
+        SidebarFocusMove::Last => len - 1,
+        SidebarFocusMove::Previous => match current {
+            Some(index) if index < len => (index + len - 1) % len,
+            _ => len - 1,
+        },
+        SidebarFocusMove::Next => match current {
+            Some(index) if index < len => (index + 1) % len,
+            _ => 0,
+        },
+    })
+}
 
 pub fn render(
     app: &mut XMusicApp,
@@ -31,7 +95,10 @@ pub fn render(
     let faint = theme.text_faint;
     let divider = theme.divider;
 
-    let nav_item = |id: &'static str,
+    let nav_item = |app: &mut XMusicApp,
+                    cx: &mut Context<XMusicApp>,
+                    id: &'static str,
+                    index: usize,
                     target_route: Route,
                     label_key: MessageKey,
                     icon_data: &'static [u8]|
@@ -53,7 +120,6 @@ pub fn render(
             .when(compact, |el| el.justify_center())
             .rounded(px(theme.radius_md))
             .cursor_pointer()
-            .aria_label(label.clone())
             .when(active, |el| el.bg(active_bg))
             .hover(move |style| {
                 if active {
@@ -63,8 +129,34 @@ pub fn render(
                 }
             })
             .active(move |style| style.bg(active_press_bg))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.navigate(target_route.clone(), cx)
+            .a11y(
+                app,
+                cx,
+                FocusKey::named(NAV_FOCUS_KEYS[index]),
+                Role::Button,
+                label,
+                A11yState::Selected(active),
+            )
+            .a11y_activate(cx, move |app, _, cx| app.navigate(target_route.clone(), cx))
+            .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                if app.ime_is_composing(window, cx) {
+                    return;
+                }
+                let Some(movement) = sidebar_focus_action_for_key(
+                    &event.keystroke.key,
+                    &event.keystroke.modifiers,
+                ) else {
+                    return;
+                };
+                let Some(target) =
+                    sidebar_focus_target(Some(index), NAV_FOCUS_KEYS.len(), movement)
+                else {
+                    return;
+                };
+                window.prevent_default();
+                cx.stop_propagation();
+                let handle = app.focus_handle(FocusKey::named(NAV_FOCUS_KEYS[target]), cx);
+                window.focus(&handle, cx);
             }))
             .child(icons::icon(icon_data, 17.0, icon_color));
 
@@ -115,37 +207,55 @@ pub fn render(
         .gap(px(2.0))
         .px(px(if compact { 12.0 } else { 10.0 }))
         .child(nav_item(
+            app,
+            cx,
             "sidebar-nav-discover",
+            0,
             Route::Discover,
             MessageKey::NavDiscover,
             icons::COMPASS,
         ))
         .child(nav_item(
+            app,
+            cx,
             "sidebar-nav-search",
+            1,
             Route::Search,
             MessageKey::NavSearch,
             icons::SEARCH,
         ))
         .child(nav_item(
+            app,
+            cx,
             "sidebar-nav-library",
+            2,
             Route::Library,
             MessageKey::NavLibrary,
             icons::LIBRARY,
         ))
         .child(nav_item(
+            app,
+            cx,
             "sidebar-nav-recent",
+            3,
             Route::Recent,
             MessageKey::NavRecent,
             icons::CLOCK,
         ))
         .child(nav_item(
+            app,
+            cx,
             "sidebar-nav-favorites",
+            4,
             Route::Favorites,
             MessageKey::NavFavorites,
             icons::HEART,
         ))
         .child(nav_item(
+            app,
+            cx,
             "sidebar-nav-local",
+            5,
             Route::Local,
             MessageKey::NavLocal,
             icons::FOLDER,
@@ -161,13 +271,29 @@ pub fn render(
         .size(px(if compact { 34.0 } else { 26.0 }))
         .rounded(px(theme.radius_sm))
         .cursor_pointer()
-        .aria_label(new_playlist_label)
         .hover(move |style| style.bg(hover_bg))
         .active(move |style| style.bg(active_press_bg))
-        .on_click(cx.listener(|app, _, window, cx| app.open_create_playlist(window, cx)))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("sidebar.new_playlist"),
+            Role::Button,
+            new_playlist_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, window, cx| {
+            app.open_create_playlist(window, cx)
+        })
         .child(icons::icon(icons::PLUS, 14.5, muted));
 
-    let playlist_count = app.state.library.playlists.len();
+    let playlists = app.state.library.playlists.clone();
+    let playlist_count = playlists.len();
+    let playlist_ids = Rc::new(
+        playlists
+            .iter()
+            .map(|playlist| playlist.id.0.clone())
+            .collect::<Vec<_>>(),
+    );
     let playlists_scroll_id = "sidebar-playlists-scroll";
 
     let mut playlist_children: Vec<Stateful<Div>> = Vec::new();
@@ -202,7 +328,7 @@ pub fn render(
             );
         playlist_children.push(empty);
     } else {
-        for (index, playlist) in app.state.library.playlists.iter().enumerate() {
+        for (index, playlist) in playlists.iter().enumerate() {
             let playlist_id = playlist.id.clone();
             let playlist_name = playlist.name.clone();
             let track_count = playlist.track_ids.len();
@@ -211,18 +337,13 @@ pub fn render(
                 && selected_playlist.as_ref() == Some(&playlist.id);
             let is_current = context_playlist.as_ref() == Some(&playlist.id);
             let count_label = format_track_count(locale, track_count);
-            let pinned_label = tr(locale, MessageKey::PlaylistPinned);
-            let playing_label = tr(locale, MessageKey::SidebarPlaylistPlaying);
             let title_color = if is_selected { text_color } else { muted };
             let meta_color = if is_selected { muted } else { faint };
-            let mut aria_parts = vec![playlist_name.clone(), count_label.clone()];
-            if pinned {
-                aria_parts.push(pinned_label.to_string());
-            }
-            if is_current && is_playing {
-                aria_parts.push(playing_label.to_string());
-            }
-            let item_aria = aria_parts.join(" / ");
+            let item_aria = trf(
+                locale,
+                MessageKey::A11yOpenPlaylist,
+                &[("name", playlist_name.as_str())],
+            );
 
             let cover_ids: Vec<_> = playlist
                 .track_ids
@@ -237,19 +358,9 @@ pub fn render(
                 1.0,
             );
 
-            let item_id: &'static str = match index {
-                0 => "sidebar-playlist-0",
-                1 => "sidebar-playlist-1",
-                2 => "sidebar-playlist-2",
-                3 => "sidebar-playlist-3",
-                4 => "sidebar-playlist-4",
-                5 => "sidebar-playlist-5",
-                6 => "sidebar-playlist-6",
-                7 => "sidebar-playlist-7",
-                8 => "sidebar-playlist-8",
-                9 => "sidebar-playlist-9",
-                _ => "sidebar-playlist-more",
-            };
+            let item_id = format!("sidebar-playlist-{}", playlist.id.0);
+            let item_key = FocusKey::scoped("sidebar.playlist", playlist.id.0.clone());
+            let playlist_ids_for_keys = Rc::clone(&playlist_ids);
 
             let mut item = div()
                 .id(item_id)
@@ -264,7 +375,6 @@ pub fn render(
                 .when(compact, |el| el.justify_center())
                 .rounded(px(theme.radius_md))
                 .cursor_pointer()
-                .aria_label(item_aria)
                 .when(is_selected, |el| el.bg(active_bg))
                 .hover(move |style| {
                     if is_selected {
@@ -274,8 +384,47 @@ pub fn render(
                     }
                 })
                 .active(move |style| style.bg(active_press_bg))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.open_playlist(playlist_id.clone(), cx)
+                .a11y(
+                    app,
+                    cx,
+                    item_key,
+                    Role::Button,
+                    item_aria,
+                    A11yState::Selected(is_selected),
+                )
+                .aria_description(count_label.clone())
+                .a11y_activate(cx, move |app, _, cx| {
+                    app.sidebar_playlists_scroll.scroll_to_item(index);
+                    app.open_playlist(playlist_id.clone(), cx);
+                })
+                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                    if app.ime_is_composing(window, cx) {
+                        return;
+                    }
+                    let Some(movement) = sidebar_focus_action_for_key(
+                        &event.keystroke.key,
+                        &event.keystroke.modifiers,
+                    ) else {
+                        return;
+                    };
+                    let Some(target) = sidebar_focus_target(
+                        Some(index),
+                        playlist_ids_for_keys.len(),
+                        movement,
+                    ) else {
+                        return;
+                    };
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    app.sidebar_playlists_scroll.scroll_to_item(target);
+                    let handle = app.focus_handle(
+                        FocusKey::scoped(
+                            "sidebar.playlist",
+                            playlist_ids_for_keys[target].clone(),
+                        ),
+                        cx,
+                    );
+                    window.focus(&handle, cx);
                 }));
 
             if is_selected {
@@ -373,6 +522,7 @@ pub fn render(
         .min_h(px(0.0))
         .w_full()
         .overflow_y_scroll()
+        .track_scroll(&app.sidebar_playlists_scroll)
         .px(px(if compact { 12.0 } else { 10.0 }))
         .pb(px(8.0));
     for child in playlist_children {
@@ -443,7 +593,6 @@ pub fn render(
         &[("used", &used_label), ("total", &total_label)],
     );
     let local_label = tr(locale, MessageKey::NavLocal);
-    let local_card_aria = format!("{} {}", local_label, used_of);
     let local_active = route == Route::Local;
 
     let footer = if compact {
@@ -471,11 +620,19 @@ pub fn render(
                     .size(px(36.0))
                     .rounded(px(theme.radius_md))
                     .cursor_pointer()
-                    .aria_label(local_card_aria)
                     .when(local_active, |el| el.bg(accent_soft))
                     .hover(move |style| style.bg(hover_bg))
                     .active(move |style| style.bg(active_press_bg))
-                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Local, cx)))
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::named("sidebar.local"),
+                        Role::Button,
+                        local_label,
+                        A11yState::Selected(local_active),
+                    )
+                    .aria_description(used_of.clone())
+                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Local, cx))
                     .child(icons::icon(
                         icons::FOLDER,
                         17.0,
@@ -509,11 +666,18 @@ pub fn render(
                     .size(px(36.0))
                     .rounded(px(theme.radius_md))
                     .cursor_pointer()
-                    .aria_label(settings_label)
                     .when(settings_active, |el| el.bg(accent_soft))
                     .hover(move |style| style.bg(hover_bg))
                     .active(move |style| style.bg(active_press_bg))
-                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Settings, cx)))
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::named("sidebar.settings"),
+                        Role::Button,
+                        settings_label,
+                        A11yState::Selected(settings_active),
+                    )
+                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx))
                     .child(icons::icon(
                         icons::SETTINGS,
                         17.0,
@@ -554,8 +718,16 @@ pub fn render(
                     .when(local_active, |el| el.bg(active_bg))
                     .hover(move |style| style.bg(hover_bg))
                     .cursor_pointer()
-                    .aria_label(local_card_aria)
-                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Local, cx)))
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::named("sidebar.local"),
+                        Role::Button,
+                        local_label,
+                        A11yState::Selected(local_active),
+                    )
+                    .aria_description(used_of.clone())
+                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Local, cx))
                     .child(
                         div()
                             .flex()
@@ -634,11 +806,18 @@ pub fn render(
                     .px(px(10.0))
                     .rounded(px(theme.radius_md))
                     .cursor_pointer()
-                    .aria_label(settings_label)
                     .when(settings_active, |el| el.bg(active_bg))
                     .hover(move |style| style.bg(hover_bg))
                     .active(move |style| style.bg(active_press_bg))
-                    .on_click(cx.listener(|app, _, _, cx| app.navigate(Route::Settings, cx)))
+                    .a11y(
+                        app,
+                        cx,
+                        FocusKey::named("sidebar.settings"),
+                        Role::Button,
+                        settings_label,
+                        A11yState::Selected(settings_active),
+                    )
+                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx))
                     .child(icons::icon(
                         icons::SETTINGS,
                         16.0,
@@ -674,4 +853,48 @@ pub fn render(
         .child(nav)
         .child(playlist_section)
         .child(footer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_focus_target_handles_empty_and_single_lists() {
+        assert_eq!(sidebar_focus_target(None, 0, SidebarFocusMove::Next), None);
+        assert_eq!(sidebar_focus_target(Some(0), 0, SidebarFocusMove::Previous), None);
+        assert_eq!(sidebar_focus_target(None, 1, SidebarFocusMove::Next), Some(0));
+        assert_eq!(sidebar_focus_target(Some(0), 1, SidebarFocusMove::Previous), Some(0));
+        assert_eq!(sidebar_focus_target(Some(0), 1, SidebarFocusMove::First), Some(0));
+        assert_eq!(sidebar_focus_target(Some(0), 1, SidebarFocusMove::Last), Some(0));
+    }
+
+    #[test]
+    fn sidebar_focus_target_wraps_and_clamps() {
+        assert_eq!(sidebar_focus_target(Some(0), 4, SidebarFocusMove::Previous), Some(3));
+        assert_eq!(sidebar_focus_target(Some(3), 4, SidebarFocusMove::Next), Some(0));
+        assert_eq!(sidebar_focus_target(None, 4, SidebarFocusMove::Previous), Some(3));
+        assert_eq!(sidebar_focus_target(None, 4, SidebarFocusMove::Next), Some(0));
+        assert_eq!(sidebar_focus_target(Some(9), 4, SidebarFocusMove::Next), Some(0));
+        assert_eq!(sidebar_focus_target(Some(9), 4, SidebarFocusMove::Previous), Some(3));
+        assert_eq!(sidebar_focus_target(Some(2), 4, SidebarFocusMove::First), Some(0));
+        assert_eq!(sidebar_focus_target(Some(2), 4, SidebarFocusMove::Last), Some(3));
+    }
+
+    #[test]
+    fn sidebar_focus_action_maps_unmodified_arrow_keys_only() {
+        let plain = Modifiers::default();
+        assert_eq!(
+            sidebar_focus_action_for_key("down", &plain),
+            Some(SidebarFocusMove::Next)
+        );
+        assert_eq!(
+            sidebar_focus_action_for_key("home", &plain),
+            Some(SidebarFocusMove::First)
+        );
+        assert_eq!(sidebar_focus_action_for_key("tab", &plain), None);
+        let mut ctrl = Modifiers::default();
+        ctrl.control = true;
+        assert_eq!(sidebar_focus_action_for_key("down", &ctrl), None);
+    }
 }

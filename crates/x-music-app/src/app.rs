@@ -1,8 +1,12 @@
-use std::time::Duration;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Render, ScrollHandle, Subscription, Task,
-    Window, actions, div, prelude::*, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Modifiers,
+    Render, ScrollHandle, SharedString, Subscription, Task, WeakFocusHandle, Window, actions,
+    div, prelude::*, px,
 };
 use x_music_core::{
     AppState, Playlist, PlaylistId, RepeatMode, Route, SearchFilter, SearchResults, ThemeId, Track,
@@ -14,8 +18,10 @@ use x_music_i18n::{
 };
 
 use crate::{
+    a11y::{FocusKey, FocusRegistry},
     components,
-    responsive::{Breakpoint, LayoutMetrics, layout_for_width},
+    responsive::{Breakpoint, LayoutMetrics, default_lyrics_open, layout_for_size},
+    storage::{self, AutoSaveOutcome, LoadStatus, PersistenceManager},
     text_input::{InputStyle, TextInput},
     theme::Theme,
 };
@@ -69,44 +75,167 @@ pub struct Toast {
     pub remaining_ms: u16,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ModalFocusKey {
+    CreateContainer,
+    CreateClose,
+    CreateName,
+    CreateDesc,
+    CreateFilter,
+    CreateRemove(TrackId),
+    CreateCandidate(TrackId),
+    CreateCancel,
+    CreateSubmit,
+    AddContainer,
+    AddClose,
+    AddName,
+    AddSubmit,
+    AddPlaylist(PlaylistId),
+}
+
+fn next_modal_focus_index(current: Option<usize>, len: usize, backwards: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match current {
+        Some(index) if index < len => {
+            if backwards {
+                (index + len - 1) % len
+            } else {
+                (index + 1) % len
+            }
+        }
+        _ => {
+            if backwards {
+                len - 1
+            } else {
+                0
+            }
+        }
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListFocusMove {
+    Previous,
+    Next,
+    First,
+    Last,
+}
+
+pub(crate) fn list_focus_move_for_key(
+    key: &str,
+    modifiers: &Modifiers,
+) -> Option<ListFocusMove> {
+    if modifiers.modified() {
+        return None;
+    }
+    match key {
+        "up" => Some(ListFocusMove::Previous),
+        "down" => Some(ListFocusMove::Next),
+        "home" => Some(ListFocusMove::First),
+        "end" => Some(ListFocusMove::Last),
+        _ => None,
+    }
+}
+
+pub(crate) fn list_focus_target(
+    current: Option<usize>,
+    len: usize,
+    movement: ListFocusMove,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match movement {
+        ListFocusMove::First => 0,
+        ListFocusMove::Last => len - 1,
+        ListFocusMove::Previous => match current {
+            Some(index) if index < len => (index + len - 1) % len,
+            _ => len - 1,
+        },
+        ListFocusMove::Next => match current {
+            Some(index) if index < len => (index + 1) % len,
+            _ => 0,
+        },
+    })
+}
+
+fn queue_focus_blocked_by_lyrics(lyrics_as_drawer: bool, lyrics_open: bool) -> bool {
+    lyrics_as_drawer && lyrics_open
+}
+
+fn should_restore_queue_focus(
+    queue_open: bool,
+    modal_open: bool,
+    lyrics_drawer_open: bool,
+    target_rendered: bool,
+) -> bool {
+    !queue_open && !modal_open && !lyrics_drawer_open && target_rendered
+}
+
 pub struct XMusicApp {
     pub state: AppState,
     pub width: f32,
+    pub height: f32,
     pub theme: Theme,
     pub locale: Locale,
     pub search_input: Entity<TextInput>,
     pub create_name_input: Entity<TextInput>,
     pub create_desc_input: Entity<TextInput>,
     pub create_filter_input: Entity<TextInput>,
+    pub add_playlist_name_input: Entity<TextInput>,
     pub query: String,
     pub create_filter: String,
+    create_name_value: String,
+    create_description_value: String,
+    add_playlist_name_value: String,
     pub lyrics_translation: bool,
     pub lyrics_open: bool,
     pub lyrics_follow: bool,
     pub lyrics_last_active: usize,
     pub seek_dragging: bool,
+    pub volume_dragging: bool,
     pub last_volume: f32,
     pub queue_open: bool,
     pub create_open: bool,
     pub add_to_playlist_for: Option<TrackId>,
     pub toast: Option<Toast>,
     pub create_error: Option<MessageKey>,
+    pub add_playlist_error: Option<MessageKey>,
     pub selected_create_tracks: Vec<TrackId>,
     pub search_filter: SearchFilter,
     pub library_filter: LibraryFilter,
     pub content_scroll: ScrollHandle,
     pub lyrics_scroll: ScrollHandle,
+    pub sidebar_playlists_scroll: ScrollHandle,
     pub queue_scroll: ScrollHandle,
     pub create_scroll: ScrollHandle,
     pub main_focus: FocusHandle,
+    pub dock_seek_focus: FocusHandle,
+    pub dock_volume_focus: FocusHandle,
+    focus_registry: FocusRegistry,
+    modal_focus_handles: HashMap<ModalFocusKey, FocusHandle>,
+    modal_return_focus: Option<WeakFocusHandle>,
+    modal_restore_epoch: u64,
+    queue_focus_return_pending: bool,
+    queue_focus_restore_epoch: u64,
+    persistence: PersistenceManager,
     pub _task: Task<()>,
     pub _subscriptions: Vec<Subscription>,
 }
 
 impl XMusicApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let state = AppState::demo();
-        let last_volume = state.playback.volume.max(0.5);
+        let loaded = storage::load();
+        let load_status = loaded.status;
+        let persistence = PersistenceManager::from_load(&loaded);
+        let state = loaded.state;
+        let last_volume = if state.playback.volume > 0.001 {
+            state.playback.volume
+        } else {
+            0.5
+        };
         let theme = Theme::from_id(state.library.settings.theme);
         let settings = &state.library.settings;
         let locale = settings
@@ -120,21 +249,40 @@ impl XMusicApp {
                     Locale::default()
                 }
             });
-        let viewport_width = f32::from(window.viewport_size().width);
+        let viewport = window.viewport_size();
+        let viewport_width = f32::from(viewport.width);
+        let viewport_height = f32::from(viewport.height);
         let width = if viewport_width > 0.0 {
             viewport_width
         } else {
             1_120.0
         };
-        let metrics = layout_for_width(width);
+        let height = if viewport_height > 0.0 {
+            viewport_height
+        } else {
+            720.0
+        };
+        let metrics = layout_for_size(width, height);
         let input_style = input_style(&theme);
         let create_style = create_input_style(&theme);
 
         let search_input = cx.new(|cx| {
-            TextInput::new(tr(locale, MessageKey::TitleSearchPlaceholder), input_style.clone(), cx)
+            TextInput::new(
+                tr(locale, MessageKey::TitleSearchPlaceholder),
+                input_style.clone(),
+                cx,
+            )
+            .with_accessibility_id("xmusic.search-input")
+            .with_aria_label(tr(locale, MessageKey::TitleSearchPlaceholder))
         });
         let create_name_input = cx.new(|cx| {
-            TextInput::new(tr(locale, MessageKey::CreateNamePlaceholder), create_style.clone(), cx)
+            TextInput::new(
+                tr(locale, MessageKey::CreateNamePlaceholder),
+                create_style.clone(),
+                cx,
+            )
+            .with_accessibility_id("xmusic.create-name-input")
+            .with_aria_label(tr(locale, MessageKey::CreateNameLabel))
         });
         let create_desc_input = cx.new(|cx| {
             TextInput::new(
@@ -142,6 +290,8 @@ impl XMusicApp {
                 create_style.clone(),
                 cx,
             )
+            .with_accessibility_id("xmusic.create-desc-input")
+            .with_aria_label(tr(locale, MessageKey::CreateDescriptionLabel))
         });
         let create_filter_input = cx.new(|cx| {
             TextInput::new(
@@ -149,6 +299,17 @@ impl XMusicApp {
                 input_style.clone(),
                 cx,
             )
+            .with_accessibility_id("xmusic.create-filter-input")
+            .with_aria_label(tr(locale, MessageKey::CreateSelectTracks))
+        });
+        let add_playlist_name_input = cx.new(|cx| {
+            TextInput::new(
+                tr(locale, MessageKey::AddPlaylistCreatePlaceholder),
+                input_style.clone(),
+                cx,
+            )
+            .with_accessibility_id("xmusic.add-playlist-name-input")
+            .with_aria_label(tr(locale, MessageKey::AddPlaylistCreateLabel))
         });
 
         let search_subscription = cx.observe(&search_input, |this, input, cx| {
@@ -165,25 +326,68 @@ impl XMusicApp {
                 cx.notify();
             }
         });
-        let create_name_subscription = cx.observe(&create_name_input, |this, _input, cx| {
-            if this.create_error.is_some() {
-                this.create_error = None;
-            }
-            cx.notify();
-        });
-        let create_desc_subscription = cx.observe(&create_desc_input, |this, _input, cx| {
-            if this.create_error.is_some() {
-                this.create_error = None;
-            }
-            cx.notify();
-        });
-        let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
-            let width = f32::from(window.viewport_size().width);
-            if width > 0.0 && (this.width - width).abs() > f32::EPSILON {
-                this.width = width;
+        let create_name_subscription = cx.observe(&create_name_input, |this, input, cx| {
+            let value = input.read(cx).content().to_string();
+            if this.create_name_value != value {
+                this.create_name_value = value;
+                if this.create_error.take().is_some() {
+                    this.sync_input_error_descriptions(cx);
+                }
                 cx.notify();
             }
         });
+        let create_desc_subscription = cx.observe(&create_desc_input, |this, input, cx| {
+            let value = input.read(cx).content().to_string();
+            if this.create_description_value != value {
+                this.create_description_value = value;
+                if this.create_error.take().is_some() {
+                    this.sync_input_error_descriptions(cx);
+                }
+                cx.notify();
+            }
+        });
+        let add_playlist_subscription = cx.observe(&add_playlist_name_input, |this, input, cx| {
+            let value = input.read(cx).content().to_string();
+            if this.add_playlist_name_value != value {
+                this.add_playlist_name_value = value;
+                if this.add_playlist_error.take().is_some() {
+                    this.sync_input_error_descriptions(cx);
+                }
+                cx.notify();
+            }
+        });
+        let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
+            let viewport = window.viewport_size();
+            let width = f32::from(viewport.width);
+            let height = f32::from(viewport.height);
+            let width_changed = width > 0.0 && (this.width - width).abs() > f32::EPSILON;
+            let height_changed = height > 0.0 && (this.height - height).abs() > f32::EPSILON;
+            if width_changed {
+                this.width = width;
+            }
+            if height_changed {
+                this.height = height;
+            }
+            if width_changed || height_changed {
+                cx.notify();
+            }
+        });
+        let quit_subscription = cx.on_app_quit(|app, _cx| {
+            app.persistence.flush(&app.state);
+            std::future::ready(())
+        });
+
+        let startup_toast = match load_status {
+            LoadStatus::RestoredDefaults => Some(Toast {
+                text: tr(locale, MessageKey::ToastStateReset).to_owned(),
+                remaining_ms: TOAST_DURATION_MS,
+            }),
+            LoadStatus::ReadFailed => Some(Toast {
+                text: tr(locale, MessageKey::ToastStateUnreadable).to_owned(),
+                remaining_ms: TOAST_DURATION_MS,
+            }),
+            LoadStatus::Loaded | LoadStatus::FirstRun => None,
+        };
 
         let task = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -203,40 +407,59 @@ impl XMusicApp {
         Self {
             state,
             width,
+            height,
             theme,
             locale,
             search_input,
             create_name_input,
             create_desc_input,
             create_filter_input,
+            add_playlist_name_input,
             query: String::new(),
             create_filter: String::new(),
+            create_name_value: String::new(),
+            create_description_value: String::new(),
+            add_playlist_name_value: String::new(),
             lyrics_translation: false,
-            lyrics_open: !metrics.lyrics_as_drawer,
+            lyrics_open: default_lyrics_open(metrics.breakpoint),
             lyrics_follow: true,
             lyrics_last_active: 0,
             seek_dragging: false,
+            volume_dragging: false,
             last_volume,
             queue_open: false,
             create_open: false,
             add_to_playlist_for: None,
-            toast: None,
+            toast: startup_toast,
             create_error: None,
+            add_playlist_error: None,
             selected_create_tracks: Vec::new(),
             search_filter: SearchFilter::All,
             library_filter: LibraryFilter::All,
             content_scroll: ScrollHandle::new(),
             lyrics_scroll: ScrollHandle::new(),
+            sidebar_playlists_scroll: ScrollHandle::new(),
             queue_scroll: ScrollHandle::new(),
             create_scroll: ScrollHandle::new(),
             main_focus: cx.focus_handle(),
+            dock_seek_focus: cx.focus_handle().tab_stop(true),
+            dock_volume_focus: cx.focus_handle().tab_stop(true),
+            focus_registry: FocusRegistry::new(),
+            modal_focus_handles: HashMap::new(),
+            modal_return_focus: None,
+            modal_restore_epoch: 0,
+            queue_focus_return_pending: false,
+            queue_focus_restore_epoch: 0,
+            persistence,
             _task: task,
             _subscriptions: vec![
                 search_subscription,
                 create_filter_subscription,
                 create_name_subscription,
                 create_desc_subscription,
+                add_playlist_subscription,
                 bounds_subscription,
+                quit_subscription,
             ],
         }
     }
@@ -245,12 +468,35 @@ impl XMusicApp {
         &self.theme
     }
 
+    /// Return a stable focus handle for a business-identified control.
+    ///
+    /// Handles are cached across render passes and are never cleared by
+    /// theme, locale, or responsive-layout changes. Use [`Self::prune_focus_handles`]
+    /// or [`Self::remove_focus_handle`] only when a control can no longer be
+    /// rendered.
+    pub fn focus_handle(&mut self, key: FocusKey, cx: &mut Context<Self>) -> FocusHandle {
+        self.focus_registry
+            .get_or_insert_with(key, || cx.focus_handle().tab_stop(true))
+    }
+
+    pub fn remove_focus_handle(&mut self, key: &FocusKey) -> Option<FocusHandle> {
+        self.focus_registry.remove(key)
+    }
+
+    pub fn prune_focus_handles(&mut self, keep: &HashSet<FocusKey>) {
+        self.focus_registry.retain(keep);
+    }
+
+    pub fn prune_focus_handles_where(&mut self, keep: impl FnMut(&FocusKey) -> bool) {
+        self.focus_registry.retain_where(keep);
+    }
+
     pub fn locale(&self) -> Locale {
         self.locale
     }
 
     pub fn metrics(&self) -> LayoutMetrics {
-        layout_for_width(self.width)
+        layout_for_size(self.width, self.height)
     }
 
     pub fn is_compact(&self) -> bool {
@@ -490,7 +736,11 @@ impl XMusicApp {
     }
 
     pub fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
-        self.state.playback.volume = volume.clamp(0.0, 1.0);
+        let volume = volume.clamp(0.0, 1.0);
+        self.state.playback.volume = volume;
+        if volume > 0.001 {
+            self.last_volume = volume;
+        }
         cx.notify();
     }
 
@@ -501,10 +751,14 @@ impl XMusicApp {
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         if self.state.playback.volume > 0.0 {
-            self.last_volume = self.state.playback.volume;
             self.set_volume(0.0, cx);
         } else {
-            self.set_volume(self.last_volume, cx);
+            let restored = if self.last_volume > 0.001 {
+                self.last_volume
+            } else {
+                0.5
+            };
+            self.set_volume(restored, cx);
         }
     }
 
@@ -516,26 +770,174 @@ impl XMusicApp {
     /// Whether a text input owns keyboard focus. Global shortcuts must not
     /// steal keys from the IME or from ordinary text editing.
     pub fn keyboard_target_is_text(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.search_input.read(cx).is_focused(window)
-            || self.create_name_input.read(cx).is_focused(window)
-            || self.create_desc_input.read(cx).is_focused(window)
-            || self.create_filter_input.read(cx).is_focused(window)
+        let search_focused = self.search_input.read(cx).is_focused(window);
+        let create_focused = self.create_open
+            && (self.create_name_input.read(cx).is_focused(window)
+                || self.create_desc_input.read(cx).is_focused(window)
+                || self.create_filter_input.read(cx).is_focused(window));
+        let add_focused = self.add_to_playlist_for.is_some()
+            && self.add_playlist_name_input.read(cx).is_focused(window);
+        search_focused || create_focused || add_focused
     }
 
     /// True only while the focused text input is in an IME composition.
     pub fn ime_is_composing(&self, window: &Window, cx: &Context<Self>) -> bool {
-        for input in [
-            &self.search_input,
-            &self.create_name_input,
-            &self.create_desc_input,
-            &self.create_filter_input,
-        ] {
-            let input = input.read(cx);
-            if input.is_focused(window) {
-                return input.is_composing();
+        let mut inputs = vec![&self.search_input];
+        if self.create_open {
+            inputs.extend([
+                &self.create_name_input,
+                &self.create_desc_input,
+                &self.create_filter_input,
+            ]);
+        }
+        if self.add_to_playlist_for.is_some() {
+            inputs.push(&self.add_playlist_name_input);
+        }
+        inputs
+            .into_iter()
+            .map(|input| input.read(cx))
+            .any(|input| input.is_focused(window) && input.is_composing())
+    }
+
+    pub fn modal_open(&self) -> bool {
+        self.create_open || self.add_to_playlist_for.is_some()
+    }
+
+    /// Shared guard for global shortcuts that must yield to modals, text
+    /// editing, and IME composition.
+    pub fn global_shortcut_allowed(&self, window: &Window, cx: &Context<Self>) -> bool {
+        !self.modal_open()
+            && !self.keyboard_target_is_text(window, cx)
+            && !self.ime_is_composing(window, cx)
+    }
+
+    /// Stable focus handles backed by this app instance, cached by control key
+    /// so re-rendering a modal never discards the handle GPUI is focused on.
+    pub fn modal_focus_handle(
+        &mut self,
+        key: ModalFocusKey,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        if let Some(handle) = self.modal_focus_handles.get(&key) {
+            return handle.clone();
+        }
+
+        let handle = match &key {
+            ModalFocusKey::CreateName => self.create_name_input.read(cx).focus_handle(cx),
+            ModalFocusKey::CreateDesc => self.create_desc_input.read(cx).focus_handle(cx),
+            ModalFocusKey::CreateFilter => self.create_filter_input.read(cx).focus_handle(cx),
+            ModalFocusKey::AddName => self.add_playlist_name_input.read(cx).focus_handle(cx),
+            ModalFocusKey::CreateContainer | ModalFocusKey::AddContainer => {
+                cx.focus_handle().tab_stop(false)
+            }
+            _ => cx.focus_handle().tab_stop(true),
+        };
+        self.modal_focus_handles.insert(key, handle.clone());
+        handle
+    }
+
+    pub fn modal_focus_keys(&self) -> Vec<ModalFocusKey> {
+        let mut keys = Vec::new();
+        if self.create_open {
+            keys.push(ModalFocusKey::CreateClose);
+            keys.push(ModalFocusKey::CreateName);
+            keys.push(ModalFocusKey::CreateDesc);
+            keys.push(ModalFocusKey::CreateFilter);
+            for track_id in &self.selected_create_tracks {
+                keys.push(ModalFocusKey::CreateRemove(*track_id));
+            }
+            for track in self.create_candidates() {
+                keys.push(ModalFocusKey::CreateCandidate(track.id));
+            }
+            keys.push(ModalFocusKey::CreateCancel);
+            keys.push(ModalFocusKey::CreateSubmit);
+        } else if self.add_to_playlist_for.is_some() {
+            keys.push(ModalFocusKey::AddClose);
+            keys.push(ModalFocusKey::AddName);
+            keys.push(ModalFocusKey::AddSubmit);
+            for playlist in self.playlists() {
+                keys.push(ModalFocusKey::AddPlaylist(playlist.id.clone()));
             }
         }
-        false
+        keys
+    }
+
+    pub fn focus_modal_step(
+        &mut self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.modal_open() {
+            return;
+        }
+        let container_key = if self.create_open {
+            ModalFocusKey::CreateContainer
+        } else {
+            ModalFocusKey::AddContainer
+        };
+        let fallback = self.modal_focus_handle(container_key, cx);
+        let fallback = if fallback.is_rendered(window) {
+            fallback
+        } else {
+            self.main_focus.clone()
+        };
+        let keys = self.modal_focus_keys();
+        if keys.is_empty() {
+            window.focus(&fallback, cx);
+            return;
+        }
+
+        let handles: Vec<FocusHandle> = keys
+            .into_iter()
+            .map(|key| self.modal_focus_handle(key, cx))
+            .collect();
+        let focused = window.focused(cx);
+        let current = focused
+            .as_ref()
+            .and_then(|focused| handles.iter().position(|handle| handle == focused));
+        if let Some(index) = next_modal_focus_index(current, handles.len(), backwards) {
+            let target = &handles[index];
+            if target.is_rendered(window) {
+                window.focus(target, cx);
+            } else {
+                window.focus(&fallback, cx);
+            }
+        }
+    }
+
+    fn remember_modal_return_focus(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.modal_open() {
+            return;
+        }
+        self.modal_return_focus = window.focused(cx).map(|handle| handle.downgrade());
+        self.modal_restore_epoch = self.modal_restore_epoch.wrapping_add(1);
+    }
+
+    /// Restore the control that opened the modal. The next-frame check also
+    /// handles success paths that navigate and replace the originating button.
+    fn restore_modal_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal_restore_epoch = self.modal_restore_epoch.wrapping_add(1);
+        let epoch = self.modal_restore_epoch;
+        let saved = self.modal_return_focus.take();
+        let immediate = saved
+            .as_ref()
+            .and_then(|handle| handle.upgrade())
+            .filter(|handle| handle.is_rendered(window))
+            .unwrap_or_else(|| self.main_focus.clone());
+        window.focus(&immediate, cx);
+        cx.on_next_frame(window, move |app, window, cx| {
+            if app.modal_restore_epoch != epoch || app.modal_open() {
+                return;
+            }
+            let target = saved
+                .as_ref()
+                .and_then(|handle| handle.upgrade())
+                .filter(|handle| handle.is_rendered(window))
+                .unwrap_or_else(|| app.main_focus.clone());
+            window.focus(&target, cx);
+        });
+        cx.notify();
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -543,21 +945,23 @@ impl XMusicApp {
         self.search_input.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    pub fn close_topmost_overlay(&mut self, cx: &mut Context<Self>) {
+    pub fn close_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.create_open {
-            self.close_create_playlist(cx);
+            self.close_create_playlist(window, cx);
         } else if self.add_to_playlist_for.is_some() {
-            self.close_add_to_playlist(cx);
+            self.close_add_to_playlist(window, cx);
         } else if self.queue_open {
-            self.toggle_queue(cx);
+            self.close_queue(window, cx);
         } else if self.metrics().lyrics_as_drawer && self.lyrics_open {
-            self.set_lyrics_open(false, cx);
+            self.close_lyrics(window, cx);
         }
     }
 
     pub fn submit_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.create_open {
             self.submit_create_playlist(window, cx);
+        } else if self.add_to_playlist_for.is_some() {
+            self.submit_add_playlist(window, cx);
         }
     }
 
@@ -596,8 +1000,33 @@ impl XMusicApp {
         self.lyrics_open = open;
         if open {
             self.queue_open = false;
+            self.invalidate_queue_focus_restore();
         }
         cx.notify();
+    }
+
+    /// Close the lyrics surface from a pointer or keyboard dismissal. Return
+    /// focus to the dock's lyrics toggle on the next frame instead of leaving
+    /// it on an unmounted close button or the page behind the compact drawer.
+    pub fn close_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.lyrics_open {
+            return;
+        }
+        self.set_lyrics_open(false, cx);
+        let target = self
+            .focus_handle(FocusKey::named("player.lyrics"), cx)
+            .downgrade();
+        cx.on_next_frame(window, move |app, window, cx| {
+            if app.modal_open() || app.lyrics_open {
+                return;
+            }
+            let Some(handle) = target.upgrade() else {
+                return;
+            };
+            if handle.is_rendered(window) {
+                window.focus(&handle, cx);
+            }
+        });
     }
 
     pub fn toggle_lyrics_translation(&mut self, cx: &mut Context<Self>) {
@@ -678,20 +1107,25 @@ impl XMusicApp {
     /// Cancel and reopening must not lose the name, description, filter, or
     /// selected tracks.
     pub fn open_create_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_modal_return_focus(window, cx);
+        self.invalidate_queue_focus_restore();
         self.create_open = true;
         self.queue_open = false;
         self.add_to_playlist_for = None;
+        self.add_playlist_error = None;
         self.create_error = None;
+        self.sync_input_error_descriptions(cx);
         self.create_name_input.update(cx, |input, cx| {
             input.focus_and_select_all(window, cx);
         });
         cx.notify();
     }
 
-    pub fn close_create_playlist(&mut self, cx: &mut Context<Self>) {
+    pub fn close_create_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.create_open = false;
         self.create_error = None;
-        cx.notify();
+        self.sync_input_error_descriptions(cx);
+        self.restore_modal_focus(window, cx);
     }
 
     pub fn toggle_create_track(&mut self, id: TrackId, cx: &mut Context<Self>) {
@@ -725,6 +1159,14 @@ impl XMusicApp {
 
         if let Some(error) = validation_error {
             self.create_error = Some(error);
+            self.sync_input_error_descriptions(cx);
+            if error == MessageKey::CreateDescriptionTooLong {
+                self.create_desc_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            } else {
+                self.create_name_input
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
             cx.notify();
             return false;
         }
@@ -748,7 +1190,9 @@ impl XMusicApp {
         self.create_filter.clear();
         self.selected_create_tracks.clear();
         self.create_error = None;
+        self.sync_input_error_descriptions(cx);
         self.create_open = false;
+        self.restore_modal_focus(window, cx);
 
         let toast = trf(
             self.locale,
@@ -759,21 +1203,48 @@ impl XMusicApp {
         true
     }
 
-    pub fn open_add_to_playlist(&mut self, track_id: TrackId, cx: &mut Context<Self>) {
+    pub fn open_add_to_playlist(
+        &mut self,
+        track_id: TrackId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.library.track(track_id).is_none() {
+            return;
+        }
+        self.remember_modal_return_focus(window, cx);
+        self.invalidate_queue_focus_restore();
         self.add_to_playlist_for = Some(track_id);
+        self.create_open = false;
         self.queue_open = false;
+        self.add_playlist_error = None;
+        self.add_playlist_name_input.update(cx, |input, cx| {
+            input.clear(window, cx);
+            input.focus(window, cx);
+        });
+        self.sync_input_error_descriptions(cx);
         cx.notify();
     }
 
-    pub fn close_add_to_playlist(&mut self, cx: &mut Context<Self>) {
+    pub fn close_add_to_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_to_playlist_for = None;
-        cx.notify();
+        self.add_playlist_error = None;
+        self.sync_input_error_descriptions(cx);
+        self.restore_modal_focus(window, cx);
     }
 
-    pub fn add_track_to_playlist(&mut self, playlist_id: PlaylistId, cx: &mut Context<Self>) {
+    pub fn add_track_to_playlist(
+        &mut self,
+        playlist_id: PlaylistId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(track_id) = self.add_to_playlist_for else {
             return;
         };
+        if self.state.library.track(track_id).is_none() {
+            return;
+        }
         let Some(playlist_name) = self
             .state
             .playlist(&playlist_id)
@@ -783,6 +1254,9 @@ impl XMusicApp {
         };
         let added = self.state.add_track_to_playlist(&playlist_id, track_id);
         self.add_to_playlist_for = None;
+        self.add_playlist_error = None;
+        self.sync_input_error_descriptions(cx);
+        self.restore_modal_focus(window, cx);
         let key = if added {
             MessageKey::ToastAddedToPlaylist
         } else {
@@ -792,7 +1266,87 @@ impl XMusicApp {
         self.notify_toast(message, cx);
     }
 
+    /// Create a playlist from the inline picker input and include the target
+    /// track immediately, keeping the current route unchanged.
+    pub fn submit_add_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(track_id) = self.add_to_playlist_for else {
+            return false;
+        };
+        if self.state.library.track(track_id).is_none() {
+            return false;
+        }
+
+        let name = self.add_playlist_name_input.read(cx).content().to_string();
+        let trimmed_name = name.trim();
+        let validation_error = if trimmed_name.is_empty() {
+            Some(MessageKey::CreateNameRequired)
+        } else if trimmed_name.chars().count() > 48 {
+            Some(MessageKey::CreateNameTooLong)
+        } else {
+            None
+        };
+
+        if let Some(error) = validation_error {
+            self.add_playlist_error = Some(error);
+            self.sync_input_error_descriptions(cx);
+            self.add_playlist_name_input
+                .update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return false;
+        }
+
+        self.state.create_playlist(trimmed_name, "", vec![track_id]);
+        self.add_playlist_name_input.update(cx, |input, cx| {
+            input.clear(window, cx);
+        });
+        self.add_to_playlist_for = None;
+        self.add_playlist_error = None;
+        self.sync_input_error_descriptions(cx);
+        self.restore_modal_focus(window, cx);
+
+        let toast = trf(
+            self.locale,
+            MessageKey::ToastPlaylistCreatedWithTrack,
+            &[("name", trimmed_name)],
+        );
+        self.notify_toast(toast, cx);
+        true
+    }
+
+    fn invalidate_queue_focus_restore(&mut self) {
+        self.queue_focus_return_pending = false;
+        self.queue_focus_restore_epoch = self.queue_focus_restore_epoch.wrapping_add(1);
+    }
+
+    fn schedule_queue_focus_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let epoch = self.queue_focus_restore_epoch;
+        let target = self
+            .focus_handle(FocusKey::named("player.queue"), cx)
+            .downgrade();
+        cx.on_next_frame(window, move |app, window, cx| {
+            if app.queue_focus_restore_epoch != epoch {
+                return;
+            }
+            let Some(handle) = target.upgrade() else {
+                return;
+            };
+            let lyrics_drawer_open = queue_focus_blocked_by_lyrics(
+                app.metrics().lyrics_as_drawer,
+                app.lyrics_open,
+            );
+            if should_restore_queue_focus(
+                app.queue_open,
+                app.modal_open(),
+                lyrics_drawer_open,
+                handle.is_rendered(window),
+            ) {
+                window.focus(&handle, cx);
+            }
+        });
+    }
+
     pub fn open_queue(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_queue_focus_restore();
         self.queue_open = true;
         if self.metrics().lyrics_as_drawer {
             self.lyrics_open = false;
@@ -800,14 +1354,30 @@ impl XMusicApp {
         cx.notify();
     }
 
-    pub fn close_queue(&mut self, cx: &mut Context<Self>) {
+    pub fn close_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.queue_open {
+            return;
+        }
         self.queue_open = false;
+        self.invalidate_queue_focus_restore();
+        self.schedule_queue_focus_return(window, cx);
         cx.notify();
     }
 
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.queue_open {
-            self.close_queue(cx);
+            self.queue_open = false;
+            self.queue_focus_return_pending = true;
+            self.queue_focus_restore_epoch = self.queue_focus_restore_epoch.wrapping_add(1);
+            cx.notify();
+        } else {
+            self.open_queue(cx);
+        }
+    }
+
+    pub fn toggle_queue_with_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.queue_open {
+            self.close_queue(window, cx);
         } else {
             self.open_queue(cx);
         }
@@ -848,26 +1418,73 @@ impl XMusicApp {
     pub fn sync_text_inputs(&mut self, cx: &mut Context<Self>) {
         let style = input_style(&self.theme);
         let create_style = create_input_style(&self.theme);
+        let locale = self.locale;
         let search_placeholder = tr(self.locale, MessageKey::TitleSearchPlaceholder);
         let name_placeholder = tr(self.locale, MessageKey::CreateNamePlaceholder);
         let description_placeholder = tr(self.locale, MessageKey::CreateDescriptionPlaceholder);
         let filter_placeholder = tr(self.locale, MessageKey::CreateSearchTracksPlaceholder);
+        let add_playlist_placeholder = tr(self.locale, MessageKey::AddPlaylistCreatePlaceholder);
 
         self.search_input.update(cx, |input, cx| {
             input.set_style(style.clone(), cx);
             input.set_placeholder(search_placeholder, cx);
+            input.set_aria_label(
+                tr(locale, MessageKey::TitleSearchPlaceholder),
+                cx,
+            );
+        });
+        self.add_playlist_name_input.update(cx, |input, cx| {
+            input.set_style(style.clone(), cx);
+            input.set_placeholder(add_playlist_placeholder, cx);
+            input.set_aria_label(tr(locale, MessageKey::AddPlaylistCreateLabel), cx);
         });
         self.create_name_input.update(cx, |input, cx| {
             input.set_style(create_style.clone(), cx);
             input.set_placeholder(name_placeholder, cx);
+            input.set_aria_label(tr(locale, MessageKey::CreateNameLabel), cx);
         });
         self.create_desc_input.update(cx, |input, cx| {
             input.set_style(create_style, cx);
             input.set_placeholder(description_placeholder, cx);
+            input.set_aria_label(tr(locale, MessageKey::CreateDescriptionLabel), cx);
         });
         self.create_filter_input.update(cx, |input, cx| {
             input.set_style(style, cx);
             input.set_placeholder(filter_placeholder, cx);
+            input.set_aria_label(tr(locale, MessageKey::CreateSelectTracks), cx);
+        });
+        self.sync_input_error_descriptions(cx);
+    }
+
+    /// Keep text-input error descriptions in sync in place, without rebuilding
+    /// the input entities or disturbing focus, selection, or IME composition.
+    pub fn sync_input_error_descriptions(&mut self, cx: &mut Context<Self>) {
+        let locale = self.locale;
+        let create_name_error = self
+            .create_error
+            .filter(|key| {
+                matches!(
+                    key,
+                    MessageKey::CreateNameRequired | MessageKey::CreateNameTooLong
+                )
+            })
+            .map(|key| SharedString::from(tr(locale, key)));
+        let create_description_error = self
+            .create_error
+            .filter(|key| matches!(key, MessageKey::CreateDescriptionTooLong))
+            .map(|key| SharedString::from(tr(locale, key)));
+        let add_playlist_error = self
+            .add_playlist_error
+            .map(|key| SharedString::from(tr(locale, key)));
+
+        self.create_name_input.update(cx, |input, cx| {
+            input.set_aria_description_option(create_name_error, cx);
+        });
+        self.create_desc_input.update(cx, |input, cx| {
+            input.set_aria_description_option(create_description_error, cx);
+        });
+        self.add_playlist_name_input.update(cx, |input, cx| {
+            input.set_aria_description_option(add_playlist_error, cx);
         });
     }
 
@@ -886,6 +1503,12 @@ impl XMusicApp {
         };
         if expired {
             self.toast = None;
+        }
+        if self.persistence.tick(&self.state, delta_ms) == AutoSaveOutcome::Failed {
+            self.toast = Some(Toast {
+                text: tr(self.locale, MessageKey::ToastAutosaveFailed).to_owned(),
+                remaining_ms: TOAST_DURATION_MS,
+            });
         }
     }
 }
@@ -922,6 +1545,13 @@ impl Render for XMusicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
         let metrics = self.metrics();
+        if std::mem::take(&mut self.queue_focus_return_pending)
+            && !self.queue_open
+            && !self.modal_open()
+            && !queue_focus_blocked_by_lyrics(metrics.lyrics_as_drawer, self.lyrics_open)
+        {
+            self.schedule_queue_focus_return(window, cx);
+        }
         let content_scroll = self.content_scroll.clone();
         let main_focus = self.main_focus.clone();
         let mut root = div()
@@ -935,69 +1565,117 @@ impl Render for XMusicApp {
             .font(theme.ui_font(400.0))
             .track_focus(&main_focus)
             .key_context("xmusic")
+            .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                let plain_tab = stroke.key == "tab"
+                    && !stroke.modifiers.control
+                    && !stroke.modifiers.alt
+                    && !stroke.modifiers.platform
+                    && !stroke.modifiers.function;
+                if app.modal_open() {
+                    if plain_tab && !app.ime_is_composing(window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        app.focus_modal_step(stroke.modifiers.shift, window, cx);
+                    }
+                    return;
+                }
+                if plain_tab && !app.ime_is_composing(window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if stroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    return;
+                }
+                if stroke.key == "space"
+                    && !stroke.modifiers.modified()
+                    && !event.is_held
+                    && !app.keyboard_target_is_text(window, cx)
+                    && !app.ime_is_composing(window, cx)
+                {
+                    let focused = window.focused(cx);
+                    let on_root = focused
+                        .as_ref()
+                        .is_none_or(|handle| handle == &app.main_focus);
+                    if on_root {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        app.toggle_playback(cx);
+                    }
+                }
+            }))
             .on_action(cx.listener(|app, _: &TogglePlayback, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.toggle_playback(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &NextTrack, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.next_track(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &PreviousTrack, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.previous_track(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &ToggleMute, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.toggle_mute(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &ToggleLyrics, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     let next = !app.lyrics_open;
                     app.set_lyrics_open(next, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &ToggleQueue, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
-                    app.toggle_queue(cx);
+                if app.global_shortcut_allowed(window, cx) {
+                    app.toggle_queue_with_window(window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &OpenSearch, window, cx| {
-                app.focus_search(window, cx);
+                if !app.modal_open() && !app.ime_is_composing(window, cx) {
+                    app.focus_search(window, cx);
+                }
             }))
             .on_action(cx.listener(|app, _: &CreatePlaylist, window, cx| {
-                app.open_create_playlist(window, cx);
+                if app.global_shortcut_allowed(window, cx) {
+                    app.open_create_playlist(window, cx);
+                }
             }))
-            .on_action(cx.listener(|app, _: &OpenSettings, _, cx| {
-                app.navigate(Route::Settings, cx);
+            .on_action(cx.listener(|app, _: &OpenSettings, window, cx| {
+                if app.global_shortcut_allowed(window, cx) {
+                    app.navigate(Route::Settings, cx);
+                }
             }))
             .on_action(cx.listener(|app, _: &GoBack, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.back(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &GoForward, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.forward(cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &SeekForward, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.seek_relative_ms(5_000, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &SeekBackward, window, cx| {
-                if !app.keyboard_target_is_text(window, cx) {
+                if app.global_shortcut_allowed(window, cx) {
                     app.seek_relative_ms(-5_000, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &CloseModal, window, cx| {
                 if !app.ime_is_composing(window, cx) {
-                    app.close_topmost_overlay(cx);
+                    app.close_topmost_overlay(window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &SubmitModal, window, cx| {
@@ -1051,5 +1729,162 @@ impl Render for XMusicApp {
         }
 
         root.child(components::overlays::render(self, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ListFocusMove, list_focus_move_for_key, list_focus_target, next_modal_focus_index,
+        queue_focus_blocked_by_lyrics, should_restore_queue_focus,
+    };
+    use gpui::Modifiers;
+    use x_music_core::TrackId;
+
+    #[test]
+    fn modal_focus_cycle_empty_list_has_no_target() {
+        assert_eq!(next_modal_focus_index(None, 0, false), None);
+        assert_eq!(next_modal_focus_index(Some(0), 0, true), None);
+    }
+
+    #[test]
+    fn modal_focus_cycle_enters_from_first_or_last() {
+        assert_eq!(next_modal_focus_index(None, 4, false), Some(0));
+        assert_eq!(next_modal_focus_index(None, 4, true), Some(3));
+        assert_eq!(next_modal_focus_index(Some(9), 4, false), Some(0));
+        assert_eq!(next_modal_focus_index(Some(9), 4, true), Some(3));
+    }
+
+    #[test]
+    fn modal_focus_cycle_wraps_at_both_ends() {
+        assert_eq!(next_modal_focus_index(Some(0), 4, false), Some(1));
+        assert_eq!(next_modal_focus_index(Some(3), 4, false), Some(0));
+        assert_eq!(next_modal_focus_index(Some(0), 4, true), Some(3));
+        assert_eq!(next_modal_focus_index(Some(3), 4, true), Some(2));
+    }
+
+    #[test]
+    fn modal_focus_cycle_handles_single_control_and_middle_steps() {
+        assert_eq!(next_modal_focus_index(Some(0), 1, false), Some(0));
+        assert_eq!(next_modal_focus_index(Some(0), 1, true), Some(0));
+        assert_eq!(next_modal_focus_index(Some(2), 5, false), Some(3));
+        assert_eq!(next_modal_focus_index(Some(2), 5, true), Some(1));
+    }
+
+    #[test]
+    fn list_focus_move_maps_navigation_keys_and_rejects_modifiers() {
+        let plain = Modifiers::default();
+        assert_eq!(list_focus_move_for_key("up", &plain), Some(ListFocusMove::Previous));
+        assert_eq!(list_focus_move_for_key("down", &plain), Some(ListFocusMove::Next));
+        assert_eq!(list_focus_move_for_key("home", &plain), Some(ListFocusMove::First));
+        assert_eq!(list_focus_move_for_key("end", &plain), Some(ListFocusMove::Last));
+        assert_eq!(list_focus_move_for_key("enter", &plain), None);
+        assert_eq!(list_focus_move_for_key("space", &plain), None);
+        assert_eq!(list_focus_move_for_key("tab", &plain), None);
+
+        let modified = [
+            Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+            Modifiers {
+                platform: true,
+                ..Modifiers::default()
+            },
+            Modifiers {
+                function: true,
+                ..Modifiers::default()
+            },
+        ];
+        for modifiers in modified {
+            assert_eq!(list_focus_move_for_key("down", &modifiers), None);
+            assert_eq!(list_focus_move_for_key("home", &modifiers), None);
+        }
+    }
+
+    #[test]
+    fn list_focus_target_handles_empty_and_single_item_lists() {
+        for movement in [
+            ListFocusMove::Previous,
+            ListFocusMove::Next,
+            ListFocusMove::First,
+            ListFocusMove::Last,
+        ] {
+            assert_eq!(list_focus_target(None, 0, movement), None);
+            assert_eq!(list_focus_target(Some(0), 0, movement), None);
+            assert_eq!(list_focus_target(Some(3), 0, movement), None);
+            assert_eq!(list_focus_target(None, 1, movement), Some(0));
+            assert_eq!(list_focus_target(Some(0), 1, movement), Some(0));
+            assert_eq!(list_focus_target(Some(4), 1, movement), Some(0));
+        }
+    }
+
+    #[test]
+    fn list_focus_target_wraps_and_clamps_out_of_range_positions() {
+        assert_eq!(list_focus_target(Some(0), 4, ListFocusMove::Next), Some(1));
+        assert_eq!(list_focus_target(Some(3), 4, ListFocusMove::Next), Some(0));
+        assert_eq!(list_focus_target(Some(0), 4, ListFocusMove::Previous), Some(3));
+        assert_eq!(list_focus_target(Some(3), 4, ListFocusMove::Previous), Some(2));
+        assert_eq!(list_focus_target(Some(2), 4, ListFocusMove::First), Some(0));
+        assert_eq!(list_focus_target(Some(0), 4, ListFocusMove::Last), Some(3));
+
+        assert_eq!(list_focus_target(None, 4, ListFocusMove::Next), Some(0));
+        assert_eq!(list_focus_target(None, 4, ListFocusMove::Previous), Some(3));
+        assert_eq!(list_focus_target(Some(9), 4, ListFocusMove::Next), Some(0));
+        assert_eq!(list_focus_target(Some(9), 4, ListFocusMove::Previous), Some(3));
+        assert_eq!(list_focus_target(Some(9), 4, ListFocusMove::First), Some(0));
+        assert_eq!(list_focus_target(Some(9), 4, ListFocusMove::Last), Some(3));
+    }
+
+    #[test]
+    fn list_focus_target_steps_through_duplicate_track_positions() {
+        let queue = [TrackId(7), TrackId(7), TrackId(7)];
+        assert_eq!(queue[0], queue[1]);
+        let mut position = Some(0);
+        let mut visited = Vec::new();
+        for _ in 0..queue.len() {
+            position = list_focus_target(position, queue.len(), ListFocusMove::Next);
+            visited.push(position.expect("duplicate rows stay reachable by position"));
+        }
+        assert_eq!(visited, vec![1, 2, 0]);
+        assert_eq!(list_focus_target(Some(0), queue.len(), ListFocusMove::Previous), Some(2));
+    }
+
+    #[test]
+    fn queue_focus_restore_requires_closed_surfaces_and_rendered_target() {
+        assert!(should_restore_queue_focus(false, false, false, true));
+        assert!(!should_restore_queue_focus(true, false, false, true));
+        assert!(!should_restore_queue_focus(false, true, false, true));
+        assert!(!should_restore_queue_focus(false, false, true, true));
+        assert!(!should_restore_queue_focus(false, false, false, false));
+        assert!(!should_restore_queue_focus(true, true, true, false));
+    }
+
+    #[test]
+    fn queue_focus_restore_ignores_inline_lyrics_and_blocks_compact_drawer() {
+        assert!(!queue_focus_blocked_by_lyrics(false, false));
+        assert!(!queue_focus_blocked_by_lyrics(false, true));
+        assert!(!queue_focus_blocked_by_lyrics(true, false));
+        assert!(queue_focus_blocked_by_lyrics(true, true));
+        assert!(should_restore_queue_focus(
+            false,
+            false,
+            queue_focus_blocked_by_lyrics(false, true),
+            true
+        ));
+        assert!(!should_restore_queue_focus(
+            false,
+            false,
+            queue_focus_blocked_by_lyrics(true, true),
+            true
+        ));
     }
 }
