@@ -189,7 +189,7 @@ pub fn render(
                         .text_size(px(if compact { 18.0 } else { 20.0 }))
                         .line_height(px(if compact { 24.0 } else { 26.0 }))
                         .font(theme.display_font(700.0))
-                        .text_color(if has_name { theme.text } else { theme.text_faint })
+                        .text_color(if has_name { theme.text } else { theme.text_tertiary })
                         .child(preview_title),
                 )
                 .child(
@@ -243,7 +243,7 @@ pub fn render(
                 .gap(px(5.0))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(if name_over_limit { theme.danger } else { theme.text_faint })
+                .text_color(if name_over_limit { theme.danger } else { theme.text_tertiary })
                 .child(name_counter_current)
                 .child(pages::meta_dot(&theme))
                 .child(name_counter_limit),
@@ -269,7 +269,7 @@ pub fn render(
                 .gap(px(5.0))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(if desc_over_limit { theme.danger } else { theme.text_faint })
+                .text_color(if desc_over_limit { theme.danger } else { theme.text_tertiary })
                 .child(desc_counter_current)
                 .child(pages::meta_dot(&theme))
                 .child(desc_counter_limit),
@@ -431,8 +431,8 @@ pub fn render(
             .py(px(10.0))
             .text_size(px(11.5))
             .line_height(px(17.0))
-            .text_color(theme.text_faint)
-            .child(icons::icon(icons::DISC, 16.0, theme.text_faint))
+            .text_color(theme.text_tertiary)
+            .child(icons::icon(icons::DISC, 16.0, theme.text_tertiary))
             .child(
                 div()
                     .flex_1()
@@ -554,7 +554,7 @@ pub fn render(
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.panel)
-                .child(icons::icon(icons::PLUS, 13.0, theme.text_faint))
+                .child(icons::icon(icons::PLUS, 13.0, theme.text_tertiary))
         };
         let row = div()
             .id(format!("create-candidate-{}", track_id.0))
@@ -675,7 +675,7 @@ pub fn render(
                             .flex_none()
                             .text_size(px(11.5))
                             .font(theme.mono_font(500.0))
-                            .text_color(theme.text_faint)
+                            .text_color(theme.text_tertiary)
                             .child(duration),
                     ),
             );
@@ -707,7 +707,7 @@ pub fn render(
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.panel)
-                    .child(icons::icon(icons::SEARCH, 18.0, theme.text_faint)),
+                    .child(icons::icon(icons::SEARCH, 18.0, theme.text_tertiary)),
             )
             .child(
                 div()
@@ -789,7 +789,7 @@ pub fn render(
                 .flex_none()
                 .text_size(px(11.5))
                 .line_height(px(17.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(tr(locale, MessageKey::CreateSelectedOrderHint)),
         )
         .child(

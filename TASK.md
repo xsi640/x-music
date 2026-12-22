@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-21（Asia/Shanghai）
 >
-> 当前状态：**已暂停新功能，交接文档已整理**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**96 个测试**），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败且本轮未重排。当前仍是演示数据 UI + 250ms 模拟播放，**本轮未启动 Windows GUI，未做人工键盘、IME、屏幕阅读器或持久化重启验收**；改动尚未 commit/push。
+> 当前状态：**已暂停新功能，交接文档已整理**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**98 个测试**），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败且本轮未重排。当前仍是演示数据 UI + 250ms 模拟播放，**本轮未启动 Windows GUI，未做人工键盘、IME、屏幕阅读器或持久化重启验收**；改动尚未 commit/push。
 
 ## 1. 当前任务目标
 
@@ -56,8 +56,8 @@
 - Workspace 分为 `x-music-app`（GPUI 界面）、`x-music-core`（领域/状态/演示数据/持久化快照）、`x-music-i18n`（双语与格式化）。
 - `main.rs` 使用 `gpui_platform::application().run`，注册 Sora 字体，默认窗口 1120×720、最小 960×640，透明自绘标题栏与 `app_owns_titlebar_drag: true`。
 - `responsive.rs` 三档断点：Compact `<1120`（64px 图标侧栏、286px 歌词 overlay 抽屉）、Medium `1120..1359`（196px 侧栏、272px inline 歌词栏）、Wide `>=1360`（224px 侧栏、306px inline 歌词栏）。
-- `responsive.rs` 已新增 `layout_for_size(width, height)`、`dense_height = height > 0 && height < 720`、`default_lyrics_open(breakpoint)`（仅 Wide 默认展开，Compact/Medium 默认收起）及单测；**组件尚未全面消费 `dense_height`**。
-- `theme.rs` 四主题令牌已接入；新增 `text_tertiary`，并补四主题 `text/text_muted/text_tertiary/warning` 在 bg/panel ≥4.5:1 的对比度单测；增强 Editorial Mono 表面/边框层级，并让 `accent_shadow()` 在 Editorial 回退到 `soft_shadow()`。**组件尚未全面从 `text_faint` 迁移到 `text_tertiary`**。
+- `responsive.rs` 已新增 `layout_for_size(width, height)`、`dense_height = height > 0 && height < 720`、`default_lyrics_open(breakpoint)`（仅 Wide 默认展开，Compact/Medium 默认收起）及单测；Discover、Playlist、track_table 已消费 `dense_height`，其余组件尚未全面消费。
+- `theme.rs` 四主题令牌已接入；新增 `text_tertiary`，并补四主题 `text/text_muted/text_tertiary/warning` 在 bg/panel ≥4.5:1 的对比度单测；增强 Editorial Mono 表面/边框层级，并让 `accent_shadow()` 在 Editorial 回退到 `soft_shadow()`。功能性 `text_faint` 已系统迁移到 `text_tertiary`，剩余少量装饰用途。
 - `app.rs` 建立 `XMusicApp` 单一状态容器：路由/前进后退、播放队列、250ms 模拟计时、收藏、主题/语言/地区、创建/加入歌单、队列抽屉、Toast、持久化生命周期、焦点/模态管理。
 
 ### 3.3 界面模块与产品闭环
@@ -83,7 +83,7 @@
 
 - `text_input.rs`：`tab_stop(true)`、`focus_and_select_all` 清 `marked_range`、UTF-8 字节偏移与 GPUI UTF-16 code-unit 双向转换、字素边界安全选区、IME 组合态保护、ARIA setter，新增 5 个单测。
 - `x-music-i18n`：集中 `MessageKey`、`tr`/`trf`、数量/日期/时长/12h/24h 格式化；本轮补 29 个双语无障碍/单位键与占位符测试；真实 12 小时制/AM-PM、24 小时制与媒体时长拆分已有单测。
-- 组件已清理大部分 `" · "`、`" ms"`、`bit`/`kHz` 硬编码拼接；已有可复用键 `CombinedPlaylistsTracks`、`CombinedArtistAlbum`、`CombinedQualitiesTracks`、`AudioQualityRate`、`SidebarPlaylistPlaying`。仍有少量硬编码组合待清理，见 §4。
+- 组件已清理用户可见的「 · 」「 ms」、`bit`/`kHz` 等硬编码拼接；已有可复用键 `CombinedPlaylistsTracks`、`CombinedArtistAlbum`、`CombinedQualitiesTracks`、`AudioQualityRate`、`SidebarPlaylistPlaying`。剩余组合拼接见 §4.1。
 
 ### 3.6 持久化（领域层 + 磁盘层 + App 接线）
 
@@ -103,12 +103,12 @@
 
 只读视觉审查的遗留问题已在源码中核对，关键项如下（审查临时文件不在仓库，勿依赖）：
 
-- [ ] `pages.rs`：`playlist_grid_columns` 仍按 `1000/700/400` 阈值分列，计划调整为更紧凑的 `800/560/380` 或等效方案；`playlist_card` 仍有常驻 pinned/liked 徽章、播放键绝对定位跨压封面、信息区 `min_h(132)` + `justify_between()`、封面未 clamp、缺 pressed/当前播放歌单态、curator/updated 仍用 `text_faint`。
-- [ ] `pages.rs::track_table`：`show_quality` 仍要求 `content_w >= 840`（计划约 560），行高 56/封面 40 未按 `dense_height` 调 48/36；`artist · album` 与 `render_local` 组合仍硬编码；序号仍 `text_faint`；`filter_pill` 未选中计数、`section_heading` meta 仍 `text_faint`。
-- [ ] `discover.rs`：尚未定义/消费 `dense_height`；Hero、操作按钮、meta/source/hi-res chip 尺寸未按 640 高收紧；section meta 仍 `text_faint`；音质 `{bit_depth}/{sample_rate}` 与歌单数量组合仍硬编码（可复用 `AudioQualityRate`、`CombinedPlaylistsTracks`）。
-- [ ] `playlist_page.rs`：尚未消费 `dense_height` 收紧 Hero/标题/padding/info gap/描述行数；Medium/Compact 封面尺寸关系仍待修正并抽纯函数测试；`state_chip`/`toggle_action` 固定尺寸。
-- [ ] `components/mod.rs`：旧横向 `playlist_card`（约 542 行起）已无调用方但未删除，产生 dead-code 警告并可能造成设计基线漂移；多处功能性 `text_faint`（约 294/357/422/441/459 行）未替换。
-- [ ] 其余组件仍有多处 `text_faint`（约 70 处，分布在 `app.rs`、`sidebar.rs`、`player_dock.rs`、`lyrics_panel.rs`、`search_page.rs`、`overlays.rs`、`settings.rs`、`create_playlist.rs`、`titlebar.rs` 等）；需逐项区分功能性文字（改 `text_tertiary`）与纯装饰图标/圆点/背景（可保留 faint）。
+- [x] `pages.rs`：`playlist_grid_columns` 阈值改为 `800/560/380` 并补单测；`playlist_card` 的 pinned/liked 改为内联小图标、播放键回到 footer 文档流、移除 `min_h(132)`/`justify_between()`、封面按卡片宽度 clamp、补 pressed/当前播放歌单态、curator/updated 迁移 `text_tertiary`。
+- [x] `pages.rs::track_table`：`show_quality` 阈值调整为 `560`，行高 56/48、封面 40/36 消费 `dense_height`；`artist · album` 与 `render_local` 改用 `CombinedArtistAlbum`/`CombinedQualitiesTracks`；序号、`filter_pill` 未选中计数、`section_heading` meta 迁移 `text_tertiary`。
+- [x] `discover.rs`：已定义并消费 `dense_height`；Hero 封面/标题/padding/gap、操作按钮、meta/source/hi-res chip 尺寸按矮窗收紧；section meta 迁移 `text_tertiary`；音质与歌单数量改用 `AudioQualityRate`、`CombinedPlaylistsTracks`。
+- [x] `playlist_page.rs`：已消费 `dense_height` 收紧 Hero/标题/padding/info gap/描述行数；封面尺寸抽为 `cover_size_for` 纯函数并补断点/密度单测；`state_chip`/`toggle_action` 支持紧凑尺寸。
+- [x] `components/mod.rs`：已删除无调用方的旧横向 `playlist_card`、`action_button`、`page_header`、`section_title`、`track_row` 及无用导入；功能性 `text_faint` 已迁移。
+- [x] 其余组件的功能性 `text_faint` 已迁移到 `text_tertiary`；保留的 `text_faint` 均为装饰图标/圆点/背景等非唯一信息用途。
 - [ ] 视觉/产品债务：Library 缺“所有歌单”集合路由/排序/筛选；Toast 固定成功样式，缺 `ToastKind`（success/info/warning/error）与失败重试；卡片/列表禁用态仅 opacity、嵌套交互与焦点策略待收敛；截断标题缺 Tooltip/完整名称入口；CJK/拉丁字体回退与等宽/tabular 数字策略未系统化。
 
 ### 4.2 验收与功能缺口
@@ -134,10 +134,10 @@
 | `crates/x-music-app/src/app.rs` | 状态/动作；持久化接线；FocusRegistry；模态陷阱/归还；队列 next-frame 焦点归还；列表导航 helper；音量拖动；内联新建 | 含在 65 个 app 测试内；GUI 未启动 |
 | `crates/x-music-app/src/a11y.rs`（新增） | 稳定 `FocusKey`、`FocusRegistry`、`is_activation_key` 与 3 单测 | 编译通过；AccessKit 未实测 |
 | `crates/x-music-app/src/storage.rs`（新增） | 磁盘加载/保存、坏文件隔离、原子写入、Windows 锁重试、自动保存、15 单测 | 编译测试通过；真实磁盘/重启未验收 |
-| `crates/x-music-app/src/responsive.rs` | 新增 `layout_for_size`/`dense_height`/`default_lyrics_open` 与单测 | 单测通过；组件尚未全面消费 |
-| `crates/x-music-app/src/theme.rs` | 新增 `text_tertiary`、对比度单测、Editorial 表面/阴影语义 | 单测通过；组件迁移未完成、视觉未验收 |
+| `crates/x-music-app/src/responsive.rs` | 新增 `layout_for_size`/`dense_height`/`default_lyrics_open` 与单测 | 单测通过；Discover/Playlist/track_table 已消费 dense，其余组件未全面消费 |
+| `crates/x-music-app/src/theme.rs` | 新增 `text_tertiary`、对比度单测、Editorial 表面/阴影语义 | 单测通过；功能性 faint 已迁移，视觉未验收 |
 | `crates/x-music-app/src/text_input.rs` | tab stop、UTF-8/UTF-16/字素安全、IME `marked_range`、ARIA、5 单测 | 编译测试通过；真实中文 IME 未验收 |
-| `crates/x-music-app/src/components/mod.rs` | `A11yState`/`AccessibleControl`、焦点环、共享组件迁移 | 编译测试通过；旧 `playlist_card` 与 faint 仍待清理 |
+| `crates/x-music-app/src/components/mod.rs` | `A11yState`/`AccessibleControl`、焦点环、共享组件迁移 | 编译测试通过；旧 `playlist_card` 等已清理 |
 | `crates/x-music-app/src/components/titlebar.rs` | 按钮语义/焦点/当前值/禁用，保留原生 `WindowControlArea` | 编译通过；实际按钮/拖动未验收 |
 | `crates/x-music-app/src/components/sidebar.rs` | 导航/新建/歌单焦点与语义、focus id 去重、滚动句柄 | 编译通过；Compact 可辨认性与视觉未验收 |
 | `crates/x-music-app/src/components/player_dock.rs` | 控制/滑块语义与键盘、独立 `volume_dragging`、滑块单测 | 编译测试通过；拖动/读屏未验收 |
@@ -167,10 +167,10 @@
 
 ## 7. 已知问题、错误和风险
 
-- **构建与工程状态**：当前 `cargo check --workspace`、`cargo test --workspace`（96 个测试）通过，`git diff --check` 通过；仍有 dead-code/unused 警告（如 `a11y.rs` 未接入的清理 API、`components/mod.rs` 未删除的旧横向 `playlist_card` 及旧 `action_button`/`page_header`/`section_title`/`track_row`、`covers.rs`/`icons.rs` 部分辅助、`text_input.rs` 部分 ARIA setter、`storage.rs::path`、`theme.rs::rgba_hex` 等）。`cargo fmt --all -- --check` 历史基线失败，本轮未全仓格式化。
+- **构建与工程状态**：当前 `cargo check --workspace`、`cargo test --workspace`（98 个测试：app 67、core 21、i18n 10）通过，`git diff --check` 通过；仍有 dead-code/unused 警告（如 `a11y.rs` 未接入的清理 API、`covers.rs`/`icons.rs` 部分辅助、`text_input.rs` 部分 ARIA setter、`storage.rs::path`、`theme.rs::rgba_hex` 等）。`cargo fmt --all -- --check` 历史基线失败，本轮未全仓格式化。
 - **仍是演示产品，不是可用播放器**：没有真实音频解码/输出、本地文件扫描/导入、音频标签与封面读取、歌词文件解析、真实队列驱动或在线 Provider；播放/进度/音量映射均为模拟数据。`reduce_motion` 与 `crossfade` 只持久化并标注 Coming Soon，没有真实动画降级或音频交叉淡化。
 - **没有任何当前代码的 GUI 实机验收**：本轮没有启动 `cargo run -p x-music-app`；四主题 × 双语 × 三断点、字体回退、高 DPI、hover/pressed/disabled、标题栏原生按钮与拖动、Compact 歌词抽屉、叠层/Toast、实际焦点环与滚动均可能存在问题。历史基线 `9fb51d8` 曾在 Windows 启动无 panic，但不能替代当前未提交代码的验收。
-- **视觉审查遗留尚未收完**：§4.1 列出的网格阈值、卡片徽章/绝对定位播放键/信息区高度、`track_table` 质量列阈值与 dense 行高、Discover/Playlist 的 640 高收紧、`text_faint` 到 `text_tertiary` 的系统迁移、音质/歌单数量硬编码组合、旧 `playlist_card` 清理仍未完成；Library 缺“所有歌单”集合路由；Toast 无 `ToastKind`/失败重试；禁用态主要靠 opacity；截断文案缺 Tooltip；CJK 回退与等宽/tabular 数字策略未系统化。
+- **视觉审查遗留尚未收完**：§4.1 的网格阈值/卡片/表格/dense/`text_tertiary` 迁移/硬编码组合/旧组件清理已实现并待实机视觉验收；Library 仍缺“所有歌单”集合路由；Toast 无 `ToastKind`/失败重试；禁用态主要靠 opacity；截断文案缺 Tooltip；CJK 回退与等宽/tabular 数字策略未系统化。
 - **键盘/IME/读屏仅静态与单测验证**：真实中文 IME 组合/候选/提交/取消、AccessKit 在 Windows 的输出、Tab 顺序、模态焦点陷阱与归还、队列 next-frame 焦点归还、Space 原始兜底优先级、滑块 Home/End/PageUp/PageDown 与拖动捕获均未人工验证。`FocusRegistry` 的 prune/remove 未接入；队列/候选是逐项 tab stop 而非 roving focus，缺 PageUp/PageDown；无曲目时播放条部分缓存控件可能仍可 Tab 到（激活为安全 no-op）；GPUI 0.3 无 live-region API，Toast/搜索计数无法自动播报。
 - **持久化未做真实端到端验收**：磁盘布局、跨进程重启恢复、坏 UTF-8/JSON 隔离、权限/只读 ACL、杀毒软件瞬时锁、快速退出 `flush`、异常退出遗留 `.tmp`、多进程竞争均未在 Windows 手测；没有启动期 `.tmp` 清理器；仅支持 schema v1，不迁移旧版本；`app.rs` 退出保存依赖 `on_app_quit` 实际触发。
 - **交互/功能缺口**：列表虚拟化、多选、右键菜单、拖放排序、批量操作未实现；无拖拽滚动与完整键盘列表交互；部分空态/错误态、Tooltip、当前播放态与禁用态仍待补齐；`main.rs` 的透明标题栏、`text_input.rs` 的 IME/UTF-16 选区、`app.rs` 的焦点/模态/持久化、播放器滑块属于高风险区，改动后需重点回归。
@@ -178,7 +178,7 @@
 
 ## 8. 下一步（按优先级）
 
-1. **先收尾视觉审查遗留项**（§4.1）：调整 `pages.rs` 歌单网格阈值/卡片徽章/播放键/信息区，`track_table` 质量列阈值与 `dense_height` 行高；让 `discover.rs`、`playlist_page.rs` 消费 `dense_height`；把功能性 `text_faint` 迁移到 `text_tertiary`；清理剩余硬编码组合文案并复用 i18n 键；删除未用旧 `playlist_card`（删除前确认无调用方）；每次改动后保持 `cargo check --workspace` 与 `cargo test --workspace` 通过。
+1. **视觉审查收尾项已实现，待实机验收**（§4.1）：`pages.rs` 歌单网格/卡片/表格、`discover.rs` 与 `playlist_page.rs` 的 `dense_height`、功能性 `text_faint` → `text_tertiary`、剩余硬编码组合文案、未用旧 `playlist_card` 等组件已清理并补单测；后续重点是 Windows GUI 实机验收与截图。
 2. **在 Windows 实机启动并做视觉验收**：`cargo run -p x-music-app`，覆盖 960×640、1120×720、≥1360 三档宽度与默认 1120×720，逐一切换四套主题与简体中文/English，检查首页/搜索/歌单/Library/Recent/Favorites/Local/Settings、滚动、hover/pressed/focus/disabled、标题栏原生按钮/拖动、歌词 inline/Compact 抽屉、播放条滑块、模态/Toast/内联新建；截图留档并修复发现的问题。
 3. **完成人工键盘、IME 与屏幕阅读器验收**：走通 Tab/Shift+Tab 顺序与模态陷阱/归还、Enter/Space、Esc、Ctrl+Enter、全局快捷键与 IME 守卫、中文 IME 组合/提交/取消、AccessKit 输出；根据实测决定是否接入 `FocusRegistry` prune、改 roving focus、补 PageUp/PageDown 与无曲目禁用策略。
 4. **持久化端到端验证与加固**：在 Windows 上验证跨进程恢复设置/歌单/收藏/队列、坏 UTF-8/JSON 隔离、只读权限/锁冲突、退出 `flush`、异常退出 `.tmp` 清理与损坏恢复；明确是否加入启动清理和旧版本迁移策略，保持不静默覆盖不兼容文件。
@@ -206,7 +206,7 @@
 - [ ] **各页面与弹层交互**：Discover/Search/Playlist/Library/Recent/Favorites/Local/Settings 的筛选、空态、错误态、分页/滚动、Toast、`Add to playlist` 内联新建、创建歌单校验/计数/候选选择/键盘滚动、叠层关闭顺序等未人工走查。
 - [ ] **播放条与歌词**：seek/volume 真实鼠标拖动（含移出控件释放、按钮保持）、键盘方向键/Page/Home/End、无曲目禁用策略、音量独立拖动状态、mute/like/shuffle/repeat/queue/lyrics 控件、歌词点击 seek/跟随滚动/翻译/footer 本地化均未实机验证；相关算法有单测但 UI 未启动。
 - [ ] **持久化真实磁盘行为**：`%APPDATA%\X-MUSIC\state.json`（及回退路径）加载/保存、1000ms 节流与失败重试、`on_app_quit` flush、跨进程重启恢复、坏 UTF-8/JSON 隔离备份、只读 ACL/锁冲突/杀毒延迟、异常退出 `.tmp`、多进程竞争均未在 Windows 实测；仅有单元测试与模拟锁行为。
-- [ ] **视觉审查遗留修复尚未实现**：§4.1 所有 `[ ]` 项（网格/卡片/表格/dense/faint/硬编码拼接/旧组件清理/ToastKind/Tooltip 等）均未完成，不应视为已交付。
+- [ ] **视觉审查遗留修复待实机验收**：§4.1 的网格/卡片/表格/dense/`text_tertiary` 迁移/硬编码组合/旧组件清理已实现且单测通过，但尚未 GUI 实机验收；剩余债务为 ToastKind/Tooltip/Toast 重试等，不应视为已交付。
 - [ ] **非功能性预留**：`reduce_motion`、`crossfade` 等 Coming Soon 设置项仅持久化并显示占位标记；列表虚拟化、多选、右键、拖放、批量操作、在线 Provider、真实音频与本地库均未实现。
 
 ## 11. 本次交接复核记录

@@ -135,7 +135,7 @@ pub fn render(
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .text_color(theme.text_faint)
+                        .text_color(theme.text_tertiary)
                         .child(tr(locale, MessageKey::DiscoverLyricsSource)),
                 ),
         )
@@ -246,7 +246,7 @@ pub fn render(
             div()
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(tr(locale, MessageKey::DiscoverLyricsSource)),
         )
         .child(
@@ -356,7 +356,7 @@ pub fn render(
                                     .text_color(if is_active {
                                         theme.accent
                                     } else {
-                                        theme.text_faint
+                                        theme.text_tertiary
                                     })
                                     .child(translation.clone()),
                             );
@@ -435,7 +435,7 @@ pub fn render(
             .overflow_hidden()
             .text_size(px(11.0))
             .font(theme.mono_font(500.0))
-            .text_color(theme.text_faint)
+            .text_color(theme.text_tertiary)
             .children(children)
     } else {
         div()
@@ -445,7 +445,7 @@ pub fn render(
             .min_w(px(0.0))
             .text_size(px(11.0))
             .font(theme.mono_font(500.0))
-            .text_color(theme.text_faint)
+            .text_color(theme.text_tertiary)
     };
     let body = body.child(
         div()
@@ -462,7 +462,7 @@ pub fn render(
                 div()
                     .truncate()
                     .text_size(px(11.0))
-                    .text_color(theme.text_faint)
+                    .text_color(theme.text_tertiary)
                     .child(tr(locale, MessageKey::DiscoverLyricsSource)),
             )
             .child(

@@ -152,7 +152,7 @@ pub fn render(
         .child(div().flex_none().child(icons::icon(
             icons::SEARCH,
             15.5,
-            theme.text_faint,
+            theme.text_tertiary,
         )))
         .child(
             div()
@@ -184,7 +184,7 @@ pub fn render(
                     A11yState::None,
                 )
                 .a11y_activate(cx, |app, window, cx| app.clear_search(window, cx))
-                .child(icons::icon(icons::CLOSE, 13.0, theme.text_faint)),
+                .child(icons::icon(icons::CLOSE, 13.0, theme.text_tertiary)),
         );
     }
 

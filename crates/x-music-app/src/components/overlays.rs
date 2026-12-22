@@ -213,7 +213,7 @@ fn queue_drawer(
                 .size(px(24.0))
                 .text_size(px(11.0))
                 .font(theme.mono_font(550.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(order)
         };
 
@@ -332,7 +332,7 @@ fn queue_drawer(
                                 .text_color(if hi_res {
                                     theme.accent
                                 } else {
-                                    theme.text_faint
+                                    theme.text_tertiary
                                 })
                                 .child(format_label),
                         )
@@ -341,7 +341,7 @@ fn queue_drawer(
                                 .text_size(px(11.0))
                                 .line_height(px(14.0))
                                 .font(theme.mono_font(500.0))
-                                .text_color(theme.text_faint)
+                                .text_color(theme.text_tertiary)
                                 .child(duration),
                         ),
                 ),
@@ -812,7 +812,7 @@ fn add_to_playlist_modal(
                             .text_size(px(11.0))
                             .line_height(px(14.0))
                             .font(theme.mono_font(500.0))
-                            .text_color(theme.text_faint)
+                            .text_color(theme.text_tertiary)
                             .child(duration_label.clone()),
                     ),
             )
@@ -861,7 +861,7 @@ fn add_to_playlist_modal(
                         .text_color(if show_name_error {
                             theme.danger
                         } else {
-                            theme.text_faint
+                            theme.text_tertiary
                         })
                         .child(
                             div()

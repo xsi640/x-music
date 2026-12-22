@@ -20,6 +20,7 @@ fn hero_action(
     label: impl Into<SharedString>,
     icon_data: &'static [u8],
     active: bool,
+    dense: bool,
     state: A11yState,
     theme: &Theme,
     app: &mut XMusicApp,
@@ -40,26 +41,26 @@ fn hero_action(
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(px(8.0))
-        .h(px(40.0))
-        .px(px(14.0))
+        .gap(px(if dense { 6.0 } else { 8.0 }))
+        .h(px(if dense { 34.0 } else { 40.0 }))
+        .px(px(if dense { 12.0 } else { 14.0 }))
         .rounded(px(radius))
         .border_1()
         .border_color(border)
         .bg(bg)
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(px(if dense { 12.0 } else { 12.5 }))
         .font(font)
         .text_color(color)
         .whitespace_nowrap()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
-        .child(icons::icon(icon_data, 15.0, color))
+        .child(icons::icon(icon_data, if dense { 14.0 } else { 15.0 }, color))
         .child(label.clone())
         .a11y(app, cx, key, Role::Button, label, state)
 }
 
-fn meta_chip(label: impl Into<SharedString>, mono: bool, theme: &Theme) -> Div {
+fn meta_chip(label: impl Into<SharedString>, mono: bool, dense: bool, theme: &Theme) -> Div {
     let font = if mono {
         theme.mono_font(500.0)
     } else {
@@ -70,8 +71,8 @@ fn meta_chip(label: impl Into<SharedString>, mono: bool, theme: &Theme) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .h(px(25.0))
-        .px(px(9.0))
+        .h(px(if dense { 22.0 } else { 25.0 }))
+        .px(px(if dense { 7.0 } else { 9.0 }))
         .rounded(px(theme.radius_sm))
         .border_1()
         .border_color(theme.border)
@@ -125,7 +126,7 @@ fn section_bar(
                 .pl(px(12.0))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(meta),
         );
     }
@@ -155,6 +156,7 @@ pub fn render(
     let locale = app.locale();
     let region = app.region();
     let metrics = app.metrics();
+    let dense = metrics.dense_height;
     let content_w = pages::content_width(app);
     let is_playing = app.is_playing();
     let lyrics_open = app.lyrics_open;
@@ -186,45 +188,50 @@ pub fn render(
 
     let hero: Option<Div> = current_track.as_ref().map(|track| {
         let stacked = content_w < 560.0;
+        let dense_scale = if dense { 0.82 } else { 1.0 };
         let cover_size = if stacked {
-            content_w.min(236.0).max(132.0)
+            content_w.min(236.0 * dense_scale).max(132.0 * dense_scale)
         } else if app.is_wide() {
             if inline_lyrics {
-                188.0
+                (188.0 * dense_scale).max(148.0)
             } else {
-                metrics.hero_cover.max(196.0)
+                (metrics.hero_cover.max(196.0) * dense_scale).max(168.0)
             }
         } else if app.is_medium() {
             if inline_lyrics {
-                148.0
+                (148.0 * dense_scale).max(120.0)
             } else {
-                metrics.hero_cover.max(168.0)
+                (metrics.hero_cover.max(168.0) * dense_scale).max(148.0)
             }
         } else {
-            metrics.hero_cover.max(164.0)
+            (metrics.hero_cover.max(164.0) * dense_scale).max(140.0)
         };
         let title_size = if stacked {
-            30.0
+            if dense { 28.0 } else { 30.0 }
         } else if content_w < 680.0 {
-            34.0
+            if dense { 32.0 } else { 34.0 }
         } else if content_w < 760.0 {
-            metrics.hero_title.min(40.0)
+            metrics.hero_title.min(if dense { 36.0 } else { 40.0 })
         } else {
-            metrics.hero_title.min(46.0)
+            metrics.hero_title.min(if dense { 38.0 } else { 46.0 })
         };
         let hero_padding = if stacked {
-            18.0
+            if dense { 14.0 } else { 18.0 }
         } else if content_w < 680.0 {
-            20.0
+            if dense { 16.0 } else { 20.0 }
         } else if app.is_wide() {
-            26.0
+            if dense { 18.0 } else { 26.0 }
+        } else if dense {
+            16.0
         } else {
             22.0
         };
         let hero_gap = if stacked {
-            18.0
+            if dense { 14.0 } else { 18.0 }
         } else if content_w < 680.0 {
-            20.0
+            if dense { 14.0 } else { 20.0 }
+        } else if dense {
+            16.0
         } else {
             26.0
         };
@@ -271,7 +278,7 @@ pub fn render(
             let hover_bg = theme.panel_hover;
             let hover_border = theme.border_strong;
             let hover_text = theme.text;
-            let chip_icon = theme.text_faint;
+            let chip_icon = theme.text_tertiary;
             let radius_sm = theme.radius_sm;
             eyebrow = eyebrow.child(
                 div()
@@ -280,9 +287,9 @@ pub fn render(
                     .flex_none()
                     .items_center()
                     .gap(px(5.0))
-                    .h(px(25.0))
+                    .h(px(if dense { 22.0 } else { 25.0 }))
                     .max_w(px(source_chip_max))
-                    .px(px(8.0))
+                    .px(px(if dense { 7.0 } else { 8.0 }))
                     .rounded(px(radius_sm))
                     .border_1()
                     .border_color(theme.border)
@@ -349,15 +356,21 @@ pub fn render(
             .items_center()
             .flex_wrap()
             .gap(px(6.0))
-            .child(meta_chip(track.format.label(), true, &theme))
-            .child(meta_chip(app.format_time(track.duration_ms), true, &theme))
+            .child(meta_chip(track.format.label(), true, dense, &theme))
+            .child(meta_chip(
+                app.format_time(track.duration_ms),
+                true,
+                dense,
+                &theme,
+            ))
             .child(meta_chip(
                 format_number(region, u64::from(track.year)),
                 true,
+                dense,
                 &theme,
             ));
         if !track.genre.trim().is_empty() {
-            meta = meta.child(meta_chip(track.genre.clone(), false, &theme));
+            meta = meta.child(meta_chip(track.genre.clone(), false, dense, &theme));
         }
         if XMusicApp::is_hi_res(track) {
             let mut hi_res = div()
@@ -365,8 +378,8 @@ pub fn render(
                 .flex_none()
                 .items_center()
                 .gap(px(5.0))
-                .h(px(25.0))
-                .px(px(9.0))
+                .h(px(if dense { 22.0 } else { 25.0 }))
+                .px(px(if dense { 7.0 } else { 9.0 }))
                 .rounded(px(theme.radius_sm))
                 .border_1()
                 .border_color(theme.accent_border)
@@ -380,12 +393,18 @@ pub fn render(
             if let (Some(bit_depth), Some(sample_rate)) =
                 (track.bit_depth, track.sample_rate_khz)
             {
+                let depth = bit_depth.to_string();
+                let rate = sample_rate.to_string();
                 hi_res = hi_res.child(
                     div()
                         .text_size(px(11.0))
                         .font(theme.mono_font(600.0))
                         .text_color(theme.accent)
-                        .child(format!("{bit_depth}/{sample_rate}")),
+                        .child(trf(
+                            locale,
+                            MessageKey::AudioQualityRate,
+                            &[("depth", depth.as_str()), ("rate", rate.as_str())],
+                        )),
                 );
             }
             meta = meta.child(hi_res);
@@ -420,11 +439,12 @@ pub fn render(
             .flex_wrap()
             .gap(px(8.0))
             .child(
-                pages::primary_button(
+                pages::primary_button_with_height(
                     "discover-hero-play",
                     play_label,
                     Some(play_icon),
                     &theme,
+                    if dense { 34.0 } else { 40.0 },
                 )
                 .a11y(
                     app,
@@ -443,6 +463,7 @@ pub fn render(
                     like_label,
                     like_icon,
                     liked,
+                    dense,
                     A11yState::Toggled(liked),
                     &theme,
                     app,
@@ -457,6 +478,7 @@ pub fn render(
                     tr(locale, MessageKey::DiscoverAddToPlaylist),
                     icons::PLUS,
                     false,
+                    dense,
                     A11yState::None,
                     &theme,
                     app,
@@ -473,6 +495,7 @@ pub fn render(
                     tr(locale, MessageKey::DiscoverLyrics),
                     icons::MIC,
                     lyrics_open,
+                    dense,
                     A11yState::Toggled(lyrics_open),
                     &theme,
                     app,
@@ -489,7 +512,7 @@ pub fn render(
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(if dense { 8.0 } else { 10.0 }))
             .child(eyebrow)
             .child(
                 div()
@@ -504,7 +527,7 @@ pub fn render(
             )
             .child(credit)
             .child(meta)
-            .child(div().h(px(2.0)))
+            .child(div().h(px(if dense { 0.0 } else { 2.0 })))
             .child(actions);
 
         let cover_frame = div()
@@ -567,11 +590,18 @@ pub fn render(
             )
     });
 
-    let playlist_meta = Some(format!(
-        "{} · {}",
-        format_playlist_count(locale, playlists.len()),
-        format_track_count(locale, total_tracks)
-    ));
+    let playlist_meta = {
+        let playlists_label = format_playlist_count(locale, playlists.len());
+        let tracks_label = format_track_count(locale, total_tracks);
+        Some(trf(
+            locale,
+            MessageKey::CombinedPlaylistsTracks,
+            &[
+                ("playlists", playlists_label.as_str()),
+                ("tracks", tracks_label.as_str()),
+            ],
+        ))
+    };
     let playlist_action = pages::quiet_button(
         "discover-new-playlist",
         tr(locale, MessageKey::SidebarCreatePlaylist),
@@ -594,7 +624,7 @@ pub fn render(
         let mut section = div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(if dense { 10.0 } else { 12.0 }))
             .child(section_bar(
                 &theme,
                 tr(locale, MessageKey::SidebarPlaylists).to_owned(),
@@ -727,10 +757,10 @@ pub fn render(
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(24.0))
+        .gap(px(if dense { 16.0 } else { 24.0 }))
         .px(px(metrics.horizontal_padding))
-        .pt(px(24.0))
-        .pb(px(38.0));
+        .pt(px(if dense { 18.0 } else { 24.0 }))
+        .pb(px(if dense { 28.0 } else { 38.0 }));
     if let Some(hero) = hero {
         root = root.child(hero);
     }

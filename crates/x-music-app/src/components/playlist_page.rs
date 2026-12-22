@@ -9,12 +9,14 @@ use crate::{
     app::XMusicApp,
     components::{AccessibleControl, A11yState, pages},
     icons,
+    responsive::Breakpoint,
     theme::Theme,
 };
 
 fn state_chip(
     label: impl Into<SharedString>,
     icon_data: &'static [u8],
+    dense: bool,
     theme: &Theme,
 ) -> Div {
     div()
@@ -22,8 +24,8 @@ fn state_chip(
         .flex_none()
         .items_center()
         .gap(px(5.0))
-        .h(px(24.0))
-        .px(px(8.0))
+        .h(px(if dense { 22.0 } else { 24.0 }))
+        .px(px(if dense { 7.0 } else { 8.0 }))
         .rounded(px(theme.radius_sm))
         .border_1()
         .border_color(theme.border)
@@ -43,6 +45,7 @@ fn toggle_action(
     aria_label: impl Into<SharedString>,
     icon_data: &'static [u8],
     active: bool,
+    dense: bool,
     theme: &Theme,
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
@@ -79,23 +82,54 @@ fn toggle_action(
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(px(8.0))
-        .h(px(40.0))
-        .px(px(15.0))
+        .gap(px(if dense { 6.0 } else { 8.0 }))
+        .h(px(if dense { 34.0 } else { 40.0 }))
+        .px(px(if dense { 12.0 } else { 15.0 }))
         .rounded(px(radius))
         .border_1()
         .border_color(border)
         .bg(bg)
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(px(if dense { 12.0 } else { 12.5 }))
         .font(font)
         .text_color(color)
         .whitespace_nowrap()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
         .active(move |style| style.bg(active_bg))
-        .child(icons::icon(icon_data, 15.0, color))
+        .child(icons::icon(icon_data, if dense { 14.0 } else { 15.0 }, color))
         .child(label.clone())
         .a11y(app, cx, key, Role::Button, aria_label, A11yState::Toggled(active))
+}
+
+fn cover_size_for(
+    breakpoint: Breakpoint,
+    inline_lyrics: bool,
+    content_w: f32,
+    dense: bool,
+) -> f32 {
+    let scale = if dense { 0.82 } else { 1.0 };
+    let base: f32 = if content_w < 460.0 {
+        156.0
+    } else {
+        match breakpoint {
+            Breakpoint::Wide => {
+                if inline_lyrics {
+                    188.0
+                } else {
+                    216.0
+                }
+            }
+            Breakpoint::Medium => {
+                if inline_lyrics {
+                    156.0
+                } else {
+                    184.0
+                }
+            }
+            Breakpoint::Compact => 176.0,
+        }
+    };
+    (base * scale).max(if dense { 128.0 } else { 156.0 })
 }
 
 /// Playlist detail page for the selected curated or user-created playlist.
@@ -107,6 +141,7 @@ pub fn render(
     let theme = app.theme().clone();
     let locale = app.locale();
     let metrics = app.metrics();
+    let dense = metrics.dense_height;
     let content_w = pages::content_width(app);
     let playlist = app
         .state
@@ -117,11 +152,12 @@ pub fn render(
 
     let Some(playlist) = playlist else {
         let can_back = app.can_go_back();
-        let discover_cta = pages::primary_button(
+        let discover_cta = pages::primary_button_with_height(
             "playlist-missing-discover",
             tr(locale, MessageKey::NavDiscover),
             Some(icons::COMPASS),
             &theme,
+            if dense { 34.0 } else { 40.0 },
         )
         .a11y(
             app,
@@ -163,10 +199,10 @@ pub fn render(
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(18.0))
+            .gap(px(if dense { 14.0 } else { 18.0 }))
             .px(px(metrics.horizontal_padding))
-            .pt(px(24.0))
-            .pb(px(38.0))
+            .pt(px(if dense { 18.0 } else { 24.0 }))
+            .pb(px(if dense { 28.0 } else { 38.0 }))
             .child(
                 pages::empty_panel(
                     &theme,
@@ -229,31 +265,27 @@ pub fn render(
         )
     };
 
-    let cover_size = if content_w < 460.0 {
-        156.0
-    } else if app.is_wide() {
-        if inline_lyrics { 188.0 } else { 216.0 }
-    } else if app.is_medium() {
-        if inline_lyrics { 156.0 } else { 184.0 }
-    } else {
-        176.0
-    };
+    let cover_size = cover_size_for(metrics.breakpoint, inline_lyrics, content_w, dense);
     let stacked = content_w < 460.0;
     let title_size = if stacked {
-        metrics.hero_title.min(32.0)
+        metrics.hero_title.min(if dense { 28.0 } else { 32.0 })
     } else if content_w < 680.0 {
-        metrics.hero_title.min(36.0)
+        metrics.hero_title.min(if dense { 32.0 } else { 36.0 })
     } else if app.is_wide() && inline_lyrics {
-        metrics.hero_title.min(44.0)
+        metrics.hero_title.min(if dense { 38.0 } else { 44.0 })
+    } else if dense {
+        metrics.hero_title.min(42.0)
     } else {
         metrics.hero_title
     };
     let hero_padding = if stacked {
-        18.0
+        if dense { 14.0 } else { 18.0 }
     } else if content_w < 680.0 {
-        20.0
+        if dense { 16.0 } else { 20.0 }
     } else if app.is_wide() {
-        26.0
+        if dense { 18.0 } else { 26.0 }
+    } else if dense {
+        16.0
     } else {
         22.0
     };
@@ -282,6 +314,7 @@ pub fn render(
         eyebrow_row = eyebrow_row.child(state_chip(
             tr(locale, MessageKey::PlaylistPinned),
             icons::STAR,
+            dense,
             &theme,
         ));
     }
@@ -289,6 +322,7 @@ pub fn render(
         eyebrow_row = eyebrow_row.child(state_chip(
             tr(locale, MessageKey::PlaylistSaved),
             icons::HEART_FILLED,
+            dense,
             &theme,
         ));
     }
@@ -298,7 +332,7 @@ pub fn render(
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(11.0))
+        .gap(px(if dense { 8.0 } else { 11.0 }))
         .child(eyebrow_row)
         .child(
             div()
@@ -312,9 +346,9 @@ pub fn render(
         .child(
             div()
                 .max_w(px(620.0))
-                .line_clamp(3)
+                .line_clamp(if dense { 2 } else { 3 })
                 .text_size(px(13.0))
-                .line_height(px(20.0))
+                .line_height(px(if dense { 18.0 } else { 20.0 }))
                 .text_color(theme.text_muted)
                 .child(description),
         )
@@ -417,11 +451,12 @@ pub fn render(
         let play_id = playlist_id.clone();
         actions = actions
             .child(
-                pages::primary_button(
+                pages::primary_button_with_height(
                     "playlist-primary-play",
                     play_label,
                     Some(play_icon),
                     &theme,
+                    if dense { 34.0 } else { 40.0 },
                 )
                 .a11y(
                     app,
@@ -447,6 +482,7 @@ pub fn render(
                     tr(locale, MessageKey::PlayerShuffle),
                     icons::SHUFFLE,
                     shuffle_on,
+                    dense,
                     &theme,
                     app,
                     cx,
@@ -476,6 +512,7 @@ pub fn render(
                 icons::HEART
             },
             liked,
+            dense,
             &theme,
             app,
             cx,
@@ -535,7 +572,13 @@ pub fn render(
                 .flex()
                 .when(stacked, |el| el.flex_col().items_start())
                 .when(!stacked, |el| el.flex_row().items_start())
-                .gap(px(if stacked { 18.0 } else { 22.0 }))
+                .gap(px(if stacked {
+                    if dense { 14.0 } else { 18.0 }
+                } else if dense {
+                    18.0
+                } else {
+                    22.0
+                }))
                 .p(px(hero_padding))
                 .child(cover_wrap)
                 .child(info),
@@ -546,10 +589,10 @@ pub fn render(
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap(px(if dense { 14.0 } else { 18.0 }))
         .px(px(metrics.horizontal_padding))
-        .pt(px(22.0))
-        .pb(px(38.0));
+        .pt(px(if dense { 18.0 } else { 22.0 }))
+        .pb(px(if dense { 28.0 } else { 38.0 }));
     if can_back {
         root = root.child(
             div().flex().items_center().child(
@@ -648,4 +691,34 @@ pub fn render(
 
     let _ = window;
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover_size_for;
+    use crate::responsive::Breakpoint;
+
+    #[test]
+    fn cover_size_scales_with_breakpoint_and_density() {
+        assert!(
+            cover_size_for(Breakpoint::Compact, false, 900.0, false)
+                < cover_size_for(Breakpoint::Medium, false, 900.0, false)
+        );
+        assert!(
+            cover_size_for(Breakpoint::Medium, true, 900.0, false)
+                <= cover_size_for(Breakpoint::Medium, false, 900.0, false)
+        );
+        assert!(
+            cover_size_for(Breakpoint::Wide, false, 900.0, false)
+                >= cover_size_for(Breakpoint::Medium, false, 900.0, false)
+        );
+        assert!(
+            cover_size_for(Breakpoint::Wide, false, 900.0, true)
+                <= cover_size_for(Breakpoint::Wide, false, 900.0, false)
+        );
+        assert!(
+            cover_size_for(Breakpoint::Wide, false, 400.0, false)
+                < cover_size_for(Breakpoint::Wide, false, 900.0, false)
+        );
+    }
 }

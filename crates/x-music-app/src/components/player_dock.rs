@@ -266,7 +266,7 @@ pub fn render(
         let track_title = track.title.clone();
         let liked = track.liked;
         let title_color = if is_playing { theme.text } else { theme.text_muted };
-        let like_color = if liked { theme.accent } else { theme.text_faint };
+        let like_color = if liked { theme.accent } else { theme.text_tertiary };
         let like_aria = if liked {
             trf(
                 locale,
@@ -482,7 +482,7 @@ pub fn render(
                 div()
                     .truncate()
                     .text_size(px(11.0))
-                    .text_color(theme.text_faint)
+                    .text_color(theme.text_tertiary)
                     .child(repeat_label),
             );
     }
@@ -647,7 +647,7 @@ pub fn render(
                 .w(px(geometry.time_width))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(elapsed),
         )
         .child(seek_slider)
@@ -659,7 +659,7 @@ pub fn render(
                 .justify_end()
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(total),
         );
 

@@ -26,8 +26,8 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 
 **交接基线（2026-12-21，HEAD `9fb51d8` + 本轮未提交改动）：**
 
-- `cargo check --workspace`、`cargo test --workspace` 全绿（**96 个测试**：`x-music-app` 65、`x-music-core` 21、`x-music-i18n` 10），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt，本轮未全仓重排）。残余警告为 dead-code/unused，不影响构建。
-- 已完成：持久化领域层（schema v1 `PersistedState`/恢复清洗）与磁盘层（`storage.rs`：坏文件隔离、原子写入、Windows 锁重试、节流自动保存、退出 flush）并接入 `app.rs`；B1–B4b 无障碍/键盘（稳定 `FocusKey`/`FocusRegistry`、`AccessibleControl`、模态焦点陷阱与归还、滑块键盘/音量拖动、Space 原始兜底）；队列关闭 next-frame 焦点归还、队列/创建歌单候选方向键/Home/End 与 `scroll_to_item`、共享列表焦点 helper；`TextInput` UTF-16/IME 安全修复；真实 12/24 小时与媒体时长拆分；i18n 新键/空态清理；内联新建并加入歌单；视觉审查基线部分落地（`responsive.rs` `dense_height`/`default_lyrics_open`、`theme.rs` `text_tertiary`/对比度单测/Editorial 阴影调整）。细节与剩余视觉项见 `TASK.md`。
+- `cargo check --workspace`、`cargo test --workspace` 全绿（**98 个测试**：`x-music-app` 67、`x-music-core` 21、`x-music-i18n` 10），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt，本轮未全仓重排）。残余警告为 dead-code/unused，不影响构建。
+- 已完成：持久化领域层（schema v1 `PersistedState`/恢复清洗）与磁盘层（`storage.rs`：坏文件隔离、原子写入、Windows 锁重试、节流自动保存、退出 flush）并接入 `app.rs`；B1–B4b 无障碍/键盘（稳定 `FocusKey`/`FocusRegistry`、`AccessibleControl`、模态焦点陷阱与归还、滑块键盘/音量拖动、Space 原始兜底）；队列关闭 next-frame 焦点归还、队列/创建歌单候选方向键/Home/End 与 `scroll_to_item`、共享列表焦点 helper；`TextInput` UTF-16/IME 安全修复；真实 12/24 小时与媒体时长拆分；i18n 新键/空态清理；内联新建并加入歌单；视觉审查基线部分落地（`responsive.rs` `dense_height`/`default_lyrics_open`、`theme.rs` `text_tertiary`/对比度单测/Editorial 阴影调整；Discover/Playlist/track_table 消费 `dense_height`，功能性 `text_faint` 迁移、歌单网格/卡片/详情布局、i18n 组合拼接与旧共享组件清理已完成）。细节与剩余视觉项见 `TASK.md`。
 - 当前仍是 **演示数据 UI + 250ms 模拟播放**：`AppState::demo()` 提供 10 首演示曲目、6 个演示歌单；**没有真实音频解码/输出、本地文件扫描、标签/封面读取、歌词文件解析、在线搜索或流媒体**。持久化已有代码与单测，但跨进程重启、权限/锁冲突等未在 Windows 实测。
 - **本轮未启动 `cargo run -p x-music-app`，没有 GUI/截图级视觉验收，也没有人工键盘、IME 或屏幕阅读器验收**：四主题 × 双语 × 三断点、字体回退、高 DPI、拖动/滚动/快捷键实际行为均未人工确认。历史基线 `9fb51d8` 曾在 Windows 启动无 panic，但不能替代当前未提交代码的验收。
 - 用户已要求暂停开发并整理交接；当前改动尚未提交，除非用户明确要求，不要 commit/push。新机器续作前需用户确认后提交并纳入三个新增源码模块（或完整复制工作区），不要把未提交工作区当作已在远端。
@@ -69,7 +69,7 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
   - `Medium`（`1120..1360`）：196px 侧栏，272px inline 歌词栏。
   - `Wide`（`>= 1360`）：224px 侧栏，306px inline 歌词栏。
 - 所有颜色、边框、背景材质、圆角、阴影、强调色必须取自 `Theme` 令牌（如 `theme.bg`、`theme.panel`、`theme.text_muted`、`theme.accent`、`theme.shadow_color`）。组件内禁止散落十六进制颜色或绕过主题的固定黑白值。
-- `theme.rs` 已新增 `text_tertiary` 并通过四主题背景/面板 ≥4.5:1 对比度单测；功能辅助文字应使用 `text_tertiary` 或更强令牌，`text_faint` 仅用于装饰/禁用。组件迁移尚未覆盖全部页面，遗留项见 `TASK.md`。
+- `theme.rs` 已新增 `text_tertiary` 并通过四主题背景/面板 ≥4.5:1 对比度单测；功能辅助文字应使用 `text_tertiary` 或更强令牌，`text_faint` 仅用于装饰/禁用。功能性 `text_faint` 已迁移完成，剩余少量装饰用途，视觉验收待实机确认。
 - 四套主题共享同一交互语义，但视觉语义各自成立：`Editorial Mono` 是浅纸白主题，必须使用浅色表面、边框、hover 与阴影策略，不能照搬暗色玻璃或固定黑阴影。主题切换即时生效，且不得重建业务状态、丢失输入/焦点/队列。
 - 排版底线：核心正文不小于 12px，功能性辅助文字不小于 11px；小于 11px 只允许装饰性编号或键帽，且不能承载唯一信息。时间、时长、计数、进度等使用等宽/tabular 数字，避免数字变化时抖动。
 - 拉丁与 CJK 使用各自正确的字体角色/行高；不要给 CJK 或按钮加负字距，不要用简体中文字体替代其他文字系统。Sora 由 `main.rs` 打包注册；完整字体回退、断行与混排规则见 `docs/internationalization.md`。当前 CJK 打包字体/回退尚未经过真实验收，不能当作已完成。
@@ -122,8 +122,8 @@ cargo run -p x-music-app
 ```
 
 - 验证顺序：先针对改动 crate/单测，再整个 workspace；任何 worker 的局部检查结果都要由主 Agent 检查 diff 并复跑全量 `cargo check --workspace` 后采信。
-- 当前基线（2026-12-21）：`cargo check --workspace`、`cargo test --workspace` 全绿，测试为 `x-music-app` 65 个、`x-music-core` 21 个、`x-music-i18n` 10 个（共 96 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化，本轮未做全仓重排）。
-- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、键盘/IME/屏幕阅读器状态。**当前未提交代码尚未启动 GUI 验收**（历史基线 `9fb51d8` 曾启动无 panic）。
+- 当前基线（2026-12-22）：`cargo check --workspace`、`cargo test --workspace` 全绿，测试为 `x-music-app` 67 个、`x-music-core` 21 个、`x-music-i18n` 10 个（共 98 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化，本轮未做全仓重排）。
+- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、键盘/IME/屏幕阅读器状态。**当前最新提交 `ef62a7c` 与本轮视觉收尾改动均未启动 GUI 验收**（历史基线 `9fb51d8` 曾启动无 panic）。
 - 不要编造验证结果；若因编译阻塞或环境限制没运行某项验证，明确写出“未验证”。
 
 ## 10. Git 与交接工作流
@@ -131,6 +131,6 @@ cargo run -p x-music-app
 - 当前分支 `main`，跟踪 `origin/main`。最近提交：`9fb51d8 feat: fix app build and polish playback, lyrics and i18n`、`dfe5bd0 docs: expand README and add agent guide`、`89e774c chore: checkpoint Rust GPUI skeleton and handoff`、`b834d88 design: add five music player UI concept studies`。
 - 当前工作区有未提交改动（含新增 `a11y.rs`、`storage.rs`、`persistence.rs`），是这些改动的唯一完整副本；切换机器继续前需用户明确要求后提交推送，提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
 - `TASK.md` 是权威交接文档；恢复或暂停工作时先核对它与实际 `git status` / `git diff` / 编译结果是否一致。
-- 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先完成剩余视觉审查修复（组件消费 `dense_height`/`text_tertiary`、歌单网格/卡片/详情布局、i18n 拼接与未用旧卡清理）→ 在 Windows 实机启动并截图验收四主题/双语/三断点与键盘/IME/焦点 → 持久化重启/权限/异常退出实测 → 真实音频、本地库、播放引擎 → 在线 Provider；`cargo fmt` 全仓整理仅在用户同意后做。
+- 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先在 Windows 实机启动并截图验收四主题/双语/三断点与键盘/IME/焦点（视觉审查收尾代码已落地但未验收）→ 持久化重启/权限/异常退出实测 → 真实音频、本地库、播放引擎 → 在线 Provider；`cargo fmt` 全仓整理仅在用户同意后做。
 - 暂停交接时不要改业务代码；更新 `TASK.md` 记录目标、已完成/未完成、主要文件、技术决策、已知问题、验证状态、下一步与未验证清单，最后检查 `git status` / `git diff`。
 - 多 Agent 协作时明确文件写集，避免多个 worker 同时改共享文件（`app.rs`、`components/mod.rs`、`pages.rs` 等）；主 Agent 负责集成与最终验证。此前 Orca worker 均已停止，不要自动恢复，除非用户明确要求。

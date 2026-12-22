@@ -75,7 +75,7 @@ fn segmented_pill(
     let count_color = if selected {
         theme.accent
     } else {
-        theme.text_faint
+        theme.text_tertiary
     };
     let hover_bg = if selected {
         theme.accent_soft
@@ -236,7 +236,7 @@ fn section_header(
                     div()
                         .text_size(px(11.0))
                         .font(theme.mono_font(500.0))
-                        .text_color(theme.text_faint)
+                        .text_color(theme.text_tertiary)
                         .child(meta),
                 ),
         );
@@ -340,9 +340,9 @@ fn filter_tray(
             .px(px(4.0))
             .text_size(px(11.0))
             .font(theme.ui_font(520.0))
-            .text_color(theme.text_faint)
+            .text_color(theme.text_tertiary)
             .whitespace_nowrap()
-            .child(icons::icon(icons::SLIDERS, 12.0, theme.text_faint))
+            .child(icons::icon(icons::SLIDERS, 12.0, theme.text_tertiary))
             .child(tr(locale, MessageKey::SearchSortRelevance)),
     );
     if let Some(label) = result_badge {

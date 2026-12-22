@@ -238,6 +238,19 @@ pub(crate) fn primary_button(
     icon_data: Option<&'static [u8]>,
     theme: &Theme,
 ) -> Stateful<Div> {
+    primary_button_with_height(id, label, icon_data, theme, 40.0)
+}
+
+pub(crate) fn primary_button_with_height(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon_data: Option<&'static [u8]>,
+    theme: &Theme,
+    height: f32,
+) -> Stateful<Div> {
+    let compact = height < 38.0;
+    let horizontal_padding = if compact { 12.0 } else { 17.0 };
+    let icon_size = if compact { 14.0 } else { 15.0 };
     let hover_bg = theme.accent_2;
     let active_bg = theme.accent;
     let ink = theme.accent_ink;
@@ -252,8 +265,8 @@ pub(crate) fn primary_button(
         .items_center()
         .justify_center()
         .gap(px(8.0))
-        .h(px(40.0))
-        .px(px(17.0))
+        .h(px(height))
+        .px(px(horizontal_padding))
         .rounded(px(radius))
         .border_1()
         .border_color(border)
@@ -267,7 +280,7 @@ pub(crate) fn primary_button(
         .hover(move |style| style.bg(hover_bg))
         .active(move |style| style.bg(active_bg));
     if let Some(icon_data) = icon_data {
-        button = button.child(icons::icon(icon_data, 15.0, ink));
+        button = button.child(icons::icon(icon_data, icon_size, ink));
     }
     button.child(label.into())
 }
@@ -409,7 +422,7 @@ pub(crate) fn filter_pill(
         theme.border
     };
     let color = if selected { theme.accent } else { theme.text_muted };
-    let count_color = if selected { theme.accent } else { theme.text_faint };
+    let count_color = if selected { theme.accent } else { theme.text_tertiary };
     let radius = theme.radius_md;
     let font = theme.ui_font(600.0);
     let mono = theme.mono_font(500.0);
@@ -546,7 +559,7 @@ pub(crate) fn section_heading(
             div()
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(meta),
         );
     }
@@ -608,11 +621,11 @@ pub(crate) fn empty_panel(
 }
 
 pub(crate) fn playlist_grid_columns(content_w: f32) -> usize {
-    if content_w >= 1000.0 {
+    if content_w >= 800.0 {
         4
-    } else if content_w >= 700.0 {
+    } else if content_w >= 560.0 {
         3
-    } else if content_w >= 400.0 {
+    } else if content_w >= 380.0 {
         2
     } else {
         1
@@ -660,7 +673,8 @@ pub(crate) fn playlist_card(
         MessageKey::A11yPlayPlaylist,
         &[("name", playlist.name.as_str())],
     );
-    let cover_size = (card_w - 20.0).max(120.0);
+    let cover_size = (card_w - 20.0).clamp(96.0, 260.0);
+    let is_current = app.state.playback.context_playlist.as_ref() == Some(&playlist.id);
     let hover_bg = theme.panel_hover;
     let hover_border = theme.border_strong;
     let play_hover = theme.accent_2;
@@ -685,48 +699,7 @@ pub(crate) fn playlist_card(
         }
     };
 
-    let mut overlay_badges = div()
-        .absolute()
-        .left(px(8.0))
-        .top(px(8.0))
-        .flex()
-        .items_center()
-        .gap(px(6.0));
-    if pinned {
-        overlay_badges = overlay_badges.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .h(px(25.0))
-                .px(px(8.0))
-                .rounded(px(theme.radius_sm))
-                .border_1()
-                .border_color(theme.border_strong)
-                .bg(theme.panel_solid)
-                .text_size(px(11.0))
-                .font(theme.ui_font(600.0))
-                .text_color(theme.text)
-                .child(icons::icon(icons::STAR, 11.0, theme.accent))
-                .child(tr(locale, MessageKey::PlaylistPinned)),
-        );
-    }
-    if liked {
-        overlay_badges = overlay_badges.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(25.0))
-                .rounded(px(theme.radius_sm))
-                .border_1()
-                .border_color(theme.border_strong)
-                .bg(theme.panel_solid)
-                .child(icons::icon(icons::HEART_FILLED, 12.0, theme.accent)),
-        );
-    }
-
-    let mut cover_wrap = div()
+    let cover_wrap = div()
         .relative()
         .w_full()
         .flex_none()
@@ -737,26 +710,36 @@ pub(crate) fn playlist_card(
             theme.radius_lg,
             2.0,
         ));
-    if pinned || liked {
-        cover_wrap = cover_wrap.child(overlay_badges);
+
+    let mut top_row = div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.0))
+                .font(theme.ui_font(550.0))
+                .text_color(theme.text_tertiary)
+                .child(curator_line),
+        );
+    if pinned {
+        top_row = top_row.child(icons::icon(icons::STAR, 11.0, theme.accent));
+    }
+    if liked {
+        top_row = top_row.child(icons::icon(icons::HEART_FILLED, 11.0, theme.accent));
     }
 
     let mut top_info = div()
         .flex()
         .flex_col()
         .gap(px(5.0))
-        .child(
-            div()
-                .truncate()
-                .text_size(px(11.0))
-                .font(theme.ui_font(550.0))
-                .text_color(theme.text_faint)
-                .child(curator_line),
-        )
+        .child(top_row)
         .child(
             div()
                 .line_clamp(2)
-                .min_h(px(40.0))
                 .text_size(px(15.0))
                 .line_height(px(20.0))
                 .font(theme.ui_font(620.0))
@@ -799,21 +782,58 @@ pub(crate) fn playlist_card(
             div()
                 .text_size(px(11.0))
                 .font(theme.ui_font(500.0))
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(updated),
         );
+
+    let mut footer = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(meta);
+    if track_count > 0 {
+        let play_playlist_id = playlist.id.clone();
+        let play_button = div()
+            .id(play_id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(32.0))
+            .rounded(px(theme.radius_md))
+            .border_1()
+            .border_color(border_hover_color)
+            .bg(theme.accent)
+            .shadow(accent_shadow)
+            .cursor_pointer()
+            .hover(move |style| style.bg(play_hover))
+            .active(move |style| style.bg(play_active))
+            .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
+            .a11y_activate(cx, move |app, _, cx| {
+                app.play_playlist(play_playlist_id.clone(), 0, cx)
+            })
+            .child(icons::icon(icons::PLAY, 13.0, ink));
+        footer = footer.child(play_button);
+    }
 
     let info = div()
         .flex()
         .flex_1()
         .min_w(px(0.0))
-        .min_h(px(132.0))
         .flex_col()
-        .justify_between()
-        .gap(px(8.0))
+        .gap(px(10.0))
         .child(top_info)
-        .child(meta);
+        .child(footer);
 
+    let pressed_bg = theme.panel_active;
+    let current_bg = theme.active_row_bg();
+    let current_border = theme.accent_border;
+    let surface_border = if is_current {
+        current_border
+    } else {
+        theme.border
+    };
     let open_surface = div()
         .id(open_id)
         .flex()
@@ -823,53 +843,33 @@ pub(crate) fn playlist_card(
         .p(px(10.0))
         .rounded(px(theme.radius_lg))
         .border_1()
-        .border_color(theme.border)
+        .border_color(surface_border)
         .bg(theme.panel)
+        .when(is_current, |el| el.bg(current_bg))
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).border_color(hover_border))
-        .a11y(app, cx, open_key, Role::Button, open_label, A11yState::None)
+        .active(move |style| style.bg(pressed_bg))
+        .a11y(
+            app,
+            cx,
+            open_key,
+            Role::Button,
+            open_label,
+            A11yState::Selected(is_current),
+        )
         .a11y_activate(cx, move |app, _, cx| {
             app.open_playlist(playlist_id.clone(), cx)
         })
         .child(cover_wrap)
         .child(info);
 
-    let mut card_wrap = div()
+    div()
         .id(card_id)
-        .relative()
         .flex()
         .flex_none()
         .flex_col()
         .w(px(card_w))
-        .child(open_surface);
-    if track_count > 0 {
-        let play_playlist_id = playlist.id.clone();
-        card_wrap = card_wrap.child(
-            div()
-                .id(play_id)
-                .absolute()
-                .right(px(18.0))
-                .top(px(cover_size - 34.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(36.0))
-                .rounded(px(theme.radius_md))
-                .border_1()
-                .border_color(border_hover_color)
-                .bg(theme.accent)
-                .shadow(accent_shadow)
-                .cursor_pointer()
-                .hover(move |style| style.bg(play_hover))
-                .active(move |style| style.bg(play_active))
-                .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
-                .a11y_activate(cx, move |app, _, cx| {
-                    app.play_playlist(play_playlist_id.clone(), 0, cx)
-                })
-                .child(icons::icon(icons::PLAY, 14.0, ink)),
-        );
-    }
-    card_wrap
+        .child(open_surface)
 }
 
 pub(crate) fn playlist_grid(
@@ -918,8 +918,12 @@ pub(crate) fn track_table(
     let region = app.region();
     let is_playing = app.is_playing();
     let active_id = app.active_track_id();
+    let dense = app.metrics().dense_height;
+    let row_height = if dense { 48.0 } else { 56.0 };
+    let cover_size = if dense { 36.0 } else { 40.0 };
+    let bar_inset = if dense { 10.0 } else { 12.0 };
     let show_album = content_w >= 730.0;
-    let show_quality = content_w >= 840.0;
+    let show_quality = content_w >= 560.0;
     let album_width = (content_w * 0.17).clamp(112.0, 158.0);
     let row_hover = theme.panel_hover;
     let row_active = theme.panel_active;
@@ -984,7 +988,14 @@ pub(crate) fn track_table(
         let subtitle = if show_album || track.album.trim().is_empty() {
             track.artist.clone()
         } else {
-            format!("{} · {}", track.artist, track.album)
+            trf(
+                locale,
+                MessageKey::CombinedArtistAlbum,
+                &[
+                    ("artist", track.artist.as_str()),
+                    ("album", track.album.as_str()),
+                ],
+            )
         };
 
         let index_marker = if active {
@@ -1001,7 +1012,7 @@ pub(crate) fn track_table(
             div()
                 .text_size(px(11.0))
                 .font(mono_font.clone())
-                .text_color(theme.text_faint)
+                .text_color(theme.text_tertiary)
                 .child(format_number(region, (index + 1) as u64))
         };
 
@@ -1037,7 +1048,7 @@ pub(crate) fn track_table(
                     .justify_center()
                     .child(index_marker),
             )
-            .child(covers::cover(track.cover, 40.0, cover_radius))
+            .child(covers::cover(track.cover, cover_size, cover_radius))
             .child(
                 div()
                     .flex()
@@ -1104,7 +1115,7 @@ pub(crate) fn track_table(
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .h(px(24.0))
+                    .h(px(if dense { 22.0 } else { 24.0 }))
                     .px(px(8.0))
                     .rounded(px(theme.radius_sm))
                     .border_1()
@@ -1165,7 +1176,7 @@ pub(crate) fn track_table(
             .flex()
             .items_center()
             .gap(px(6.0))
-            .h(px(56.0))
+            .h(px(row_height))
             .pl(px(7.0))
             .pr(px(7.0))
             .rounded(px(theme.radius_md))
@@ -1176,8 +1187,8 @@ pub(crate) fn track_table(
                     div()
                         .absolute()
                         .left(px(0.0))
-                        .top(px(12.0))
-                        .bottom(px(12.0))
+                        .top(px(bar_inset))
+                        .bottom(px(bar_inset))
                         .w(px(2.5))
                         .rounded_full()
                         .bg(theme.accent),
@@ -1748,11 +1759,18 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         )
         .child(meta_dot(&theme))
         .child(pill_badge(
-            format!(
-                "{} · {}",
-                tr(locale, MessageKey::DiscoverQualities),
-                format_track_count(locale, hi_res_count)
-            ),
+            {
+                let qualities = tr(locale, MessageKey::DiscoverQualities).to_owned();
+                let hi_res_tracks = format_track_count(locale, hi_res_count);
+                trf(
+                    locale,
+                    MessageKey::CombinedQualitiesTracks,
+                    &[
+                        ("qualities", qualities.as_str()),
+                        ("tracks", hi_res_tracks.as_str()),
+                    ],
+                )
+            },
             hi_res_count > 0,
             if hi_res_count > 0 {
                 Some(icons::STAR)
@@ -1863,4 +1881,20 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         content_w,
     ));
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::playlist_grid_columns;
+
+    #[test]
+    fn playlist_grid_columns_uses_compact_thresholds() {
+        assert_eq!(playlist_grid_columns(900.0), 4);
+        assert_eq!(playlist_grid_columns(800.0), 4);
+        assert_eq!(playlist_grid_columns(799.0), 3);
+        assert_eq!(playlist_grid_columns(560.0), 3);
+        assert_eq!(playlist_grid_columns(559.0), 2);
+        assert_eq!(playlist_grid_columns(380.0), 2);
+        assert_eq!(playlist_grid_columns(379.0), 1);
+    }
 }

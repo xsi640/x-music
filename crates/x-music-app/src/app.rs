@@ -1516,7 +1516,7 @@ impl XMusicApp {
 fn input_style(theme: &Theme) -> InputStyle {
     InputStyle {
         text: theme.text,
-        placeholder: theme.text_faint,
+        placeholder: theme.text_tertiary,
         cursor: theme.accent,
         selection: theme.accent_soft,
         background: theme.panel.opacity(0.7),

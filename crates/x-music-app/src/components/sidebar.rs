@@ -92,7 +92,7 @@ pub fn render(
     let accent_soft = theme.accent_soft;
     let text_color = theme.text;
     let muted = theme.text_muted;
-    let faint = theme.text_faint;
+    let faint = theme.text_tertiary;
     let divider = theme.divider;
 
     let nav_item = |app: &mut XMusicApp,

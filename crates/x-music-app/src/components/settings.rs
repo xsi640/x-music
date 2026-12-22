@@ -1195,7 +1195,7 @@ fn locale_option(
                         .truncate()
                         .text_size(px(11.0))
                         .font(theme.mono_font(500.0))
-                        .text_color(theme.text_faint)
+                        .text_color(theme.text_tertiary)
                         .child(candidate.tag()),
                 ),
         )
@@ -1299,7 +1299,7 @@ fn region_option(
                         .truncate()
                         .text_size(px(11.0))
                         .font(theme.mono_font(500.0))
-                        .text_color(theme.text_faint)
+                        .text_color(theme.text_tertiary)
                         .child(candidate.tag()),
                 ),
         )
