@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-22（Asia/Shanghai）
 >
-> 当前状态：**真实本地引擎已接入主程序，尚未人工验收**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**129 个测试**：app 67、core 24、engine 28、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。最近提交 `523bcec feat: add engine crate for local library, lyrics and playback`；当前有未提交的 app/core/i18n 集成改动。仅做过 6 秒启动 smoke（进程未退出、无 stderr），**未做 GUI/交互/听觉验收**。
+> 当前状态：**真实本地引擎已接入主程序，尚未人工验收**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**129 个测试**：app 67、core 24、engine 28、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。最近提交 `009ae24 feat: wire local library scanning and playback into app`；工作区干净。仅做过 6 秒启动 smoke（进程未退出、无 stderr），**未做 GUI/交互/听觉验收**。
 
 ## 1. 当前任务目标
 
@@ -17,23 +17,17 @@
 
 ## 2. Git 快照与工作区
 
-核对时间：2026-12-22。分支 `main`，跟踪 `origin/main`，HEAD `523bcec`。
+核对时间：2026-12-22。分支 `main`，跟踪 `origin/main`，HEAD `009ae24`。
 
 ```text
 最近提交：
+  009ae24 feat: wire local library scanning and playback into app
   523bcec feat: add engine crate for local library, lyrics and playback
   b1ae44a feat: finish visual review cleanup and dense layouts
   ef62a7c feat: add persistence, accessibility and handoff docs
   9fb51d8 feat: fix app build and polish playback, lyrics and i18n
 
-当前未提交（本地库/真实播放集成）：
-  M Cargo.lock
-  M crates/x-music-app/Cargo.toml
-  M crates/x-music-app/src/app.rs
-  M crates/x-music-app/src/components/pages.rs
-  M crates/x-music-core/src/lib.rs
-  M crates/x-music-core/src/persistence.rs
-  M crates/x-music-i18n/src/lib.rs
+工作区：干净（已推送到 origin/main）
 ```
 
 除非用户明确要求，不要 commit/push。提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
@@ -59,7 +53,7 @@
 - 无障碍/焦点键盘：稳定 `FocusKey`/`FocusRegistry`、`AccessibleControl`、模态焦点陷阱与归还、队列关闭焦点归还、队列/候选列表方向键/Home/End + `scroll_to_item`、Space 原始兜底、TextInput UTF-16/IME/选区修复。
 - 四主题、`text_tertiary` 对比度单测、响应式 `dense_height`/`default_lyrics_open`、视觉审查清理（网格/卡片/表格/旧共享组件）。
 
-### 3.4 本轮：真实本地库与播放接入主程序（未提交）
+### 3.4 本轮：真实本地库与播放接入主程序（已提交 `009ae24`）
 
 - `app.rs` 新增 `PlaybackEngine`、后台扫描线程（`std::thread` + `mpsc`）、启动时按持久化 `local_roots` 自动扫描、`choose_local_folder()` 调用 GPUI 原生 `prompt_for_paths` 多选文件夹、`start_local_scan()`/`poll_scan_results()`、引擎曲目/歌词/封面/格式映射、`apply_playback_to_engine()`/`seek_playback_engine()`、`tick_playback()` 处理引擎事件并同步真实进度。
 - 真实曲目播放/暂停/上一首/下一首/seek/音量走引擎；演示曲目（无本地路径）继续走原 250ms 模拟逻辑，作为无本地库时的演示兜底。
@@ -124,7 +118,7 @@
 - **本地曲库风险**：自动重扫在启动时执行，大目录可能长时间占用扫描线程；扫描只通过 `tick` 轮询结果，无进度百分比/取消；失效文件清洗依赖引擎错误处理；封面字节未渲染；演示数据与本地曲目混合展示。
 - **引擎线程/退出**：`on_app_quit` 先 `engine.shutdown()` 再 `persistence.flush()`；若异常退出可能遗留扫描线程/播放线程，未人工验证。若 `PlaybackEngine::new()` 失败，应用降级为仅模拟播放，且没有向用户展示音频设备不可用原因。
 - **UI/无障碍/持久化风险** 同前：未做四主题双语三断点实机验收、IME/读屏未验证、真实磁盘/重启未验证。
-- **工作区风险**：当前 7 个文件未提交；除非用户明确要求，不 commit/push。不要把 `target/`、`.serena/`、日志或临时文件带入提交。
+- **工作区风险**：集成改动已提交 `009ae24` 并推送；后续提交前确认 staged 内容，不要把 `target/`、`.serena/`、日志或临时文件带入提交；除非用户明确要求，不 commit/push。
 
 ## 8. 下一步（按优先级）
 
@@ -139,7 +133,7 @@
 ## 9. 继续工作时需要注意的上下文
 
 - **用户预期**：高审美标准、世界级现代桌面音乐播放器；拒绝模板感与“能编译就算完成”；四套主题第一等公民，Editorial Mono 不得照搬暗色玻璃；默认 1120×720、最小 960×640，禁止缩放糊弄。
-- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，HEAD `523bcec`；当前工作区有未提交集成改动。
+- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，HEAD `009ae24`；工作区干净。
 - **权威顺序**：用户最新指令 > 更深层目录 `AGENTS.md`（当前无）> 根 `AGENTS.md` > `TASK.md` 快照 > 历史文档/设计稿。
 - **常用数据路径**：`app.state.library.tracks`、`app.state.library.playlists`、`app.state.library.track(id)`、`app.state.library.local_sources`、`app.state.library.local_roots`；度量类型 `LayoutMetrics`，统一用 `app.metrics()`；不要写不存在的 `app.state.tracks`/`app.track(id)`，不要另造 `ResponsiveMetrics` 或重复实现 `metrics()`。
 - **重点保护**：`main.rs` 透明标题栏与 `WindowControlArea`；`text_input.rs` UTF-16/IME/选区安全；`app.rs` 的引擎生命周期/扫描线程/持久化/模态焦点/快捷键守卫；`player_dock.rs` 的 seek/volume 焦点与 `volume_dragging`；`components/mod.rs` 的 `AccessibleControl` 与共享辅助签名。
@@ -162,4 +156,4 @@
 
 ## 11. 本次复核记录
 
-复核时间 2026-12-22：分支 `main` / HEAD `523bcec`；`cargo test --workspace` 通过 **129** 个测试（app 67、core 24、engine 28、i18n 10）；`cargo check --workspace` 退出 0；`git diff --check` 退出 0；`cargo build -p x-music-app` 成功（19 个既有警告）；GUI 启动 smoke 6 秒未退出、stdout/stderr 为空；未做 GUI 操作、未选择文件夹、未人工听音、未全仓格式化、未 commit/push。下一个会话先核对 `git status` / `git diff` 与本记录，再从 §8 优先级继续。
+复核时间 2026-12-22：分支 `main` / HEAD `009ae24`（已提交并推送到 `origin/main`）；`cargo test --workspace` 通过 **129** 个测试（app 67、core 24、engine 28、i18n 10）；`cargo check --workspace` 退出 0；`git diff --check` 退出 0；`cargo build -p x-music-app` 成功（19 个既有警告）；GUI 启动 smoke 6 秒未退出、stdout/stderr 为空；未做 GUI 操作、未选择文件夹、未人工听音、未全仓格式化。下一个会话先核对 `git status` / `git diff` 与本记录，再从 §8 优先级继续。

@@ -24,13 +24,13 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 4. 对应视觉稿：`design/index.html` 的 `#aurora-now`、`#aurora-search`、`#neon-playlist`、`#vinyl-library`、`#editorial-create`，以及 `design/previews/`、`design/research/players/`。
 5. 再读要改的源码与调用方。
 
-**交接基线（2026-12-22，HEAD `523bcec` + 当前未提交集成改动）：**
+**交接基线（2026-12-22，HEAD `009ae24`）：**
 
 - `cargo check --workspace`、`cargo test --workspace` 全绿（**129 个测试**：`x-music-app` 67、`x-music-core` 24、`x-music-engine` 28、`x-music-i18n` 10），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt）。残余警告为 dead-code/unused，不影响构建。
-- 已完成：持久化领域层/磁盘层并接入 `app.rs`；无障碍/键盘/模态焦点与队列列表导航；`TextInput` UTF-16/IME 安全修复；视觉审查收尾与四主题令牌迁移；`x-music-engine`（本地曲库扫描、元数据/封面/歌词解析、音频解码、cpal 真实输出、队列/随机/循环/seek/暂停恢复，已提交 `523bcec`）；本轮把引擎接入 `app.rs` 与 `pages.rs`——本地文件夹选择/扫描、曲库同步/持久化、真实曲目播放与暂停/seek/音量/上一首下一首、引擎事件驱动进度/结束/错误、同步歌词与本地音质/封面映射。
+- 已完成：持久化领域层/磁盘层并接入 `app.rs`；无障碍/键盘/模态焦点与队列列表导航；`TextInput` UTF-16/IME 安全修复；视觉审查收尾与四主题令牌迁移；`x-music-engine`（本地曲库扫描、元数据/封面/歌词解析、音频解码、cpal 真实输出、队列/随机/循环/seek/暂停恢复，已提交 `523bcec`）；集成提交 `009ae24` 把引擎接入 `app.rs` 与 `pages.rs`——本地文件夹选择/扫描、曲库同步/持久化、真实曲目播放与暂停/seek/音量/上一首下一首、引擎事件驱动进度/结束/错误、同步歌词与本地音质/封面映射。
 - 仍保留演示数据兜底：`AppState::demo()` 的 10 首演示曲目/6 个演示歌单在没有本地扫描结果时继续显示；演示曲目按原模拟逻辑推进。真实本地曲库已可用，但封面嵌入字节尚未渲染到 UI（使用确定性主题封面），在线 Provider 未开始。
 - **GUI 仅做过启动 smoke（等待 6 秒未退出、无 stderr），未做视觉/交互验收**：四主题 × 双语 × 三断点、文件夹选择、真实播放/音量/seek、键盘/IME/读屏、持久化跨进程恢复均未人工确认。
-- 当前工作区有未提交集成改动；除非用户明确要求，不要 commit/push。
+- 本地库/真实播放集成改动已提交 `009ae24` 并推送到 `origin/main`，工作区应保持干净；除非用户明确要求，不要 commit/push。
 - 不要用删功能、注释测试或把错误藏进空实现来“变绿”。
 
 ## 3. 用户协作方式
@@ -124,13 +124,13 @@ cargo run -p x-music-app
 
 - 验证顺序：先针对改动 crate/单测，再整个 workspace；任何 worker 的局部检查结果都要由主 Agent 检查 diff 并复跑全量 `cargo check --workspace` 后采信。
 - 当前基线（2026-12-22）：`cargo check --workspace`、`cargo test --workspace` 全绿，测试为 `x-music-app` 67 个、`x-music-core` 24 个、`x-music-engine` 28 个、`x-music-i18n` 10 个（共 129 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化）。
-- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、键盘/IME/屏幕阅读器状态。**当前最新提交 `523bcec` 与本地播放/扫描集成改动仅做过 6 秒启动 smoke，未做 GUI/交互验收**。
+- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、键盘/IME/屏幕阅读器状态。**当前最新提交 `009ae24` 仅做过 6 秒启动 smoke，未做 GUI/交互验收**。
 - 不要编造验证结果；若因编译阻塞或环境限制没运行某项验证，明确写出“未验证”。
 
 ## 10. Git 与交接工作流
 
-- 当前分支 `main`，跟踪 `origin/main`。最近提交：`523bcec feat: add engine crate for local library, lyrics and playback`、`b1ae44a feat: finish visual review cleanup and dense layouts`、`ef62a7c feat: add persistence, accessibility and handoff docs`、`9fb51d8 feat: fix app build and polish playback, lyrics and i18n`。
-- 当前工作区有未提交的本地库/真实播放集成改动（engine 接线、core 本地同步、i18n 扫描文案、pages 文件夹入口）；提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
+- 当前分支 `main`，跟踪 `origin/main`。最近提交：`009ae24 feat: wire local library scanning and playback into app`、`523bcec feat: add engine crate for local library, lyrics and playback`、`b1ae44a feat: finish visual review cleanup and dense layouts`、`ef62a7c feat: add persistence, accessibility and handoff docs`。
+- 本地库/真实播放集成已提交并推送，工作区应保持干净；后续提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
 - `TASK.md` 是权威交接文档；恢复或暂停工作时先核对它与实际 `git status` / `git diff` / 编译结果是否一致。
 - 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先做 Windows GUI 实机验收（本地文件夹扫描、真实播放/暂停/seek/音量/切歌、歌词/音质/封面元数据、键盘/IME/焦点、四主题/双语/三断点）→ 持久化重启/权限/异常退出实测 → 补封面显示与缺失文件错误态 → 在线 Provider；`cargo fmt` 全仓整理仅在用户同意后做。
 - 暂停交接时不要改业务代码；更新 `TASK.md` 记录目标、已完成/未完成、主要文件、技术决策、已知问题、验证状态、下一步与未验证清单，最后检查 `git status` / `git diff`。
