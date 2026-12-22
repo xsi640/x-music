@@ -6301,6 +6301,7 @@ dependencies = [
  "gpui_platform",
  "unicode-segmentation",
  "x-music-core",
+ "x-music-engine",
  "x-music-i18n",
 ]
 

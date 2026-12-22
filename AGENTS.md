@@ -24,13 +24,13 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 4. 对应视觉稿：`design/index.html` 的 `#aurora-now`、`#aurora-search`、`#neon-playlist`、`#vinyl-library`、`#editorial-create`，以及 `design/previews/`、`design/research/players/`。
 5. 再读要改的源码与调用方。
 
-**交接基线（2026-12-21，HEAD `9fb51d8` + 本轮未提交改动）：**
+**交接基线（2026-12-22，HEAD `523bcec` + 当前未提交集成改动）：**
 
-- `cargo check --workspace`、`cargo test --workspace` 全绿（**98 个测试**：`x-music-app` 67、`x-music-core` 21、`x-music-i18n` 10），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt，本轮未全仓重排）。残余警告为 dead-code/unused，不影响构建。
-- 已完成：持久化领域层（schema v1 `PersistedState`/恢复清洗）与磁盘层（`storage.rs`：坏文件隔离、原子写入、Windows 锁重试、节流自动保存、退出 flush）并接入 `app.rs`；B1–B4b 无障碍/键盘（稳定 `FocusKey`/`FocusRegistry`、`AccessibleControl`、模态焦点陷阱与归还、滑块键盘/音量拖动、Space 原始兜底）；队列关闭 next-frame 焦点归还、队列/创建歌单候选方向键/Home/End 与 `scroll_to_item`、共享列表焦点 helper；`TextInput` UTF-16/IME 安全修复；真实 12/24 小时与媒体时长拆分；i18n 新键/空态清理；内联新建并加入歌单；视觉审查基线部分落地（`responsive.rs` `dense_height`/`default_lyrics_open`、`theme.rs` `text_tertiary`/对比度单测/Editorial 阴影调整；Discover/Playlist/track_table 消费 `dense_height`，功能性 `text_faint` 迁移、歌单网格/卡片/详情布局、i18n 组合拼接与旧共享组件清理已完成）。细节与剩余视觉项见 `TASK.md`。
-- 当前仍是 **演示数据 UI + 250ms 模拟播放**：`AppState::demo()` 提供 10 首演示曲目、6 个演示歌单；**没有真实音频解码/输出、本地文件扫描、标签/封面读取、歌词文件解析、在线搜索或流媒体**。持久化已有代码与单测，但跨进程重启、权限/锁冲突等未在 Windows 实测。
-- **本轮未启动 `cargo run -p x-music-app`，没有 GUI/截图级视觉验收，也没有人工键盘、IME 或屏幕阅读器验收**：四主题 × 双语 × 三断点、字体回退、高 DPI、拖动/滚动/快捷键实际行为均未人工确认。历史基线 `9fb51d8` 曾在 Windows 启动无 panic，但不能替代当前未提交代码的验收。
-- 用户已要求暂停开发并整理交接；当前改动尚未提交，除非用户明确要求，不要 commit/push。新机器续作前需用户确认后提交并纳入三个新增源码模块（或完整复制工作区），不要把未提交工作区当作已在远端。
+- `cargo check --workspace`、`cargo test --workspace` 全绿（**129 个测试**：`x-music-app` 67、`x-music-core` 24、`x-music-engine` 28、`x-music-i18n` 10），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt）。残余警告为 dead-code/unused，不影响构建。
+- 已完成：持久化领域层/磁盘层并接入 `app.rs`；无障碍/键盘/模态焦点与队列列表导航；`TextInput` UTF-16/IME 安全修复；视觉审查收尾与四主题令牌迁移；`x-music-engine`（本地曲库扫描、元数据/封面/歌词解析、音频解码、cpal 真实输出、队列/随机/循环/seek/暂停恢复，已提交 `523bcec`）；本轮把引擎接入 `app.rs` 与 `pages.rs`——本地文件夹选择/扫描、曲库同步/持久化、真实曲目播放与暂停/seek/音量/上一首下一首、引擎事件驱动进度/结束/错误、同步歌词与本地音质/封面映射。
+- 仍保留演示数据兜底：`AppState::demo()` 的 10 首演示曲目/6 个演示歌单在没有本地扫描结果时继续显示；演示曲目按原模拟逻辑推进。真实本地曲库已可用，但封面嵌入字节尚未渲染到 UI（使用确定性主题封面），在线 Provider 未开始。
+- **GUI 仅做过启动 smoke（等待 6 秒未退出、无 stderr），未做视觉/交互验收**：四主题 × 双语 × 三断点、文件夹选择、真实播放/音量/seek、键盘/IME/读屏、持久化跨进程恢复均未人工确认。
+- 当前工作区有未提交集成改动；除非用户明确要求，不要 commit/push。
 - 不要用删功能、注释测试或把错误藏进空实现来“变绿”。
 
 ## 3. 用户协作方式
@@ -45,11 +45,12 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 
 | 路径 | 职责与注意点 |
 | --- | --- |
-| `crates/x-music-core/src/lib.rs` | 领域模型（`Track`、`LyricLine`、`Playlist`、`PlaybackSession`、`AppState` 等）、演示数据、状态变换、搜索/播放/历史逻辑与单测。UI 状态不要塞进这里。 |
-| `crates/x-music-core/src/persistence.rs`（本轮新增） | schema v1 `PersistedState`、`restore_state`/`sanitize_state`、版本拒绝与状态清洗；只做纯数据持久化，不做磁盘 I/O。 |
+| `crates/x-music-core/src/lib.rs` | 领域模型（`Track`、`LocalSource`、`LyricLine`、`Playlist`、`PlaybackSession`、`AppState` 等）、演示数据、本地曲库同步、状态变换、搜索/播放/历史逻辑与单测。UI 状态不要塞进这里。 |
+| `crates/x-music-core/src/persistence.rs` | schema v1 `PersistedState`、`restore_state`/`sanitize_state`、版本拒绝与状态清洗（含 `local_roots`/`local_sources`）；只做纯数据持久化，不做磁盘 I/O。 |
+| `crates/x-music-engine/src/` | 独立引擎 crate：`library.rs` 本地扫描/标签/歌词/封面读取与曲库合并，`lyrics.rs` 歌词解析，`playback/` 解码与 cpal 输出/队列/事件，`error.rs`。当前支持 Flac/Mp3/Wav/Ogg/Aac/M4a/Aiff/Caf。 |
 | `crates/x-music-i18n/src/lib.rs` | `Locale::{ZhHansCn, EnUs}`、`Region::{ZhCn, EnUs, EnGb}`、`MessageKey`、`tr`/`trf`、数量/日期/时长格式化；crate 顶部 `#![forbid(unsafe_code)]`。 |
 | `crates/x-music-app/src/main.rs` | GPUI 启动、注册打包的 Sora 字体、窗口选项。透明自绘标题栏、`app_owns_titlebar_drag: true`。 |
-| `crates/x-music-app/src/app.rs` | `XMusicApp` 状态与动作入口（路由、播放、收藏、主题/语言/地区、弹窗、Toast、根布局、250ms 计时、持久化加载/自动保存/退出 flush、模态焦点与焦点注册）。组件通过它读写状态，不要另起平行状态源。 |
+| `crates/x-music-app/src/app.rs` | `XMusicApp` 状态与动作入口（路由、播放、收藏、主题/语言/地区、弹窗、Toast、根布局、250ms 计时、持久化加载/自动保存/退出 flush、模态焦点与焦点注册、`PlaybackEngine` 接线、本地文件夹选择/后台扫描与事件轮询）。组件通过它读写状态，不要另起平行状态源。 |
 | `crates/x-music-app/src/a11y.rs`（本轮新增） | 稳定 `FocusKey`、`FocusRegistry`、`is_activation_key`；焦点句柄按业务 key 跨渲染持久保存。 |
 | `crates/x-music-app/src/storage.rs`（本轮新增） | 磁盘加载/保存、坏文件隔离备份、原子写入、Windows 锁重试、节流自动保存与退出 flush（`PersistenceManager`）。 |
 | `crates/x-music-app/src/theme.rs` | 四套主题颜色/材质/阴影/字体角色令牌；组件只消费令牌。 |
@@ -122,15 +123,15 @@ cargo run -p x-music-app
 ```
 
 - 验证顺序：先针对改动 crate/单测，再整个 workspace；任何 worker 的局部检查结果都要由主 Agent 检查 diff 并复跑全量 `cargo check --workspace` 后采信。
-- 当前基线（2026-12-22）：`cargo check --workspace`、`cargo test --workspace` 全绿，测试为 `x-music-app` 67 个、`x-music-core` 21 个、`x-music-i18n` 10 个（共 98 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化，本轮未做全仓重排）。
-- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、键盘/IME/屏幕阅读器状态。**当前最新提交 `ef62a7c` 与本轮视觉收尾改动均未启动 GUI 验收**（历史基线 `9fb51d8` 曾启动无 panic）。
+- 当前基线（2026-12-22）：`cargo check --workspace`、`cargo test --workspace` 全绿，测试为 `x-music-app` 67 个、`x-music-core` 24 个、`x-music-engine` 28 个、`x-music-i18n` 10 个（共 129 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化）。
+- UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、键盘/IME/屏幕阅读器状态。**当前最新提交 `523bcec` 与本地播放/扫描集成改动仅做过 6 秒启动 smoke，未做 GUI/交互验收**。
 - 不要编造验证结果；若因编译阻塞或环境限制没运行某项验证，明确写出“未验证”。
 
 ## 10. Git 与交接工作流
 
-- 当前分支 `main`，跟踪 `origin/main`。最近提交：`9fb51d8 feat: fix app build and polish playback, lyrics and i18n`、`dfe5bd0 docs: expand README and add agent guide`、`89e774c chore: checkpoint Rust GPUI skeleton and handoff`、`b834d88 design: add five music player UI concept studies`。
-- 当前工作区有未提交改动（含新增 `a11y.rs`、`storage.rs`、`persistence.rs`），是这些改动的唯一完整副本；切换机器继续前需用户明确要求后提交推送，提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
+- 当前分支 `main`，跟踪 `origin/main`。最近提交：`523bcec feat: add engine crate for local library, lyrics and playback`、`b1ae44a feat: finish visual review cleanup and dense layouts`、`ef62a7c feat: add persistence, accessibility and handoff docs`、`9fb51d8 feat: fix app build and polish playback, lyrics and i18n`。
+- 当前工作区有未提交的本地库/真实播放集成改动（engine 接线、core 本地同步、i18n 扫描文案、pages 文件夹入口）；提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
 - `TASK.md` 是权威交接文档；恢复或暂停工作时先核对它与实际 `git status` / `git diff` / 编译结果是否一致。
-- 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先在 Windows 实机启动并截图验收四主题/双语/三断点与键盘/IME/焦点（视觉审查收尾代码已落地但未验收）→ 持久化重启/权限/异常退出实测 → 真实音频、本地库、播放引擎 → 在线 Provider；`cargo fmt` 全仓整理仅在用户同意后做。
+- 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先做 Windows GUI 实机验收（本地文件夹扫描、真实播放/暂停/seek/音量/切歌、歌词/音质/封面元数据、键盘/IME/焦点、四主题/双语/三断点）→ 持久化重启/权限/异常退出实测 → 补封面显示与缺失文件错误态 → 在线 Provider；`cargo fmt` 全仓整理仅在用户同意后做。
 - 暂停交接时不要改业务代码；更新 `TASK.md` 记录目标、已完成/未完成、主要文件、技术决策、已知问题、验证状态、下一步与未验证清单，最后检查 `git status` / `git diff`。
 - 多 Agent 协作时明确文件写集，避免多个 worker 同时改共享文件（`app.rs`、`components/mod.rs`、`pages.rs` 等）；主 Agent 负责集成与最终验证。此前 Orca worker 均已停止，不要自动恢复，除非用户明确要求。

@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 mod persistence;
@@ -34,14 +36,38 @@ pub enum AudioFormat {
     Flac,
     Alac,
     Mp3,
+    Wav,
+    Ogg,
+    Aac,
+    M4a,
+    Aiff,
+    Caf,
 }
 
 impl AudioFormat {
+    pub const ALL: [Self; 9] = [
+        Self::Flac,
+        Self::Alac,
+        Self::Mp3,
+        Self::Wav,
+        Self::Ogg,
+        Self::Aac,
+        Self::M4a,
+        Self::Aiff,
+        Self::Caf,
+    ];
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Flac => "FLAC",
             Self::Alac => "ALAC",
             Self::Mp3 => "MP3",
+            Self::Wav => "WAV",
+            Self::Ogg => "OGG",
+            Self::Aac => "AAC",
+            Self::M4a => "M4A",
+            Self::Aiff => "AIFF",
+            Self::Caf => "CAF",
         }
     }
 }
@@ -355,6 +381,20 @@ pub enum SearchFilter {
     Tracks,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalSource {
+    pub track_id: TrackId,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalSyncOutcome {
+    pub added: usize,
+    pub updated: usize,
+    pub removed_track_ids: Vec<TrackId>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
@@ -362,6 +402,8 @@ pub struct Library {
     pub playlists: Vec<Playlist>,
     pub recent_ids: Vec<TrackId>,
     pub settings: Settings,
+    pub local_roots: Vec<String>,
+    pub local_sources: Vec<LocalSource>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -548,6 +590,50 @@ impl AppState {
         }
     }
 
+    pub fn sync_local_tracks(
+        &mut self,
+        incoming: Vec<(String, Track)>,
+        roots: Vec<String>,
+    ) -> LocalSyncOutcome {
+        let outcome = self.library.sync_local_tracks(incoming, roots);
+        if !outcome.removed_track_ids.is_empty() {
+            let removed: HashSet<TrackId> = outcome.removed_track_ids.iter().copied().collect();
+            let old_current = self.playback.current_id();
+            let old_index = self.playback.queue_index;
+            let old_queue = std::mem::take(&mut self.playback.queue);
+            let mut new_index = None;
+            for (index, id) in old_queue.into_iter().enumerate() {
+                if removed.contains(&id) {
+                    continue;
+                }
+                if index == old_index {
+                    new_index = Some(self.playback.queue.len());
+                }
+                self.playback.queue.push(id);
+            }
+            if self.playback.queue.is_empty() {
+                self.playback.queue_index = 0;
+                self.playback.position_ms = 0;
+                self.playback.is_playing = false;
+            } else if let Some(index) = new_index {
+                self.playback.queue_index = index;
+                if self.playback.current_id() != old_current {
+                    self.playback.position_ms = 0;
+                }
+            } else {
+                self.playback.queue_index = old_index.min(self.playback.queue.len() - 1);
+                self.playback.position_ms = 0;
+            }
+        }
+        outcome
+    }
+
+    pub fn current_source_path(&self) -> Option<&str> {
+        self.playback
+            .current_id()
+            .and_then(|id| self.library.source_path(id))
+    }
+
     pub fn create_playlist(
         &mut self,
         name: impl Into<String>,
@@ -688,6 +774,101 @@ impl Library {
         self.tracks.iter().find(|track| track.id == id)
     }
 
+    pub fn source_path(&self, id: TrackId) -> Option<&str> {
+        self.local_sources
+            .iter()
+            .find(|source| source.track_id == id)
+            .map(|source| source.path.as_str())
+    }
+
+    pub fn sync_local_tracks(
+        &mut self,
+        incoming: Vec<(String, Track)>,
+        roots: Vec<String>,
+    ) -> LocalSyncOutcome {
+        let old_sources = std::mem::take(&mut self.local_sources);
+        let old_ids: HashSet<TrackId> = old_sources.iter().map(|source| source.track_id).collect();
+        let mut existing: HashMap<String, (TrackId, bool, u16)> = HashMap::new();
+        for source in &old_sources {
+            if let Some(track) = self.tracks.iter().find(|track| track.id == source.track_id) {
+                existing.insert(
+                    source.path.clone(),
+                    (track.id, track.liked, track.added_days_ago),
+                );
+            }
+        }
+
+        self.tracks.retain(|track| !old_ids.contains(&track.id));
+        let mut used_ids: HashSet<TrackId> = self.tracks.iter().map(|track| track.id).collect();
+        let mut new_sources = Vec::new();
+        let mut new_tracks = Vec::new();
+        let mut seen_paths = HashSet::new();
+        let mut added = 0;
+        let mut updated = 0;
+
+        for (raw_path, mut track) in incoming {
+            let path = raw_path.trim().to_string();
+            if path.is_empty() || !seen_paths.insert(path.clone()) {
+                continue;
+            }
+            let existing_entry = existing.remove(&path);
+            let (id, is_existing) = match existing_entry {
+                Some((id, liked, added_days_ago)) => {
+                    track.liked = liked;
+                    track.added_days_ago = added_days_ago;
+                    (id, true)
+                }
+                None => {
+                    let mut candidate = stable_local_track_id(&path);
+                    while candidate.0 == 0 || used_ids.contains(&candidate) {
+                        candidate.0 = candidate.0.wrapping_add(1);
+                        if candidate.0 == 0 {
+                            candidate.0 = 1;
+                        }
+                    }
+                    (candidate, false)
+                }
+            };
+            used_ids.insert(id);
+            track.id = id;
+            track.local = true;
+            if is_existing {
+                updated += 1;
+            } else {
+                added += 1;
+            }
+            new_sources.push(LocalSource {
+                track_id: id,
+                path: path.clone(),
+            });
+            new_tracks.push(track);
+        }
+
+        let new_ids: HashSet<TrackId> = new_sources.iter().map(|source| source.track_id).collect();
+        let removed_track_ids: Vec<TrackId> = old_ids
+            .iter()
+            .copied()
+            .filter(|id| !new_ids.contains(id))
+            .collect();
+        if !removed_track_ids.is_empty() {
+            let removed: HashSet<TrackId> = removed_track_ids.iter().copied().collect();
+            for playlist in &mut self.playlists {
+                playlist.track_ids.retain(|id| !removed.contains(id));
+            }
+            self.recent_ids.retain(|id| !removed.contains(id));
+        }
+
+        self.tracks.extend(new_tracks);
+        self.local_sources = new_sources;
+        self.local_roots = normalize_local_roots(roots);
+
+        LocalSyncOutcome {
+            added,
+            updated,
+            removed_track_ids,
+        }
+    }
+
     pub fn demo() -> Self {
         let tracks = demo_tracks();
         let recent_ids = vec![
@@ -779,8 +960,38 @@ impl Library {
             playlists,
             recent_ids,
             settings: Settings::default(),
+            local_roots: Vec::new(),
+            local_sources: Vec::new(),
         }
     }
+}
+
+fn normalize_local_roots(roots: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for root in roots {
+        let trimmed = root.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut owned = trimmed.to_string();
+        while owned.len() > 3 && (owned.ends_with('/') || owned.ends_with('\\')) {
+            owned.pop();
+        }
+        if seen.insert(owned.clone()) {
+            normalized.push(owned);
+        }
+    }
+    normalized
+}
+
+fn stable_local_track_id(path: &str) -> TrackId {
+    let mut hash = 2_166_136_261u32;
+    for byte in path.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    TrackId(0x8000_0000 | (hash & 0x7fff_ffff))
 }
 
 fn playlist_id(value: &str) -> PlaylistId {
@@ -1129,5 +1340,111 @@ mod tests {
         assert_eq!(track.active_lyric_index(0), 0);
         assert_eq!(track.active_lyric_index(35_000), 2);
         assert_eq!(track.active_lyric_index(999_000), track.lyrics.len() - 1);
+    }
+
+    fn local_track(title: &str, duration_ms: u32) -> Track {
+        Track {
+            title: title.to_owned(),
+            artist: "Local Artist".to_owned(),
+            album: "Local Album".to_owned(),
+            duration_ms,
+            format: AudioFormat::Flac,
+            bit_depth: Some(24),
+            sample_rate_khz: Some(96),
+            local: true,
+            ..Track::default()
+        }
+    }
+
+    #[test]
+    fn local_sync_preserves_ids_likes_and_removes_deleted_tracks() {
+        let mut library = Library::demo();
+        let demo_count = library.tracks.len();
+        let first = local_track("First", 120_000);
+        let second = local_track("Second", 180_000);
+        let outcome = library.sync_local_tracks(
+            vec![
+                ("C:/Music/a.flac".to_owned(), first),
+                ("C:/Music/b.flac".to_owned(), second),
+            ],
+            vec![" C:/Music ".to_owned(), "C:/Music/".to_owned()],
+        );
+        assert_eq!(outcome.added, 2);
+        assert_eq!(outcome.updated, 0);
+        assert_eq!(library.local_sources.len(), 2);
+        assert_eq!(library.local_roots, vec!["C:/Music".to_owned()]);
+        assert_eq!(library.tracks.len(), demo_count + 2);
+
+        let first_id = library
+            .local_sources
+            .iter()
+            .find(|source| source.path == "C:/Music/a.flac")
+            .map(|source| source.track_id)
+            .unwrap();
+        library
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == first_id)
+            .unwrap()
+            .liked = true;
+        let second_id = library
+            .local_sources
+            .iter()
+            .find(|source| source.path == "C:/Music/b.flac")
+            .map(|source| source.track_id)
+            .unwrap();
+        assert_ne!(first_id, second_id);
+
+        let outcome = library.sync_local_tracks(
+            vec![("C:/Music/a.flac".to_owned(), local_track("First Renamed", 121_000))],
+            vec!["C:/Music".to_owned()],
+        );
+        assert_eq!(outcome.added, 0);
+        assert_eq!(outcome.updated, 1);
+        assert_eq!(outcome.removed_track_ids, vec![second_id]);
+        assert_eq!(library.source_path(first_id), Some("C:/Music/a.flac"));
+        let kept = library.track(first_id).unwrap();
+        assert_eq!(kept.title, "First Renamed");
+        assert!(kept.liked);
+        assert!(library.track(second_id).is_none());
+        assert_eq!(library.tracks.len(), demo_count + 1);
+    }
+
+    #[test]
+    fn syncing_local_tracks_remaps_playback_queue_when_current_is_removed() {
+        let mut state = AppState::default();
+        let outcome = state.sync_local_tracks(
+            vec![
+                ("C:/Music/a.flac".to_owned(), local_track("A", 90_000)),
+                ("C:/Music/b.flac".to_owned(), local_track("B", 90_000)),
+            ],
+            vec!["C:/Music".to_owned()],
+        );
+        assert_eq!(outcome.added, 2);
+        let a = state
+            .library
+            .local_sources
+            .iter()
+            .find(|source| source.path == "C:/Music/a.flac")
+            .map(|source| source.track_id)
+            .unwrap();
+        let b = state
+            .library
+            .local_sources
+            .iter()
+            .find(|source| source.path == "C:/Music/b.flac")
+            .map(|source| source.track_id)
+            .unwrap();
+        state.playback.set_queue(vec![a, b], 1, None);
+        state.playback.position_ms = 50_000;
+
+        let outcome = state.sync_local_tracks(
+            vec![("C:/Music/a.flac".to_owned(), local_track("A", 90_000))],
+            vec!["C:/Music".to_owned()],
+        );
+        assert_eq!(outcome.removed_track_ids, vec![b]);
+        assert_eq!(state.playback.queue, vec![a]);
+        assert_eq!(state.playback.current_id(), Some(a));
+        assert_eq!(state.playback.position_ms, 0);
     }
 }

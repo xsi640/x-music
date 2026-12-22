@@ -1,16 +1,22 @@
 use std::{
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, Sender},
     time::Duration,
 };
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Modifiers,
-    Render, ScrollHandle, SharedString, Subscription, Task, WeakFocusHandle, Window, actions,
-    div, prelude::*, px,
+    PathPromptOptions, Render, ScrollHandle, SharedString, Subscription, Task, WeakFocusHandle,
+    Window, actions, div, prelude::*, px,
 };
 use x_music_core::{
-    AppState, Playlist, PlaylistId, RepeatMode, Route, SearchFilter, SearchResults, ThemeId, Track,
-    TrackId,
+    AppState, AudioFormat, CoverId, LyricLine, Playlist, PlaylistId, RepeatMode, Route, SearchFilter,
+    SearchResults, ThemeId, Track, TrackId,
+};
+use x_music_engine::{
+    LibraryTrack as EngineLibraryTrack, MediaFormat, PlaybackEngine, PlaybackState, PlayerEvent,
+    ScanOptions, ScanReport, TrackLyrics,
 };
 use x_music_i18n::{
     Locale, MessageKey, Region, format_media_duration, format_relative_days, format_total_duration,
@@ -174,6 +180,11 @@ fn should_restore_queue_focus(
     !queue_open && !modal_open && !lyrics_drawer_open && target_rendered
 }
 
+struct ScanOutcome {
+    roots: Vec<String>,
+    report: ScanReport,
+}
+
 pub struct XMusicApp {
     pub state: AppState,
     pub width: f32,
@@ -221,6 +232,10 @@ pub struct XMusicApp {
     queue_focus_return_pending: bool,
     queue_focus_restore_epoch: u64,
     persistence: PersistenceManager,
+    playback_engine: Option<PlaybackEngine>,
+    scan_tx: Sender<ScanOutcome>,
+    scan_rx: Receiver<ScanOutcome>,
+    pub scanning_local: bool,
     pub _task: Task<()>,
     pub _subscriptions: Vec<Subscription>,
 }
@@ -231,6 +246,17 @@ impl XMusicApp {
         let load_status = loaded.status;
         let persistence = PersistenceManager::from_load(&loaded);
         let state = loaded.state;
+        let playback_engine = PlaybackEngine::new().ok();
+        if let Some(engine) = &playback_engine {
+            engine.set_volume(state.playback.volume.clamp(0.0, 1.0));
+        }
+        let (scan_tx, scan_rx) = mpsc::channel();
+        let startup_roots = state.library.local_roots.clone();
+        let scanning_local = if startup_roots.is_empty() {
+            false
+        } else {
+            spawn_local_scan(normalized_roots(startup_roots), scan_tx.clone())
+        };
         let last_volume = if state.playback.volume > 0.001 {
             state.playback.volume
         } else {
@@ -373,6 +399,9 @@ impl XMusicApp {
             }
         });
         let quit_subscription = cx.on_app_quit(|app, _cx| {
+            if let Some(engine) = app.playback_engine.as_mut() {
+                engine.shutdown();
+            }
             app.persistence.flush(&app.state);
             std::future::ready(())
         });
@@ -451,6 +480,10 @@ impl XMusicApp {
             queue_focus_return_pending: false,
             queue_focus_restore_epoch: 0,
             persistence,
+            playback_engine,
+            scan_tx,
+            scan_rx,
+            scanning_local,
             _task: task,
             _subscriptions: vec![
                 search_subscription,
@@ -704,26 +737,31 @@ impl XMusicApp {
 
     pub fn play_track(&mut self, id: TrackId, cx: &mut Context<Self>) {
         self.state.play_track(id);
+        self.apply_playback_to_engine();
         cx.notify();
     }
 
     pub fn play_playlist(&mut self, id: PlaylistId, start: usize, cx: &mut Context<Self>) {
         self.state.play_playlist(&id, start);
+        self.apply_playback_to_engine();
         cx.notify();
     }
 
     pub fn toggle_playback(&mut self, cx: &mut Context<Self>) {
         self.state.toggle_current_playback();
+        self.apply_playback_to_engine();
         cx.notify();
     }
 
     pub fn next_track(&mut self, cx: &mut Context<Self>) {
         self.state.next_track();
+        self.apply_playback_to_engine();
         cx.notify();
     }
 
     pub fn previous_track(&mut self, cx: &mut Context<Self>) {
         self.state.previous_track();
+        self.apply_playback_to_engine();
         cx.notify();
     }
 
@@ -732,6 +770,7 @@ impl XMusicApp {
             return;
         };
         self.state.playback.seek_fraction(fraction, duration_ms);
+        self.seek_playback_engine(self.state.playback.position_ms);
         cx.notify();
     }
 
@@ -741,7 +780,58 @@ impl XMusicApp {
         if volume > 0.001 {
             self.last_volume = volume;
         }
+        if let Some(engine) = &self.playback_engine {
+            engine.set_volume(volume);
+        }
         cx.notify();
+    }
+
+    pub fn choose_local_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let selected = match receiver.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.notify_key(MessageKey::ToastScanPickerFailed, cx);
+                    });
+                    return;
+                }
+            };
+            if selected.is_empty() {
+                return;
+            }
+            let roots = normalized_roots(selected.into_iter().map(normalized_root).collect());
+            let _ = this.update(cx, |app, cx| {
+                app.start_local_scan(roots, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn start_local_scan(&mut self, roots: Vec<String>, cx: &mut Context<Self>) {
+        let mut all_roots = self.state.library.local_roots.clone();
+        all_roots.extend(roots);
+        let roots = normalized_roots(all_roots);
+        if roots.is_empty() {
+            return;
+        }
+        if self.scanning_local {
+            self.notify_key(MessageKey::ToastScanStarted, cx);
+            return;
+        }
+        if spawn_local_scan(roots, self.scan_tx.clone()) {
+            self.scanning_local = true;
+            self.notify_key(MessageKey::ToastScanStarted, cx);
+        } else {
+            self.notify_key(MessageKey::ToastScanFailed, cx);
+        }
     }
 
     pub fn adjust_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
@@ -1489,7 +1579,8 @@ impl XMusicApp {
     }
 
     pub fn tick(&mut self, delta_ms: u32) {
-        self.state.tick(delta_ms);
+        self.poll_scan_results();
+        self.tick_playback(delta_ms);
         let expired = if let Some(toast) = self.toast.as_mut() {
             let remaining = u32::from(toast.remaining_ms).saturating_sub(delta_ms);
             if remaining == 0 {
@@ -1511,6 +1602,316 @@ impl XMusicApp {
             });
         }
     }
+
+    fn apply_playback_to_engine(&self) {
+        let Some(engine) = self.playback_engine.as_ref() else {
+            return;
+        };
+        let Some(track_id) = self.state.playback.current_id() else {
+            engine.stop();
+            return;
+        };
+        let Some(path) = self.state.library.source_path(track_id) else {
+            engine.stop();
+            return;
+        };
+        let playing = self.state.playback.is_playing;
+        let position_ms = u64::from(self.state.playback.position_ms);
+        let snapshot = engine.snapshot();
+        let same_path = snapshot.current_path.as_deref() == Some(Path::new(path));
+        if playing {
+            if same_path && snapshot.state == PlaybackState::Paused {
+                engine.resume();
+                if snapshot.position_ms.abs_diff(position_ms) > 200 {
+                    engine.seek_ms(position_ms);
+                }
+            } else if same_path && snapshot.state == PlaybackState::Playing {
+                if snapshot.position_ms.abs_diff(position_ms) > 500 {
+                    engine.seek_ms(position_ms);
+                }
+            } else {
+                engine.play_path(path);
+                if position_ms > 0 {
+                    engine.seek_ms(position_ms);
+                }
+            }
+        } else if same_path {
+            match snapshot.state {
+                PlaybackState::Playing => engine.pause(),
+                PlaybackState::Paused => {
+                    if snapshot.position_ms.abs_diff(position_ms) > 500 {
+                        engine.seek_ms(position_ms);
+                    }
+                }
+                PlaybackState::Stopped => {}
+            }
+        } else if snapshot.state != PlaybackState::Stopped {
+            engine.stop();
+        }
+    }
+
+    fn seek_playback_engine(&self, position_ms: u32) {
+        let Some(engine) = self.playback_engine.as_ref() else {
+            return;
+        };
+        let Some(track_id) = self.state.playback.current_id() else {
+            return;
+        };
+        let Some(path) = self.state.library.source_path(track_id) else {
+            return;
+        };
+        let snapshot = engine.snapshot();
+        if snapshot.current_path.as_deref() == Some(Path::new(path)) {
+            engine.seek_ms(u64::from(position_ms));
+        }
+    }
+
+    fn poll_scan_results(&mut self) {
+        while let Ok(outcome) = self.scan_rx.try_recv() {
+            self.scanning_local = false;
+            let issues = outcome.report.issues.len();
+            let incoming = outcome
+                .report
+                .tracks
+                .into_iter()
+                .map(convert_engine_track)
+                .collect::<Vec<_>>();
+            let count = incoming.len();
+            let before_current = self.state.playback.current_id();
+            let was_playing = self.state.playback.is_playing;
+            self.state.sync_local_tracks(incoming, outcome.roots);
+            if before_current != self.state.playback.current_id() {
+                if was_playing && self.state.playback.is_playing {
+                    self.apply_playback_to_engine();
+                } else if self.state.playback.current_id().is_none() {
+                    if let Some(engine) = &self.playback_engine {
+                        engine.stop();
+                    }
+                }
+            }
+            let text = trf(
+                self.locale,
+                MessageKey::ToastScanComplete,
+                &[
+                    ("tracks", &count.to_string()),
+                    ("issues", &issues.to_string()),
+                ],
+            );
+            self.toast = Some(Toast {
+                text,
+                remaining_ms: TOAST_DURATION_MS,
+            });
+        }
+    }
+
+    fn tick_playback(&mut self, delta_ms: u32) {
+        let (events, initial_snapshot) = match self.playback_engine.as_ref() {
+            Some(engine) => (engine.drain_events(), Some(engine.snapshot())),
+            None => {
+                self.state.tick(delta_ms);
+                return;
+            }
+        };
+        let mut ended_path: Option<PathBuf> = None;
+        let mut error_message: Option<String> = None;
+        for event in events {
+            match event {
+                PlayerEvent::TrackEnded { path } => ended_path = Some(path),
+                PlayerEvent::Error { message, .. } => error_message = Some(message),
+                _ => {}
+            }
+        }
+        if let Some(message) = error_message {
+            if self.state.current_source_path().is_some() {
+                self.state.playback.is_playing = false;
+            }
+            let text = trf(
+                self.locale,
+                MessageKey::ToastPlaybackError,
+                &[("message", &message)],
+            );
+            self.toast = Some(Toast {
+                text,
+                remaining_ms: TOAST_DURATION_MS,
+            });
+        }
+        if let Some(path) = ended_path {
+            let current_path = self.state.current_source_path().map(PathBuf::from);
+            if self.state.playback.is_playing && current_path.as_deref() == Some(path.as_path()) {
+                self.state.next_track();
+                self.apply_playback_to_engine();
+            }
+        }
+        let current_path = self.state.current_source_path().map(PathBuf::from);
+        if let Some(path) = current_path {
+            let snapshot = self
+                .playback_engine
+                .as_ref()
+                .map(|engine| engine.snapshot())
+                .or(initial_snapshot);
+            if let Some(snapshot) = snapshot {
+                if snapshot.current_path.as_deref() == Some(path.as_path())
+                    && matches!(
+                        snapshot.state,
+                        PlaybackState::Playing | PlaybackState::Paused
+                    )
+                {
+                    let duration = self
+                        .state
+                        .current_track()
+                        .map(|track| track.duration_ms)
+                        .unwrap_or(0);
+                    self.state.playback.position_ms =
+                        snapshot.position_ms.min(u64::from(duration)) as u32;
+                }
+            }
+        } else {
+            self.state.tick(delta_ms);
+        }
+    }
+}
+
+fn normalized_root(path: PathBuf) -> String {
+    let path = std::path::absolute(&path).unwrap_or(path);
+    let mut text = path.to_string_lossy().to_string();
+    #[cfg(windows)]
+    if let Some(stripped) = text.strip_prefix("\\\\?\\") {
+        text = stripped.to_string();
+    }
+    while text.len() > 3 && (text.ends_with('\\') || text.ends_with('/')) {
+        text.pop();
+    }
+    text
+}
+
+fn normalized_roots(roots: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut normalized = Vec::new();
+    for root in roots {
+        let trimmed = root.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let path = normalized_root(PathBuf::from(trimmed));
+        if seen.insert(path.to_ascii_lowercase()) {
+            normalized.push(path);
+        }
+    }
+    normalized
+}
+
+fn spawn_local_scan(roots: Vec<String>, tx: Sender<ScanOutcome>) -> bool {
+    std::thread::Builder::new()
+        .name("x-music-scan".to_owned())
+        .spawn(move || {
+            let paths = roots
+                .iter()
+                .map(PathBuf::from)
+                .collect::<Vec<PathBuf>>();
+            let report = x_music_engine::library::scan_roots(&paths, &ScanOptions::default());
+            let _ = tx.send(ScanOutcome { roots, report });
+        })
+        .is_ok()
+}
+
+fn convert_engine_format(format: MediaFormat) -> AudioFormat {
+    match format {
+        MediaFormat::Flac => AudioFormat::Flac,
+        MediaFormat::Mp3 => AudioFormat::Mp3,
+        MediaFormat::Wav => AudioFormat::Wav,
+        MediaFormat::Ogg => AudioFormat::Ogg,
+        MediaFormat::Aac => AudioFormat::Aac,
+        MediaFormat::M4a => AudioFormat::M4a,
+        MediaFormat::Aiff => AudioFormat::Aiff,
+        MediaFormat::Caf => AudioFormat::Caf,
+    }
+}
+
+fn convert_engine_lyrics(lyrics: TrackLyrics, duration_ms: u32) -> Vec<LyricLine> {
+    if !lyrics.synced.is_empty() {
+        return lyrics.synced;
+    }
+    if let Some(unsynced) = lyrics.unsynced {
+        let lines = unsynced
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        if lines.is_empty() {
+            return Vec::new();
+        }
+        let step = (duration_ms / lines.len().max(1) as u32).max(1);
+        return lines
+            .into_iter()
+            .enumerate()
+            .map(|(index, line)| LyricLine {
+                at_ms: index as u32 * step,
+                original: line.to_owned(),
+                translation: None,
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
+fn cover_for_path(path: &str) -> CoverId {
+    let mut hash = 2_166_136_261u32;
+    for byte in path.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    match hash % 8 {
+        0 => CoverId::Polaris,
+        1 => CoverId::Night,
+        2 => CoverId::Tidal,
+        3 => CoverId::Orbit,
+        4 => CoverId::Amber,
+        5 => CoverId::Rain,
+        6 => CoverId::Signal,
+        _ => CoverId::Static,
+    }
+}
+
+fn convert_engine_track(track: EngineLibraryTrack) -> (String, Track) {
+    let path = track.path.to_string_lossy().to_string();
+    let duration_ms = u32::try_from(track.duration_ms).unwrap_or(u32::MAX);
+    let lyrics = convert_engine_lyrics(track.lyrics, duration_ms);
+    let title = if track.title.trim().is_empty() {
+        track
+            .path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Untitled".to_owned())
+    } else {
+        track.title
+    };
+    let track = Track {
+        id: TrackId(0),
+        title,
+        artist: track.artist,
+        album: track.album,
+        duration_ms,
+        format: convert_engine_format(track.format),
+        bit_depth: track.bit_depth,
+        sample_rate_khz: track.sample_rate_hz.and_then(|hz| {
+            if hz == 0 {
+                None
+            } else {
+                Some(((hz as f64) / 1000.0).round().clamp(1.0, u16::MAX as f64) as u16)
+            }
+        }),
+        year: track
+            .year
+            .and_then(|year| u16::try_from(year).ok())
+            .unwrap_or(0),
+        genre: track.genre.unwrap_or_default(),
+        cover: cover_for_path(&path),
+        liked: false,
+        local: true,
+        added_days_ago: 0,
+        lyrics,
+    };
+    (path, track)
 }
 
 fn input_style(theme: &Theme) -> InputStyle {

@@ -10,4 +10,5 @@ gpui = "0.3.0"
 gpui_platform = "0.3.0"
 unicode-segmentation = "1"
 x-music-core = { path = "../x-music-core" }
+x-music-engine = { path = "../x-music-engine" }
 x-music-i18n = { path = "../x-music-i18n" }

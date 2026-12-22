@@ -195,6 +195,28 @@ fn sanitize_library(library: &mut Library) {
     library
         .recent_ids
         .retain(|id| track_ids.contains(id) && recent_ids.insert(*id));
+
+    library.local_roots.retain_mut(|root| {
+        trim_in_place(root);
+        !root.is_empty()
+    });
+    let mut seen_roots = HashSet::new();
+    library
+        .local_roots
+        .retain(|root| seen_roots.insert(root.clone()));
+
+    let mut source_ids = HashSet::new();
+    library.local_sources.retain_mut(|source| {
+        trim_in_place(&mut source.path);
+        track_ids.contains(&source.track_id)
+            && !source.path.is_empty()
+            && source_ids.insert(source.track_id)
+    });
+    for source in &library.local_sources {
+        if let Some(track) = library.tracks.iter_mut().find(|track| track.id == source.track_id) {
+            track.local = true;
+        }
+    }
 }
 
 fn sanitize_track(track: &mut crate::Track) {
@@ -318,7 +340,7 @@ fn trim_in_place(value: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Playlist, PlaylistId, RepeatMode, Track};
+    use crate::{LocalSource, Playlist, PlaylistId, RepeatMode, Track};
 
     fn track(id: u32, duration_ms: u32) -> Track {
         Track {
@@ -743,6 +765,45 @@ mod tests {
         )
         .expect("oversized crossfade should clamp");
         assert_eq!(restored.library.settings.crossfade_ms, MAX_CROSSFADE_MS);
+    }
+
+    #[test]
+    fn local_sources_survive_roundtrip_and_invalid_entries_are_dropped() {
+        let mut state = state_with_tracks(vec![track(1, 1_000), track(2, 1_000)]);
+        state.library.local_roots = vec![
+            " C:/Music ".to_owned(),
+            "  ".to_owned(),
+            "C:/Music".to_owned(),
+        ];
+        state.library.local_sources = vec![
+            LocalSource {
+                track_id: TrackId(1),
+                path: " C:/Music/a.flac ".to_owned(),
+            },
+            LocalSource {
+                track_id: TrackId(99),
+                path: "C:/Music/missing.flac".to_owned(),
+            },
+            LocalSource {
+                track_id: TrackId(2),
+                path: "   ".to_owned(),
+            },
+        ];
+        let json = PersistedState::from_state(&state)
+            .to_json()
+            .expect("local library should serialize");
+        let restored = restore_state(&json).expect("local library should restore");
+        assert_eq!(restored.library.local_roots, vec!["C:/Music".to_owned()]);
+        assert_eq!(restored.library.local_sources.len(), 1);
+        assert_eq!(
+            restored.library.local_sources[0],
+            LocalSource {
+                track_id: TrackId(1),
+                path: "C:/Music/a.flac".to_owned(),
+            }
+        );
+        assert!(restored.library.track(TrackId(1)).unwrap().local);
+        assert!(!restored.library.track(TrackId(2)).unwrap().local);
     }
 
     #[test]

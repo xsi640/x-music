@@ -1225,6 +1225,7 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let region = app.region();
     let metrics = app.metrics();
     let content_w = content_width(app);
+    let has_local_sources = !app.state.library.local_sources.is_empty();
     let active_filter = app.library_filter;
     let total_count = app.state.library.tracks.len();
     let downloaded_count = app
@@ -1270,12 +1271,21 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 .items_center()
                 .gap(px(8.0))
                 .flex_wrap()
-                .child(pill_badge(
-                    tr(locale, MessageKey::CommonDemoMode),
-                    false,
-                    None,
-                    &theme,
-                ))
+                .child(if has_local_sources {
+                    pill_badge(
+                        tr(locale, MessageKey::LocalSyncedBadge),
+                        true,
+                        Some(icons::CHECK),
+                        &theme,
+                    )
+                } else {
+                    pill_badge(
+                        tr(locale, MessageKey::CommonDemoMode),
+                        false,
+                        None,
+                        &theme,
+                    )
+                })
                 .child(
                     secondary_button(
                         "library-import-folder",
@@ -1291,8 +1301,8 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                         tr(locale, MessageKey::LibraryImportFolder).to_owned(),
                         A11yState::None,
                     )
-                    .a11y_activate(cx, |app, _, cx| {
-                        app.notify_key(MessageKey::ToastDemoNotice, cx)
+                    .a11y_activate(cx, |app, window, cx| {
+                        app.choose_local_folder(window, cx)
                     }),
                 ),
         );
@@ -1396,8 +1406,8 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 tr(locale, MessageKey::LibraryImportFolder).to_owned(),
                 A11yState::None,
             )
-            .a11y_activate(cx, |app, _, cx| {
-                app.notify_key(MessageKey::ToastDemoNotice, cx)
+            .a11y_activate(cx, |app, window, cx| {
+                app.choose_local_folder(window, cx)
             }),
         );
         root = root.child(
@@ -1555,6 +1565,8 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let region = app.region();
     let metrics = app.metrics();
     let content_w = content_width(app);
+    let has_local_sources = !app.state.library.local_sources.is_empty();
+    let scanning_local = app.scanning_local;
     let tracks: Vec<Track> = app.local_tracks().into_iter().cloned().collect();
     let total_ms: u32 = tracks.iter().map(|track| track.duration_ms).sum();
     let total_duration = format_total_duration(locale, total_ms);
@@ -1562,18 +1574,13 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .iter()
         .filter(|track| XMusicApp::is_hi_res(track))
         .count();
-    let flac_count = tracks
-        .iter()
-        .filter(|track| track.format == AudioFormat::Flac)
-        .count();
-    let alac_count = tracks
-        .iter()
-        .filter(|track| track.format == AudioFormat::Alac)
-        .count();
-    let mp3_count = tracks
-        .iter()
-        .filter(|track| track.format == AudioFormat::Mp3)
-        .count();
+    let format_counts = AudioFormat::ALL.map(|format| {
+        let count = tracks
+            .iter()
+            .filter(|track| track.format == format)
+            .count();
+        (format, count)
+    });
 
     let header = div()
         .flex()
@@ -1598,12 +1605,21 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 .items_center()
                 .gap(px(8.0))
                 .flex_wrap()
-                .child(pill_badge(
-                    tr(locale, MessageKey::CommonDemoMode),
-                    false,
-                    None,
-                    &theme,
-                ))
+                .child(if has_local_sources {
+                    pill_badge(
+                        tr(locale, MessageKey::LocalSyncedBadge),
+                        true,
+                        Some(icons::CHECK),
+                        &theme,
+                    )
+                } else {
+                    pill_badge(
+                        tr(locale, MessageKey::CommonDemoMode),
+                        false,
+                        None,
+                        &theme,
+                    )
+                })
                 .child(
                     secondary_button(
                         "local-scan-folder",
@@ -1619,8 +1635,8 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                         tr(locale, MessageKey::LocalScanFolder).to_owned(),
                         A11yState::None,
                     )
-                    .a11y_activate(cx, |app, _, cx| {
-                        app.notify_key(MessageKey::ToastDemoNotice, cx)
+                    .a11y_activate(cx, |app, window, cx| {
+                        app.choose_local_folder(window, cx)
                     }),
                 ),
         );
@@ -1651,8 +1667,8 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
             tr(locale, MessageKey::LocalScanFolder).to_owned(),
             A11yState::None,
         )
-        .a11y_activate(cx, |app, _, cx| {
-            app.notify_key(MessageKey::ToastDemoNotice, cx)
+        .a11y_activate(cx, |app, window, cx| {
+            app.choose_local_folder(window, cx)
         });
         return root.child(
             empty_panel(
@@ -1723,18 +1739,28 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 .items_center()
                 .gap(px(7.0))
                 .flex_wrap()
-                .child(pill_badge(
-                    tr(locale, MessageKey::LocalSyncedBadge),
-                    true,
-                    Some(icons::CHECK),
-                    &theme,
-                ))
-                .child(pill_badge(
-                    tr(locale, MessageKey::CommonDemoMode),
-                    false,
-                    None,
-                    &theme,
-                )),
+                .child(if scanning_local {
+                    pill_badge(
+                        tr(locale, MessageKey::LocalScanning),
+                        false,
+                        None,
+                        &theme,
+                    )
+                } else if has_local_sources {
+                    pill_badge(
+                        tr(locale, MessageKey::LocalSyncedBadge),
+                        true,
+                        Some(icons::CHECK),
+                        &theme,
+                    )
+                } else {
+                    pill_badge(
+                        tr(locale, MessageKey::CommonDemoMode),
+                        false,
+                        None,
+                        &theme,
+                    )
+                }),
         );
 
     let meta = div()
@@ -1785,11 +1811,7 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .items_center()
         .flex_wrap()
         .gap(px(8.0));
-    for (format, count) in [
-        (AudioFormat::Flac, flac_count),
-        (AudioFormat::Alac, alac_count),
-        (AudioFormat::Mp3, mp3_count),
-    ] {
+    for (format, count) in format_counts {
         if count == 0 {
             continue;
         }
