@@ -1,7 +1,11 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
     time::Duration,
 };
 
@@ -15,8 +19,11 @@ use x_music_core::{
     SearchResults, ThemeId, Track, TrackId,
 };
 use x_music_engine::{
-    LibraryTrack as EngineLibraryTrack, MediaFormat, PlaybackEngine, PlaybackState, PlayerEvent,
-    ScanOptions, ScanReport, TrackLyrics,
+    CancellationToken, CoverArt, GdStudioProvider, LibraryTrack as EngineLibraryTrack,
+    LyricsSource, MediaFormat, PlaybackEngine, PlaybackState, PlayerEvent, ProviderErrorCode,
+    ProviderLyrics, ProviderRegistry, ProviderResult, ProviderSearchPage, ProviderSearchRequest,
+    ProviderTrack, ScanOptions, ScanProgress, ScanReport, TrackLyrics, download_url_to_file,
+    lyrics::{merge_translations, parse_lyrics_text},
 };
 use x_music_i18n::{
     Locale, MessageKey, Region, format_media_duration, format_relative_days, format_total_duration,
@@ -28,12 +35,15 @@ use crate::{
     components,
     responsive::{Breakpoint, LayoutMetrics, default_lyrics_open, layout_for_size},
     storage::{self, AutoSaveOutcome, LoadStatus, PersistenceManager},
+    system::{SystemCommand, SystemIntegration, TrayState},
     text_input::{InputStyle, TextInput},
     theme::Theme,
 };
 
 pub const TOAST_DURATION_MS: u16 = 4_000;
 const TICK_INTERVAL_MS: u64 = 250;
+const ONLINE_SEARCH_DEBOUNCE_MS: u16 = 350;
+const ONLINE_SEARCH_LIMIT: usize = 24;
 
 actions!(
     xmusic,
@@ -75,10 +85,27 @@ impl LibraryFilter {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastKind {
+    #[default]
+    Info,
+    Success,
+    Error,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
     pub text: String,
     pub remaining_ms: u16,
+    pub kind: ToastKind,
+}
+
+/// Open right-click context menu for a track row.
+#[derive(Clone, Debug)]
+pub struct TrackContextMenu {
+    pub track_id: TrackId,
+    pub playlist_id: Option<PlaylistId>,
+    pub position: gpui::Point<gpui::Pixels>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -185,6 +212,48 @@ struct ScanOutcome {
     report: ScanReport,
 }
 
+#[derive(Clone, Debug)]
+pub struct OnlineSearchItem {
+    pub provider_id: String,
+    pub track: ProviderTrack,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnlineSearchStatus {
+    Idle,
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+struct OnlineTrackMeta {
+    provider_id: String,
+    remote_id: String,
+}
+
+struct OnlineSearchOutcome {
+    seq: u64,
+    query: String,
+    provider_id: String,
+    result: ProviderResult<ProviderSearchPage>,
+}
+
+enum OnlineJobOutcome {
+    AudioReady {
+        track_id: TrackId,
+        result: ProviderResult<PathBuf>,
+    },
+    LyricsReady {
+        track_id: TrackId,
+        result: ProviderResult<ProviderLyrics>,
+    },
+    CoverReady {
+        track_id: TrackId,
+        result: ProviderResult<PathBuf>,
+    },
+}
+
 pub struct XMusicApp {
     pub state: AppState,
     pub width: f32,
@@ -211,6 +280,10 @@ pub struct XMusicApp {
     pub queue_open: bool,
     pub create_open: bool,
     pub add_to_playlist_for: Option<TrackId>,
+    pub add_to_playlist_targets: Vec<TrackId>,
+    pub selected_track_ids: Vec<TrackId>,
+    pub selection_anchor: Option<TrackId>,
+    pub context_menu: Option<TrackContextMenu>,
     pub toast: Option<Toast>,
     pub create_error: Option<MessageKey>,
     pub add_playlist_error: Option<MessageKey>,
@@ -233,9 +306,35 @@ pub struct XMusicApp {
     queue_focus_restore_epoch: u64,
     persistence: PersistenceManager,
     playback_engine: Option<PlaybackEngine>,
+    providers: ProviderRegistry,
+    online_results: Vec<OnlineSearchItem>,
+    pub online_status: OnlineSearchStatus,
+    online_search_seq: u64,
+    online_search_pending_ms: Option<u16>,
+    online_search_cancel: Option<CancellationToken>,
+    online_search_tx: Sender<OnlineSearchOutcome>,
+    online_search_rx: Receiver<OnlineSearchOutcome>,
+    online_job_tx: Sender<OnlineJobOutcome>,
+    online_job_rx: Receiver<OnlineJobOutcome>,
+    online_tracks: HashMap<TrackId, OnlineTrackMeta>,
+    online_audio_paths: HashMap<TrackId, PathBuf>,
+    online_pending_audio: HashSet<TrackId>,
+    online_lyrics_loaded: HashSet<TrackId>,
+    online_cover_loaded: HashSet<TrackId>,
+    online_track_lookup: HashMap<(String, String), TrackId>,
+    online_covers: HashMap<TrackId, PathBuf>,
+    system: SystemIntegration,
     scan_tx: Sender<ScanOutcome>,
     scan_rx: Receiver<ScanOutcome>,
+    scan_progress_tx: Sender<ScanProgress>,
+    scan_progress_rx: Receiver<ScanProgress>,
+    scan_cancel: Option<Arc<AtomicBool>>,
     pub scanning_local: bool,
+    pub scan_cancelling: bool,
+    pub scan_progress: Option<ScanProgress>,
+    pub missing_tracks: HashSet<TrackId>,
+    pub audio_error: Option<String>,
+    local_covers: HashMap<TrackId, PathBuf>,
     pub _task: Task<()>,
     pub _subscriptions: Vec<Subscription>,
 }
@@ -246,17 +345,48 @@ impl XMusicApp {
         let load_status = loaded.status;
         let persistence = PersistenceManager::from_load(&loaded);
         let state = loaded.state;
-        let playback_engine = PlaybackEngine::new().ok();
-        if let Some(engine) = &playback_engine {
-            engine.set_volume(state.playback.volume.clamp(0.0, 1.0));
-        }
-        let (scan_tx, scan_rx) = mpsc::channel();
-        let startup_roots = state.library.local_roots.clone();
-        let scanning_local = if startup_roots.is_empty() {
-            false
-        } else {
-            spawn_local_scan(normalized_roots(startup_roots), scan_tx.clone())
+        let initial_reduce_motion = state.library.settings.reduce_motion;
+        let initial_crossfade_ms = state.library.settings.crossfade_ms;
+        cx.set_reduce_motion(initial_reduce_motion);
+        let missing_tracks: HashSet<TrackId> = state
+            .library
+            .local_sources
+            .iter()
+            .filter(|source| !Path::new(&source.path).exists())
+            .map(|source| source.track_id)
+            .collect();
+        let (playback_engine, audio_error) = match PlaybackEngine::new() {
+            Ok(engine) => {
+                engine.set_volume(state.playback.volume.clamp(0.0, 1.0));
+                engine.set_crossfade_ms(u32::from(initial_crossfade_ms));
+                (Some(engine), None)
+            }
+            Err(error) => (None, Some(error.to_string())),
         };
+        let (scan_tx, scan_rx) = mpsc::channel();
+        let (scan_progress_tx, scan_progress_rx) = mpsc::channel();
+        let (online_search_tx, online_search_rx) = mpsc::channel();
+        let (online_job_tx, online_job_rx) = mpsc::channel();
+        let mut providers = ProviderRegistry::new();
+        providers.register(Arc::new(GdStudioProvider::new()));
+        let startup_roots = normalized_roots(state.library.local_roots.clone());
+        let system = SystemIntegration::start();
+        let (scanning_local, scan_cancel) = if startup_roots.is_empty() {
+            (false, None)
+        } else {
+            let cancel = Arc::new(AtomicBool::new(false));
+            if spawn_local_scan(
+                startup_roots,
+                scan_tx.clone(),
+                scan_progress_tx.clone(),
+                cancel.clone(),
+            ) {
+                (true, Some(cancel))
+            } else {
+                (false, None)
+            }
+        };
+        let scan_progress = scanning_local.then(ScanProgress::default);
         let last_volume = if state.playback.volume > 0.001 {
             state.playback.volume
         } else {
@@ -342,6 +472,7 @@ impl XMusicApp {
             let query = input.read(cx).content().to_string();
             if this.query != query {
                 this.query = query;
+                this.schedule_online_search();
                 cx.notify();
             }
         });
@@ -402,7 +533,9 @@ impl XMusicApp {
             if let Some(engine) = app.playback_engine.as_mut() {
                 engine.shutdown();
             }
-            app.persistence.flush(&app.state);
+            app.system.shutdown();
+            let persistence_state = app.state_for_persistence();
+            app.persistence.flush(&persistence_state);
             std::future::ready(())
         });
 
@@ -410,10 +543,12 @@ impl XMusicApp {
             LoadStatus::RestoredDefaults => Some(Toast {
                 text: tr(locale, MessageKey::ToastStateReset).to_owned(),
                 remaining_ms: TOAST_DURATION_MS,
+                kind: ToastKind::Info,
             }),
             LoadStatus::ReadFailed => Some(Toast {
                 text: tr(locale, MessageKey::ToastStateUnreadable).to_owned(),
                 remaining_ms: TOAST_DURATION_MS,
+                kind: ToastKind::Error,
             }),
             LoadStatus::Loaded | LoadStatus::FirstRun => None,
         };
@@ -424,7 +559,7 @@ impl XMusicApp {
                     .timer(Duration::from_millis(TICK_INTERVAL_MS))
                     .await;
                 let updated = this.update(cx, |app, cx| {
-                    app.tick(TICK_INTERVAL_MS as u32);
+                    app.tick(TICK_INTERVAL_MS as u32, cx);
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -433,7 +568,7 @@ impl XMusicApp {
             }
         });
 
-        Self {
+        let app = Self {
             state,
             width,
             height,
@@ -459,6 +594,10 @@ impl XMusicApp {
             queue_open: false,
             create_open: false,
             add_to_playlist_for: None,
+            add_to_playlist_targets: Vec::new(),
+            selected_track_ids: Vec::new(),
+            selection_anchor: None,
+            context_menu: None,
             toast: startup_toast,
             create_error: None,
             add_playlist_error: None,
@@ -481,9 +620,35 @@ impl XMusicApp {
             queue_focus_restore_epoch: 0,
             persistence,
             playback_engine,
+            providers,
+            online_results: Vec::new(),
+            online_status: OnlineSearchStatus::Idle,
+            online_search_seq: 0,
+            online_search_pending_ms: None,
+            online_search_cancel: None,
+            online_search_tx,
+            online_search_rx,
+            online_job_tx,
+            online_job_rx,
+            online_tracks: HashMap::new(),
+            online_audio_paths: HashMap::new(),
+            online_pending_audio: HashSet::new(),
+            online_lyrics_loaded: HashSet::new(),
+            online_cover_loaded: HashSet::new(),
+            online_track_lookup: HashMap::new(),
+            online_covers: HashMap::new(),
+            system,
             scan_tx,
             scan_rx,
+            scan_progress_tx,
+            scan_progress_rx,
+            scan_cancel,
             scanning_local,
+            scan_cancelling: false,
+            scan_progress,
+            missing_tracks,
+            audio_error,
+            local_covers: HashMap::new(),
             _task: task,
             _subscriptions: vec![
                 search_subscription,
@@ -494,7 +659,9 @@ impl XMusicApp {
                 bounds_subscription,
                 quit_subscription,
             ],
-        }
+        };
+        app.sync_system_tray();
+        app
     }
 
     pub fn theme(&self) -> &Theme {
@@ -558,6 +725,74 @@ impl XMusicApp {
         self.state.current_track()
     }
 
+    pub fn track_cover_path(&self, track_id: TrackId) -> Option<&Path> {
+        self.online_covers
+            .get(&track_id)
+            .or_else(|| self.local_covers.get(&track_id))
+            .map(PathBuf::as_path)
+    }
+
+    pub fn online_results(&self) -> &[OnlineSearchItem] {
+        &self.online_results
+    }
+
+    pub fn online_status(&self) -> &OnlineSearchStatus {
+        &self.online_status
+    }
+
+    pub fn has_enabled_online_provider(&self) -> bool {
+        self.providers.providers().iter().any(|provider| {
+            provider.capabilities().search_tracks && self.provider_enabled(provider.id())
+        })
+    }
+
+    fn state_for_persistence(&self) -> AppState {
+        if self.online_tracks.is_empty() {
+            return self.state.clone();
+        }
+        let mut state = self.state.clone();
+        state
+            .library
+            .tracks
+            .retain(|track| !self.online_tracks.contains_key(&track.id));
+        state
+    }
+
+    pub fn is_online_track(&self, track_id: TrackId) -> bool {
+        self.online_tracks.contains_key(&track_id)
+    }
+
+    pub fn is_online_audio_loading(&self, track_id: TrackId) -> bool {
+        self.is_online_track(track_id) && self.online_pending_audio.contains(&track_id)
+    }
+
+    pub fn online_result_loading(&self, index: usize) -> bool {
+        self.online_result_track_id(index)
+            .is_some_and(|track_id| self.online_pending_audio.contains(&track_id))
+    }
+
+    pub fn online_result_active(&self, index: usize) -> bool {
+        self.online_result_track_id(index)
+            .is_some_and(|track_id| self.state.playback.current_id() == Some(track_id))
+    }
+
+    fn online_result_track_id(&self, index: usize) -> Option<TrackId> {
+        let item = self.online_results.get(index)?;
+        self.online_track_lookup
+            .get(&(item.provider_id.clone(), item.track.id.clone()))
+            .copied()
+    }
+
+    pub fn playlist_cover_paths(&self, playlist: &Playlist) -> Vec<Option<PathBuf>> {
+        playlist
+            .track_ids
+            .iter()
+            .filter_map(|track_id| self.track_cover_path(*track_id).map(PathBuf::from))
+            .take(4)
+            .map(Some)
+            .collect()
+    }
+
     pub fn is_playing(&self) -> bool {
         self.state.playback.is_playing
     }
@@ -581,6 +816,26 @@ impl XMusicApp {
         &self.state.library.playlists
     }
 
+    pub fn visible_playlists(&self) -> Vec<&Playlist> {
+        self.state.library.visible_playlists()
+    }
+
+    pub fn visible_recent_tracks(&self) -> Vec<&Track> {
+        self.state
+            .recent_tracks()
+            .into_iter()
+            .filter(|track| self.state.library.is_track_visible(track.id))
+            .collect()
+    }
+
+    pub fn visible_favorites(&self) -> Vec<&Track> {
+        self.state
+            .favorites()
+            .into_iter()
+            .filter(|track| self.state.library.is_track_visible(track.id))
+            .collect()
+    }
+
     pub fn playlist_tracks(&self, id: &PlaylistId) -> Vec<&Track> {
         self.state
             .playlist(id)
@@ -588,6 +843,7 @@ impl XMusicApp {
                 playlist
                     .track_ids
                     .iter()
+                    .filter(|track_id| self.state.library.is_track_visible(**track_id))
                     .filter_map(|track_id| self.state.library.track(*track_id))
                     .collect()
             })
@@ -599,12 +855,23 @@ impl XMusicApp {
             .playback
             .queue
             .iter()
+            .filter(|track_id| self.state.library.is_track_visible(**track_id))
             .filter_map(|track_id| self.state.library.track(*track_id))
             .collect()
     }
 
     pub fn search_results(&self) -> SearchResults {
-        self.state.search(&self.query, self.search_filter)
+        let mut results = self.state.search(&self.query, self.search_filter);
+        let library = &self.state.library;
+        results.track_ids.retain(|id| library.is_track_visible(*id));
+        results.playlist_ids.retain(|id| {
+            library
+                .playlists
+                .iter()
+                .find(|playlist| &playlist.id == id)
+                .is_some_and(|playlist| library.is_playlist_visible(playlist))
+        });
+        results
     }
 
     pub fn active_track_id(&self) -> Option<TrackId> {
@@ -622,14 +889,15 @@ impl XMusicApp {
         if !self.query.is_empty() {
             self.query.clear();
         }
+        self.reset_online_search();
         cx.notify();
     }
 
     pub fn filtered_library_tracks(&self) -> Vec<&Track> {
         self.state
             .library
-            .tracks
-            .iter()
+            .visible_tracks()
+            .into_iter()
             .filter(|track| match self.library_filter {
                 LibraryFilter::All => true,
                 LibraryFilter::Downloaded => track.local,
@@ -641,8 +909,8 @@ impl XMusicApp {
     pub fn local_tracks(&self) -> Vec<&Track> {
         self.state
             .library
-            .tracks
-            .iter()
+            .visible_tracks()
+            .into_iter()
             .filter(|track| track.local)
             .collect()
     }
@@ -655,8 +923,8 @@ impl XMusicApp {
         let needle = self.create_filter.trim().to_lowercase();
         self.state
             .library
-            .tracks
-            .iter()
+            .visible_tracks()
+            .into_iter()
             .filter(|track| {
                 needle.is_empty()
                     || format!(
@@ -716,38 +984,93 @@ impl XMusicApp {
     }
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.reset_selection_for_navigation();
         self.state.navigate(route);
         cx.notify();
     }
 
     pub fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.reset_selection_for_navigation();
         self.state.open_playlist(id);
         cx.notify();
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.reset_selection_for_navigation();
         self.state.back();
         cx.notify();
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
+        self.reset_selection_for_navigation();
         self.state.forward();
         cx.notify();
     }
 
+    fn reset_selection_for_navigation(&mut self) {
+        self.selected_track_ids.clear();
+        self.selection_anchor = None;
+        self.context_menu = None;
+    }
+
     pub fn play_track(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        if !self.prepare_track_playback(id, cx) {
+            return;
+        }
         self.state.play_track(id);
         self.apply_playback_to_engine();
         cx.notify();
     }
 
     pub fn play_playlist(&mut self, id: PlaylistId, start: usize, cx: &mut Context<Self>) {
+        if let Some(track_id) = self
+            .state
+            .playlist(&id)
+            .and_then(|playlist| playlist.track_ids.get(start).copied())
+        {
+            if !self.prepare_track_playback(track_id, cx) {
+                return;
+            }
+        }
         self.state.play_playlist(&id, start);
         self.apply_playback_to_engine();
         cx.notify();
     }
 
+    /// Activate a row inside the queue drawer, keeping the existing queue and
+    /// context playlist while routing playback through the same guarded path as
+    /// the rest of the UI.
+    pub fn activate_queue_index(
+        &mut self,
+        track_id: TrackId,
+        track_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let queue = self.state.playback.queue.clone();
+        if queue.get(track_index).copied() != Some(track_id) {
+            return;
+        }
+        if self.state.playback.current_id() == Some(track_id) {
+            self.toggle_playback(cx);
+            return;
+        }
+        if !self.prepare_track_playback(track_id, cx) {
+            return;
+        }
+        let context = self.state.playback.context_playlist.clone();
+        self.state.playback.set_queue(queue, track_index, context);
+        self.apply_playback_to_engine();
+        cx.notify();
+    }
+
     pub fn toggle_playback(&mut self, cx: &mut Context<Self>) {
+        if !self.state.playback.is_playing {
+            if let Some(id) = self.state.playback.current_id() {
+                if !self.prepare_track_playback(id, cx) {
+                    return;
+                }
+            }
+        }
         self.state.toggle_current_playback();
         self.apply_playback_to_engine();
         cx.notify();
@@ -755,14 +1078,290 @@ impl XMusicApp {
 
     pub fn next_track(&mut self, cx: &mut Context<Self>) {
         self.state.next_track();
-        self.apply_playback_to_engine();
-        cx.notify();
+        self.finish_track_change(cx);
     }
 
     pub fn previous_track(&mut self, cx: &mut Context<Self>) {
         self.state.previous_track();
+        self.finish_track_change(cx);
+    }
+
+    fn finish_track_change(&mut self, cx: &mut Context<Self>) {
+        if self.state.playback.is_playing {
+            if let Some(id) = self.state.playback.current_id() {
+                if !self.prepare_track_playback(id, cx) {
+                    self.state.playback.is_playing = false;
+                }
+            }
+        }
         self.apply_playback_to_engine();
         cx.notify();
+    }
+
+    /// Validate a track before handing it to the engine. Local-source tracks
+    /// need an existing file and a working output device; bundled demo tracks
+    /// keep using the simulated fallback when no engine is available.
+    fn prepare_track_playback(&mut self, id: TrackId, cx: &mut Context<Self>) -> bool {
+        if self.missing_tracks.contains(&id) {
+            self.notify_key_kind(MessageKey::ToastPlaybackMissingFile, ToastKind::Error, cx);
+            return false;
+        }
+        if let Some(meta) = self.online_tracks.get(&id).cloned() {
+            self.missing_tracks.remove(&id);
+            self.start_online_metadata_jobs(id, &meta);
+            if !self.ensure_playback_engine() {
+                self.notify_key_kind(MessageKey::ToastAudioUnavailable, ToastKind::Error, cx);
+                return false;
+            }
+            if self
+                .playback_path_for(id)
+                .is_some_and(|path| path.exists())
+            {
+                return true;
+            }
+            self.start_online_audio_download(id, &meta, cx);
+            return true;
+        }
+        let Some(path) = self.state.library.source_path(id).map(PathBuf::from) else {
+            return true;
+        };
+        if !path.exists() {
+            self.missing_tracks.insert(id);
+            self.notify_key_kind(MessageKey::ToastPlaybackMissingFile, ToastKind::Error, cx);
+            return false;
+        }
+        self.missing_tracks.remove(&id);
+        if !self.ensure_playback_engine() {
+            self.notify_key_kind(MessageKey::ToastAudioUnavailable, ToastKind::Error, cx);
+            return false;
+        }
+        true
+    }
+
+    fn playback_path_for(&self, track_id: TrackId) -> Option<PathBuf> {
+        if let Some(path) = self.online_audio_paths.get(&track_id) {
+            if path.exists() {
+                return Some(path.clone());
+            }
+        }
+        self.state
+            .library
+            .source_path(track_id)
+            .map(PathBuf::from)
+    }
+
+    fn start_online_audio_download(
+        &mut self,
+        track_id: TrackId,
+        meta: &OnlineTrackMeta,
+        cx: &mut Context<Self>,
+    ) {
+        if self.online_pending_audio.contains(&track_id) {
+            return;
+        }
+        let cache_dir = storage::default_online_cache_dir();
+        let path = cache_dir.join(format!("online-{:08x}.mp3", track_id.0));
+        if path.exists() {
+            self.online_audio_paths.insert(track_id, path);
+            return;
+        }
+        let Some(provider) = self
+            .providers
+            .providers()
+            .iter()
+            .find(|provider| provider.id() == meta.provider_id)
+            .cloned()
+        else {
+            let message = trf(
+                self.locale,
+                MessageKey::ToastOnlinePlaybackFailed,
+                &[(
+                    "message",
+                    &provider_error_message(self.locale, ProviderErrorCode::NotFound).to_string(),
+                )],
+            );
+            self.notify_toast_kind(message, ToastKind::Error, cx);
+            return;
+        };
+        self.online_pending_audio.insert(track_id);
+        let tx = self.online_job_tx.clone();
+        let meta = meta.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name("x-music-online-audio".into())
+            .spawn(move || {
+                let result = (|| -> ProviderResult<PathBuf> {
+                    let stream = provider.resolve_stream(&meta.remote_id, Some("320k"))?;
+                    if stream.drm {
+                        return Err(x_music_engine::ProviderError::new(
+                            ProviderErrorCode::NotSupported,
+                            "drm protected stream",
+                        ));
+                    }
+                    download_url_to_file(&stream.url, &path)?;
+                    Ok(path.clone())
+                })();
+                let _ = tx.send(OnlineJobOutcome::AudioReady { track_id, result });
+            });
+        if spawn_result.is_err() {
+            self.online_pending_audio.remove(&track_id);
+            let locale = self.locale;
+            let message = trf(
+                locale,
+                MessageKey::ToastOnlinePlaybackFailed,
+                &[(
+                    "message",
+                    &provider_error_message(locale, ProviderErrorCode::Unavailable).to_string(),
+                )],
+            );
+            self.notify_toast_kind(message, ToastKind::Error, cx);
+        }
+    }
+
+    fn start_online_metadata_jobs(&mut self, track_id: TrackId, meta: &OnlineTrackMeta) {
+        let Some(provider) = self
+            .providers
+            .providers()
+            .iter()
+            .find(|provider| provider.id() == meta.provider_id)
+            .cloned()
+        else {
+            return;
+        };
+        if !self.online_lyrics_loaded.contains(&track_id) {
+            self.online_lyrics_loaded.insert(track_id);
+            let tx = self.online_job_tx.clone();
+            let provider = provider.clone();
+            let remote_id = meta.remote_id.clone();
+            let _ = std::thread::Builder::new()
+                .name("x-music-online-lyrics".into())
+                .spawn(move || {
+                    let result = provider.fetch_lyrics(&remote_id);
+                    let _ = tx.send(OnlineJobOutcome::LyricsReady { track_id, result });
+                });
+        }
+        if !self.online_cover_loaded.contains(&track_id) {
+            self.online_cover_loaded.insert(track_id);
+            let tx = self.online_job_tx.clone();
+            let remote_id = meta.remote_id.clone();
+            let _ = std::thread::Builder::new()
+                .name("x-music-online-cover".into())
+                .spawn(move || {
+                    let result = (|| -> ProviderResult<PathBuf> {
+                        let data = provider.fetch_cover(&remote_id, 512)?;
+                        if data.is_empty() {
+                            return Err(x_music_engine::ProviderError::new(
+                                ProviderErrorCode::InvalidResponse,
+                                "empty cover",
+                            ));
+                        }
+                        let cover = CoverArt {
+                            mime: String::new(),
+                            data,
+                        };
+                        let dir = storage::default_cover_cache_dir();
+                        save_cover_to_cache(&cover, &dir).ok_or_else(|| {
+                            x_music_engine::ProviderError::new(
+                                ProviderErrorCode::InvalidResponse,
+                                "invalid cover",
+                            )
+                        })
+                    })();
+                    let _ = tx.send(OnlineJobOutcome::CoverReady { track_id, result });
+                });
+        }
+    }
+
+    fn poll_online_jobs(&mut self, cx: &mut Context<Self>) {
+        while let Ok(outcome) = self.online_job_rx.try_recv() {
+            match outcome {
+                OnlineJobOutcome::AudioReady { track_id, result } => {
+                    self.online_pending_audio.remove(&track_id);
+                    match result {
+                        Ok(path) => {
+                            self.online_audio_paths.insert(track_id, path);
+                            let is_current = self.state.playback.current_id() == Some(track_id);
+                            if is_current && self.state.playback.is_playing {
+                                self.ensure_playback_engine();
+                                self.apply_playback_to_engine();
+                            }
+                            cx.notify();
+                        }
+                        Err(error) => {
+                            let message = trf(
+                                self.locale,
+                                MessageKey::ToastOnlinePlaybackFailed,
+                                &[(
+                                    "message",
+                                    &provider_error_message(self.locale, error.code),
+                                )],
+                            );
+                            self.notify_toast_kind(message, ToastKind::Error, cx);
+                            if self.state.playback.current_id() == Some(track_id) {
+                                self.state.playback.is_playing = false;
+                            }
+                        }
+                    }
+                }
+                OnlineJobOutcome::LyricsReady { track_id, result } => {
+                    if let Ok(lyrics) = result {
+                        if let Some(track) = self
+                            .state
+                            .library
+                            .tracks
+                            .iter_mut()
+                            .find(|track| track.id == track_id)
+                        {
+                            let duration_ms = track.duration_ms;
+                            track.lyrics = convert_online_lyrics(lyrics, duration_ms);
+                        }
+                        cx.notify();
+                    }
+                }
+                OnlineJobOutcome::CoverReady { track_id, result } => {
+                    if let Ok(path) = result {
+                        self.online_covers.insert(track_id, path);
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    fn ensure_playback_engine(&mut self) -> bool {
+        if self.playback_engine.is_some() {
+            return true;
+        }
+        match PlaybackEngine::new() {
+            Ok(engine) => {
+                engine.set_volume(self.state.playback.volume.clamp(0.0, 1.0));
+                engine.set_crossfade_ms(u32::from(self.state.library.settings.crossfade_ms));
+                self.playback_engine = Some(engine);
+                self.audio_error = None;
+                true
+            }
+            Err(error) => {
+                self.audio_error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    pub fn retry_audio_output(&mut self, cx: &mut Context<Self>) {
+        if self.ensure_playback_engine() {
+            if self.state.playback.is_playing {
+                if let Some(id) = self.state.playback.current_id() {
+                    if !self.prepare_track_playback(id, cx) {
+                        self.apply_playback_to_engine();
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            self.apply_playback_to_engine();
+            self.notify_key_kind(MessageKey::ToastAudioReady, ToastKind::Success, cx);
+        } else {
+            self.notify_key_kind(MessageKey::ToastAudioUnavailable, ToastKind::Error, cx);
+        }
     }
 
     pub fn seek_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
@@ -799,7 +1398,11 @@ impl XMusicApp {
                 Ok(Ok(None)) => return,
                 Ok(Err(_)) | Err(_) => {
                     let _ = this.update(cx, |app, cx| {
-                        app.notify_key(MessageKey::ToastScanPickerFailed, cx);
+                        app.notify_key_kind(
+                            MessageKey::ToastScanPickerFailed,
+                            ToastKind::Error,
+                            cx,
+                        );
                     });
                     return;
                 }
@@ -826,12 +1429,64 @@ impl XMusicApp {
             self.notify_key(MessageKey::ToastScanStarted, cx);
             return;
         }
-        if spawn_local_scan(roots, self.scan_tx.clone()) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        if spawn_local_scan(
+            roots,
+            self.scan_tx.clone(),
+            self.scan_progress_tx.clone(),
+            cancel.clone(),
+        ) {
             self.scanning_local = true;
+            self.scan_cancelling = false;
+            self.scan_progress = Some(ScanProgress::default());
+            self.scan_cancel = Some(cancel);
             self.notify_key(MessageKey::ToastScanStarted, cx);
         } else {
-            self.notify_key(MessageKey::ToastScanFailed, cx);
+            self.notify_key_kind(MessageKey::ToastScanFailed, ToastKind::Error, cx);
         }
+    }
+
+    pub fn cancel_local_scan(&mut self, cx: &mut Context<Self>) {
+        if !self.scanning_local || self.scan_cancelling {
+            return;
+        }
+        let Some(cancel) = &self.scan_cancel else {
+            return;
+        };
+        cancel.store(true, Ordering::Relaxed);
+        self.scan_cancelling = true;
+        self.notify_key(MessageKey::ToastScanCancelling, cx);
+    }
+
+    pub fn rescan_local_library(&mut self, cx: &mut Context<Self>) {
+        if self.state.library.local_roots.is_empty() {
+            return;
+        }
+        if self.scanning_local {
+            self.notify_key(MessageKey::ToastScanStarted, cx);
+            return;
+        }
+        self.start_local_scan(Vec::new(), cx);
+    }
+
+    /// Refresh the missing-file status of local-source tracks against disk.
+    pub fn refresh_missing_tracks(&mut self, cx: &mut Context<Self>) {
+        let missing: HashSet<TrackId> = self
+            .state
+            .library
+            .local_sources
+            .iter()
+            .filter(|source| !Path::new(&source.path).exists())
+            .map(|source| source.track_id)
+            .collect();
+        if self.missing_tracks != missing {
+            self.missing_tracks = missing;
+            cx.notify();
+        }
+    }
+
+    pub fn is_track_missing(&self, id: TrackId) -> bool {
+        self.missing_tracks.contains(&id)
     }
 
     pub fn adjust_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
@@ -1076,13 +1731,501 @@ impl XMusicApp {
         cx.notify();
     }
 
+    pub fn is_track_selected(&self, id: TrackId) -> bool {
+        self.selected_track_ids.contains(&id)
+    }
+
+    pub fn select_only_track(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        if self.state.library.track(id).is_none() {
+            return;
+        }
+        self.selected_track_ids.clear();
+        self.selected_track_ids.push(id);
+        self.selection_anchor = Some(id);
+        cx.notify();
+    }
+
+    pub fn toggle_track_selection(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        if self.state.library.track(id).is_none() {
+            return;
+        }
+        if let Some(index) = self
+            .selected_track_ids
+            .iter()
+            .position(|track_id| *track_id == id)
+        {
+            self.selected_track_ids.remove(index);
+        } else {
+            self.selected_track_ids.push(id);
+        }
+        self.selection_anchor = Some(id);
+        cx.notify();
+    }
+
+    /// Extend the selection from the anchor to `target` using the visible row
+    /// order of the table that was clicked.
+    pub fn select_track_range(
+        &mut self,
+        ordered: &[TrackId],
+        target: TrackId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_index) = ordered.iter().position(|id| *id == target) else {
+            return;
+        };
+        let anchor = self
+            .selection_anchor
+            .filter(|id| self.state.library.track(*id).is_some())
+            .unwrap_or(target);
+        let anchor_index = ordered
+            .iter()
+            .position(|id| *id == anchor)
+            .unwrap_or(target_index);
+        let (start, end) = if anchor_index <= target_index {
+            (anchor_index, target_index)
+        } else {
+            (target_index, anchor_index)
+        };
+        for id in &ordered[start..=end] {
+            if self.state.library.track(*id).is_some()
+                && !self.selected_track_ids.contains(id)
+            {
+                self.selected_track_ids.push(*id);
+            }
+        }
+        self.selection_anchor = Some(anchor);
+        cx.notify();
+    }
+
+    pub fn clear_track_selection(&mut self, cx: &mut Context<Self>) {
+        if self.selected_track_ids.is_empty() && self.selection_anchor.is_none() {
+            return;
+        }
+        self.selected_track_ids.clear();
+        self.selection_anchor = None;
+        cx.notify();
+    }
+
+    fn selected_existing_ids(&self) -> Vec<TrackId> {
+        self.selected_track_ids
+            .iter()
+            .copied()
+            .filter(|id| self.state.library.track(*id).is_some())
+            .collect()
+    }
+
+    pub fn batch_play_selected(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_existing_ids();
+        let Some(first) = ids.first().copied() else {
+            return;
+        };
+        if !self.prepare_track_playback(first, cx) {
+            return;
+        }
+        self.state.play_track_list(ids, 0);
+        self.apply_playback_to_engine();
+        cx.notify();
+    }
+
+    pub fn batch_toggle_like_selected(&mut self, cx: &mut Context<Self>) {
+        let ids = self.selected_existing_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let all_liked = ids
+            .iter()
+            .filter_map(|id| self.state.library.track(*id))
+            .all(|track| track.liked);
+        let target_liked = !all_liked;
+        let mut changed = false;
+        for id in ids {
+            if let Some(track) = self.state.library.track(id) {
+                if track.liked != target_liked {
+                    self.state.toggle_like(id);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let key = if target_liked {
+                MessageKey::ToastLiked
+            } else {
+                MessageKey::ToastUnliked
+            };
+            let text = tr(self.locale, key).to_owned();
+            self.notify_toast(text, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn open_add_to_playlist_for_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.selected_existing_ids();
+        let Some(first) = ids.first().copied() else {
+            return;
+        };
+        if ids.len() == 1 {
+            self.open_add_to_playlist(first, window, cx);
+            return;
+        }
+        self.remember_modal_return_focus(window, cx);
+        self.invalidate_queue_focus_restore();
+        self.add_to_playlist_for = Some(first);
+        self.add_to_playlist_targets = ids;
+        self.create_open = false;
+        self.queue_open = false;
+        self.context_menu = None;
+        self.add_playlist_error = None;
+        self.add_playlist_name_input.update(cx, |input, cx| {
+            input.clear(window, cx);
+            input.focus(window, cx);
+        });
+        self.sync_input_error_descriptions(cx);
+        cx.notify();
+    }
+
+    pub fn remove_selected_from_playlist(
+        &mut self,
+        playlist_id: PlaylistId,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.selected_existing_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let removed = self
+            .state
+            .remove_tracks_from_playlist(&playlist_id, &ids);
+        self.selected_track_ids.clear();
+        self.selection_anchor = None;
+        self.context_menu = None;
+        if removed > 0 {
+            let count = removed.to_string();
+            let message = trf(
+                self.locale,
+                MessageKey::ToastRemovedTracks,
+                &[("count", &count)],
+            );
+            self.notify_toast(message, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn move_playlist_track(
+        &mut self,
+        playlist_id: PlaylistId,
+        from: usize,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.move_track_in_playlist(&playlist_id, from, to) {
+            cx.notify();
+        }
+    }
+
+    pub fn open_track_context_menu(
+        &mut self,
+        track_id: TrackId,
+        playlist_id: Option<PlaylistId>,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.library.track(track_id).is_none() {
+            return;
+        }
+        if !self.selected_track_ids.contains(&track_id) {
+            self.selected_track_ids.clear();
+            self.selected_track_ids.push(track_id);
+            self.selection_anchor = Some(track_id);
+        }
+        self.context_menu = Some(TrackContextMenu {
+            track_id,
+            playlist_id,
+            position,
+        });
+        cx.notify();
+    }
+
+    pub fn close_track_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.is_some() {
+            self.context_menu = None;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_reduce_motion(&mut self, cx: &mut Context<Self>) {
+        let settings = &mut self.state.library.settings;
+        settings.reduce_motion = !settings.reduce_motion;
+        cx.set_reduce_motion(settings.reduce_motion);
+        cx.notify();
+    }
+
+    pub fn set_crossfade_ms(&mut self, milliseconds: u16, cx: &mut Context<Self>) {
+        let milliseconds = milliseconds.min(10_000);
+        self.state.library.settings.crossfade_ms = milliseconds;
+        if let Some(engine) = &self.playback_engine {
+            engine.set_crossfade_ms(u32::from(milliseconds));
+        }
+        cx.notify();
+    }
+
+    pub fn providers(&self) -> &ProviderRegistry {
+        &self.providers
+    }
+
+    pub fn provider_enabled(&self, provider_id: &str) -> bool {
+        self.state
+            .library
+            .settings
+            .provider_preferences
+            .get(provider_id)
+            .copied()
+            .unwrap_or_else(|| {
+                self.providers
+                    .providers()
+                    .iter()
+                    .any(|provider| provider.id() == provider_id)
+            })
+    }
+
+    pub fn toggle_provider_enabled(&mut self, provider_id: &str, cx: &mut Context<Self>) {
+        let Some(name) = self
+            .providers
+            .providers()
+            .iter()
+            .find(|provider| provider.id() == provider_id)
+            .map(|provider| provider.display_name().to_owned())
+        else {
+            return;
+        };
+        let enabled = !self.provider_enabled(provider_id);
+        self.state
+            .library
+            .settings
+            .provider_preferences
+            .insert(provider_id.to_owned(), enabled);
+        self.schedule_online_search();
+        let key = if enabled {
+            MessageKey::ToastProviderEnabled
+        } else {
+            MessageKey::ToastProviderDisabled
+        };
+        let message = trf(self.locale, key, &[("name", &name)]);
+        let kind = if enabled {
+            ToastKind::Success
+        } else {
+            ToastKind::Info
+        };
+        self.notify_toast_kind(message, kind, cx);
+    }
+
+    fn reset_online_search(&mut self) {
+        if let Some(cancel) = self.online_search_cancel.take() {
+            cancel.cancel();
+        }
+        self.online_search_pending_ms = None;
+        self.online_search_seq = self.online_search_seq.wrapping_add(1);
+        self.online_results.clear();
+        self.online_status = OnlineSearchStatus::Idle;
+    }
+
+    fn schedule_online_search(&mut self) {
+        if let Some(cancel) = self.online_search_cancel.take() {
+            cancel.cancel();
+        }
+        let query = self.query.trim().to_owned();
+        self.online_results.clear();
+        if query.is_empty() || !self.has_enabled_online_provider() {
+            self.online_search_pending_ms = None;
+            self.online_search_seq = self.online_search_seq.wrapping_add(1);
+            self.online_status = OnlineSearchStatus::Idle;
+            return;
+        }
+        self.online_search_pending_ms = Some(ONLINE_SEARCH_DEBOUNCE_MS);
+        self.online_status = OnlineSearchStatus::Loading;
+    }
+
+    fn tick_online_search(&mut self, delta_ms: u32) {
+        if let Some(pending) = self.online_search_pending_ms {
+            let remaining =
+                pending.saturating_sub(delta_ms.min(u32::from(u16::MAX)) as u16);
+            if remaining == 0 {
+                self.online_search_pending_ms = None;
+                self.start_online_search();
+            } else {
+                self.online_search_pending_ms = Some(remaining);
+            }
+        }
+    }
+
+    fn start_online_search(&mut self) {
+        let query = self.query.trim().to_owned();
+        if query.is_empty() {
+            return;
+        }
+        let Some(provider) = self
+            .providers
+            .providers()
+            .iter()
+            .find(|provider| {
+                provider.capabilities().search_tracks && self.provider_enabled(provider.id())
+            })
+            .cloned()
+        else {
+            self.online_status = OnlineSearchStatus::Idle;
+            return;
+        };
+        if let Some(cancel) = self.online_search_cancel.take() {
+            cancel.cancel();
+        }
+        let cancel = CancellationToken::new();
+        self.online_search_cancel = Some(cancel.clone());
+        self.online_search_seq = self.online_search_seq.wrapping_add(1);
+        let seq = self.online_search_seq;
+        let provider_id = provider.id().to_owned();
+        let tx = self.online_search_tx.clone();
+        self.online_status = OnlineSearchStatus::Loading;
+        let spawn_result = std::thread::Builder::new()
+            .name("x-music-online-search".into())
+            .spawn(move || {
+                let request = ProviderSearchRequest::new(query.clone(), ONLINE_SEARCH_LIMIT)
+                    .with_cancel(cancel);
+                let result = provider.search(&request);
+                let _ = tx.send(OnlineSearchOutcome {
+                    seq,
+                    query,
+                    provider_id,
+                    result,
+                });
+            });
+        if spawn_result.is_err() {
+            self.online_search_cancel = None;
+            self.online_status = OnlineSearchStatus::Failed(
+                provider_error_message(self.locale, ProviderErrorCode::Unavailable),
+            );
+        }
+    }
+
+    fn poll_online_search(&mut self) {
+        while let Ok(outcome) = self.online_search_rx.try_recv() {
+            if outcome.seq != self.online_search_seq
+                || outcome.query != self.query.trim()
+            {
+                continue;
+            }
+            self.online_search_cancel = None;
+            match outcome.result {
+                Ok(page) => {
+                    self.online_results = page
+                        .tracks
+                        .into_iter()
+                        .map(|track| OnlineSearchItem {
+                            provider_id: outcome.provider_id.clone(),
+                            track,
+                        })
+                        .collect();
+                    self.online_status = OnlineSearchStatus::Loaded;
+                }
+                Err(error) if error.code == ProviderErrorCode::Cancelled => {}
+                Err(error) => {
+                    self.online_results.clear();
+                    self.online_status = OnlineSearchStatus::Failed(
+                        provider_error_message(self.locale, error.code),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn retry_online_search(&mut self, cx: &mut Context<Self>) {
+        self.start_online_search();
+        cx.notify();
+    }
+
+    pub fn play_online_result(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(item) = self.online_results.get(index).cloned() else {
+            return;
+        };
+        let key = (item.provider_id.clone(), item.track.id.clone());
+        let track_id = if let Some(track_id) = self.online_track_lookup.get(&key).copied() {
+            track_id
+        } else {
+            let track_id = self.allocate_online_track_id(&item.provider_id, &item.track.id);
+            let duration_ms = u32::try_from(item.track.duration_ms).unwrap_or(u32::MAX);
+            self.state.library.tracks.push(Track {
+                id: track_id,
+                title: item.track.title.clone(),
+                artist: item.track.artist.clone(),
+                album: item.track.album.clone(),
+                duration_ms,
+                format: AudioFormat::Mp3,
+                bit_depth: None,
+                sample_rate_khz: None,
+                year: 0,
+                genre: String::new(),
+                cover: cover_for_path(&format!(
+                    "online:{}:{}",
+                    item.provider_id, item.track.id
+                )),
+                liked: false,
+                local: false,
+                added_days_ago: 0,
+                lyrics: Vec::new(),
+            });
+            self.online_tracks.insert(
+                track_id,
+                OnlineTrackMeta {
+                    provider_id: item.provider_id.clone(),
+                    remote_id: item.track.id.clone(),
+                },
+            );
+            self.online_track_lookup.insert(key, track_id);
+            track_id
+        };
+        if self.state.playback.current_id() == Some(track_id) {
+            self.toggle_playback(cx);
+        } else {
+            self.play_track(track_id, cx);
+        }
+    }
+
+    fn allocate_online_track_id(&self, provider_id: &str, remote_id: &str) -> TrackId {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in format!("online:{provider_id}:{remote_id}").bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x1000_0000_01b3);
+        }
+        let mut candidate = TrackId((hash as u32).max(1));
+        while self
+            .state
+            .library
+            .tracks
+            .iter()
+            .any(|track| track.id == candidate)
+        {
+            candidate = TrackId(candidate.0.wrapping_add(1).max(1));
+        }
+        candidate
+    }
+
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.state.playback.shuffle = !self.state.playback.shuffle;
+        if let Some(engine) = &self.playback_engine {
+            engine.set_shuffle(self.state.playback.shuffle);
+        }
         cx.notify();
     }
 
     pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
         self.state.playback.repeat = self.state.playback.repeat.next();
+        if let Some(engine) = &self.playback_engine {
+            engine.set_repeat(engine_repeat_mode(self.state.playback.repeat));
+        }
         cx.notify();
     }
 
@@ -1202,6 +2345,8 @@ impl XMusicApp {
         self.create_open = true;
         self.queue_open = false;
         self.add_to_playlist_for = None;
+        self.add_to_playlist_targets.clear();
+        self.context_menu = None;
         self.add_playlist_error = None;
         self.create_error = None;
         self.sync_input_error_descriptions(cx);
@@ -1305,8 +2450,10 @@ impl XMusicApp {
         self.remember_modal_return_focus(window, cx);
         self.invalidate_queue_focus_restore();
         self.add_to_playlist_for = Some(track_id);
+        self.add_to_playlist_targets = vec![track_id];
         self.create_open = false;
         self.queue_open = false;
+        self.context_menu = None;
         self.add_playlist_error = None;
         self.add_playlist_name_input.update(cx, |input, cx| {
             input.clear(window, cx);
@@ -1318,9 +2465,25 @@ impl XMusicApp {
 
     pub fn close_add_to_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_to_playlist_for = None;
+        self.add_to_playlist_targets.clear();
         self.add_playlist_error = None;
         self.sync_input_error_descriptions(cx);
         self.restore_modal_focus(window, cx);
+    }
+
+    pub(crate) fn add_to_playlist_target_ids(&self) -> Vec<TrackId> {
+        if !self.add_to_playlist_targets.is_empty() {
+            return self
+                .add_to_playlist_targets
+                .iter()
+                .copied()
+                .filter(|id| self.state.library.track(*id).is_some())
+                .collect();
+        }
+        self.add_to_playlist_for
+            .filter(|id| self.state.library.track(*id).is_some())
+            .into_iter()
+            .collect()
     }
 
     pub fn add_track_to_playlist(
@@ -1329,10 +2492,8 @@ impl XMusicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(track_id) = self.add_to_playlist_for else {
-            return;
-        };
-        if self.state.library.track(track_id).is_none() {
+        let targets = self.add_to_playlist_target_ids();
+        if targets.is_empty() {
             return;
         }
         let Some(playlist_name) = self
@@ -1342,27 +2503,49 @@ impl XMusicApp {
         else {
             return;
         };
-        let added = self.state.add_track_to_playlist(&playlist_id, track_id);
+        let total = targets.len();
+        let mut added = 0usize;
+        for track_id in targets {
+            if self.state.add_track_to_playlist(&playlist_id, track_id) {
+                added += 1;
+            }
+        }
         self.add_to_playlist_for = None;
+        self.add_to_playlist_targets.clear();
         self.add_playlist_error = None;
         self.sync_input_error_descriptions(cx);
         self.restore_modal_focus(window, cx);
-        let key = if added {
-            MessageKey::ToastAddedToPlaylist
+        let message = if total > 1 {
+            if added > 0 {
+                let count = added.to_string();
+                trf(
+                    self.locale,
+                    MessageKey::ToastAddedTracksToPlaylist,
+                    &[("name", &playlist_name), ("count", &count)],
+                )
+            } else {
+                trf(
+                    self.locale,
+                    MessageKey::ToastAlreadyInPlaylist,
+                    &[("name", &playlist_name)],
+                )
+            }
         } else {
-            MessageKey::ToastAlreadyInPlaylist
+            let key = if added > 0 {
+                MessageKey::ToastAddedToPlaylist
+            } else {
+                MessageKey::ToastAlreadyInPlaylist
+            };
+            trf(self.locale, key, &[("name", &playlist_name)])
         };
-        let message = trf(self.locale, key, &[("name", &playlist_name)]);
         self.notify_toast(message, cx);
     }
 
     /// Create a playlist from the inline picker input and include the target
     /// track immediately, keeping the current route unchanged.
     pub fn submit_add_playlist(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(track_id) = self.add_to_playlist_for else {
-            return false;
-        };
-        if self.state.library.track(track_id).is_none() {
+        let targets = self.add_to_playlist_target_ids();
+        if targets.is_empty() {
             return false;
         }
 
@@ -1385,20 +2568,32 @@ impl XMusicApp {
             return false;
         }
 
-        self.state.create_playlist(trimmed_name, "", vec![track_id]);
+        let track_count = targets.len();
+        self.state
+            .create_playlist(trimmed_name, "", targets);
         self.add_playlist_name_input.update(cx, |input, cx| {
             input.clear(window, cx);
         });
         self.add_to_playlist_for = None;
+        self.add_to_playlist_targets.clear();
         self.add_playlist_error = None;
         self.sync_input_error_descriptions(cx);
         self.restore_modal_focus(window, cx);
 
-        let toast = trf(
-            self.locale,
-            MessageKey::ToastPlaylistCreatedWithTrack,
-            &[("name", trimmed_name)],
-        );
+        let toast = if track_count > 1 {
+            let count = track_count.to_string();
+            trf(
+                self.locale,
+                MessageKey::ToastPlaylistCreatedWithTracks,
+                &[("name", trimmed_name), ("count", &count)],
+            )
+        } else {
+            trf(
+                self.locale,
+                MessageKey::ToastPlaylistCreatedWithTrack,
+                &[("name", trimmed_name)],
+            )
+        };
         self.notify_toast(toast, cx);
         true
     }
@@ -1484,9 +2679,19 @@ impl XMusicApp {
     }
 
     pub fn notify_toast(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.notify_toast_kind(text, ToastKind::Info, cx);
+    }
+
+    pub fn notify_toast_kind(
+        &mut self,
+        text: impl Into<String>,
+        kind: ToastKind,
+        cx: &mut Context<Self>,
+    ) {
         self.toast = Some(Toast {
             text: text.into(),
             remaining_ms: TOAST_DURATION_MS,
+            kind,
         });
         cx.notify();
     }
@@ -1496,8 +2701,12 @@ impl XMusicApp {
     }
 
     pub fn notify_key(&mut self, key: MessageKey, cx: &mut Context<Self>) {
+        self.notify_key_kind(key, ToastKind::Info, cx);
+    }
+
+    pub fn notify_key_kind(&mut self, key: MessageKey, kind: ToastKind, cx: &mut Context<Self>) {
         let text = tr(self.locale, key).to_owned();
-        self.notify_toast(text, cx);
+        self.notify_toast_kind(text, kind, cx);
     }
 
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
@@ -1578,9 +2787,12 @@ impl XMusicApp {
         });
     }
 
-    pub fn tick(&mut self, delta_ms: u32) {
+    pub fn tick(&mut self, delta_ms: u32, cx: &mut Context<Self>) {
         self.poll_scan_results();
-        self.tick_playback(delta_ms);
+        self.tick_online_search(delta_ms);
+        self.poll_online_search();
+        self.poll_online_jobs(cx);
+        self.tick_playback(delta_ms, cx);
         let expired = if let Some(toast) = self.toast.as_mut() {
             let remaining = u32::from(toast.remaining_ms).saturating_sub(delta_ms);
             if remaining == 0 {
@@ -1595,11 +2807,67 @@ impl XMusicApp {
         if expired {
             self.toast = None;
         }
-        if self.persistence.tick(&self.state, delta_ms) == AutoSaveOutcome::Failed {
+        if self
+            .persistence
+            .tick(&self.state_for_persistence(), delta_ms)
+            == AutoSaveOutcome::Failed
+        {
             self.toast = Some(Toast {
                 text: tr(self.locale, MessageKey::ToastAutosaveFailed).to_owned(),
                 remaining_ms: TOAST_DURATION_MS,
+                kind: ToastKind::Error,
             });
+        }
+        self.poll_system_commands(cx);
+        self.sync_system_tray();
+    }
+
+    fn sync_system_tray(&self) {
+        let tooltip = match self.state.current_track() {
+            Some(track) if !track.title.trim().is_empty() => trf(
+                self.locale,
+                MessageKey::TrayNowPlaying,
+                &[("title", track.title.as_str())],
+            ),
+            _ => tr(self.locale, MessageKey::TrayTooltip).to_owned(),
+        };
+        self.system.update(TrayState {
+            play_label: tr(self.locale, MessageKey::TrayPlay).to_owned(),
+            pause_label: tr(self.locale, MessageKey::TrayPause).to_owned(),
+            previous_label: tr(self.locale, MessageKey::TrayPrevious).to_owned(),
+            next_label: tr(self.locale, MessageKey::TrayNext).to_owned(),
+            show_label: tr(self.locale, MessageKey::TrayShow).to_owned(),
+            quit_label: tr(self.locale, MessageKey::TrayQuit).to_owned(),
+            tooltip,
+            playing: self.state.playback.is_playing,
+        });
+    }
+
+    fn poll_system_commands(&mut self, cx: &mut Context<Self>) {
+        while let Some(command) = self.system.try_recv() {
+            match command {
+                SystemCommand::TogglePlayback => self.toggle_playback(cx),
+                SystemCommand::NextTrack => self.next_track(cx),
+                SystemCommand::PreviousTrack => self.previous_track(cx),
+                SystemCommand::Stop => {
+                    if self.state.playback.is_playing {
+                        self.toggle_playback(cx);
+                    }
+                    if self.state.playback.position_ms > 0 {
+                        self.seek_to_ms(0, cx);
+                    }
+                }
+                SystemCommand::Show => {
+                    cx.activate(true);
+                    let windows = cx.windows();
+                    if let Some(handle) = windows.first().copied() {
+                        let _ = handle.update(cx, |_, window, _| {
+                            window.activate_window();
+                        });
+                    }
+                }
+                SystemCommand::Quit => cx.quit(),
+            }
         }
     }
 
@@ -1611,14 +2879,14 @@ impl XMusicApp {
             engine.stop();
             return;
         };
-        let Some(path) = self.state.library.source_path(track_id) else {
+        let Some(path) = self.playback_path_for(track_id) else {
             engine.stop();
             return;
         };
         let playing = self.state.playback.is_playing;
         let position_ms = u64::from(self.state.playback.position_ms);
         let snapshot = engine.snapshot();
-        let same_path = snapshot.current_path.as_deref() == Some(Path::new(path));
+        let same_path = snapshot.current_path.as_deref() == Some(path.as_path());
         if playing {
             if same_path && snapshot.state == PlaybackState::Paused {
                 engine.resume();
@@ -1630,7 +2898,7 @@ impl XMusicApp {
                     engine.seek_ms(position_ms);
                 }
             } else {
-                engine.play_path(path);
+                engine.play_path(&path);
                 if position_ms > 0 {
                     engine.seek_ms(position_ms);
                 }
@@ -1657,29 +2925,63 @@ impl XMusicApp {
         let Some(track_id) = self.state.playback.current_id() else {
             return;
         };
-        let Some(path) = self.state.library.source_path(track_id) else {
+        let Some(path) = self.playback_path_for(track_id) else {
             return;
         };
         let snapshot = engine.snapshot();
-        if snapshot.current_path.as_deref() == Some(Path::new(path)) {
+        if snapshot.current_path.as_deref() == Some(path.as_path()) {
             engine.seek_ms(u64::from(position_ms));
         }
     }
 
     fn poll_scan_results(&mut self) {
+        while let Ok(progress) = self.scan_progress_rx.try_recv() {
+            if self.scanning_local {
+                self.scan_progress = Some(progress);
+            }
+        }
         while let Ok(outcome) = self.scan_rx.try_recv() {
             self.scanning_local = false;
+            self.scan_cancelling = false;
+            self.scan_progress = None;
+            self.scan_cancel = None;
+            if outcome.report.cancelled {
+                self.toast = Some(Toast {
+                    text: tr(self.locale, MessageKey::ToastScanCancelled).to_owned(),
+                    remaining_ms: TOAST_DURATION_MS,
+                    kind: ToastKind::Info,
+                });
+                continue;
+            }
             let issues = outcome.report.issues.len();
+            let cover_cache_dir = storage::default_cover_cache_dir();
+            let mut cover_paths_by_source = HashMap::new();
             let incoming = outcome
                 .report
                 .tracks
                 .into_iter()
-                .map(convert_engine_track)
+                .map(|track| convert_engine_track(track, &cover_cache_dir))
+                .map(|(path, track, cover_path)| {
+                    if let Some(cover_path) = cover_path {
+                        cover_paths_by_source
+                            .insert(path.to_ascii_lowercase(), cover_path);
+                    }
+                    (path, track)
+                })
                 .collect::<Vec<_>>();
             let count = incoming.len();
             let before_current = self.state.playback.current_id();
             let was_playing = self.state.playback.is_playing;
             self.state.sync_local_tracks(incoming, outcome.roots);
+            self.missing_tracks.clear();
+            self.local_covers.clear();
+            for source in &self.state.library.local_sources {
+                if let Some(cover_path) =
+                    cover_paths_by_source.get(&source.path.to_ascii_lowercase())
+                {
+                    self.local_covers.insert(source.track_id, cover_path.clone());
+                }
+            }
             if before_current != self.state.playback.current_id() {
                 if was_playing && self.state.playback.is_playing {
                     self.apply_playback_to_engine();
@@ -1700,11 +3002,12 @@ impl XMusicApp {
             self.toast = Some(Toast {
                 text,
                 remaining_ms: TOAST_DURATION_MS,
+                kind: ToastKind::Success,
             });
         }
     }
 
-    fn tick_playback(&mut self, delta_ms: u32) {
+    fn tick_playback(&mut self, delta_ms: u32, cx: &mut Context<Self>) {
         let (events, initial_snapshot) = match self.playback_engine.as_ref() {
             Some(engine) => (engine.drain_events(), Some(engine.snapshot())),
             None => {
@@ -1714,15 +3017,57 @@ impl XMusicApp {
         };
         let mut ended_path: Option<PathBuf> = None;
         let mut error_message: Option<String> = None;
+        let mut missing_path: Option<PathBuf> = None;
+        let mut changed_duration: Option<(PathBuf, u64)> = None;
         for event in events {
             match event {
                 PlayerEvent::TrackEnded { path } => ended_path = Some(path),
-                PlayerEvent::Error { message, .. } => error_message = Some(message),
+                PlayerEvent::TrackChanged {
+                    path, duration_ms, ..
+                } => changed_duration = Some((path, duration_ms)),
+                PlayerEvent::Error { message, path } => {
+                    if let Some(path) = path {
+                        if !path.exists() {
+                            missing_path = Some(path);
+                        }
+                    }
+                    error_message = Some(message);
+                }
                 _ => {}
             }
         }
+        if let Some((path, duration_ms)) = changed_duration {
+            if let Some(track_id) = self.state.playback.current_id() {
+                let current_path = self.playback_path_for(track_id);
+                if current_path
+                    .as_deref()
+                    .is_some_and(|current| paths_equal(current, &path))
+                {
+                    if let Some(track) = self
+                        .state
+                        .library
+                        .tracks
+                        .iter_mut()
+                        .find(|track| track.id == track_id)
+                    {
+                        track.duration_ms = u32::try_from(duration_ms).unwrap_or(u32::MAX);
+                    }
+                }
+            }
+        }
+        if let Some(path) = missing_path {
+            if let Some(source) = self
+                .state
+                .library
+                .local_sources
+                .iter()
+                .find(|source| paths_equal(Path::new(&source.path), &path))
+            {
+                self.missing_tracks.insert(source.track_id);
+            }
+        }
         if let Some(message) = error_message {
-            if self.state.current_source_path().is_some() {
+            if self.state.playback.current_id().is_some() {
                 self.state.playback.is_playing = false;
             }
             let text = trf(
@@ -1733,16 +3078,32 @@ impl XMusicApp {
             self.toast = Some(Toast {
                 text,
                 remaining_ms: TOAST_DURATION_MS,
+                kind: ToastKind::Error,
             });
         }
         if let Some(path) = ended_path {
-            let current_path = self.state.current_source_path().map(PathBuf::from);
+            let current_path = self
+                .state
+                .playback
+                .current_id()
+                .and_then(|id| self.playback_path_for(id));
             if self.state.playback.is_playing && current_path.as_deref() == Some(path.as_path()) {
                 self.state.next_track();
+                if self.state.playback.is_playing {
+                    if let Some(id) = self.state.playback.current_id() {
+                        if !self.prepare_track_playback(id, cx) {
+                            self.state.playback.is_playing = false;
+                        }
+                    }
+                }
                 self.apply_playback_to_engine();
             }
         }
-        let current_path = self.state.current_source_path().map(PathBuf::from);
+        let current_path = self
+            .state
+            .playback
+            .current_id()
+            .and_then(|id| self.playback_path_for(id));
         if let Some(path) = current_path {
             let snapshot = self
                 .playback_engine
@@ -1765,9 +3126,26 @@ impl XMusicApp {
                         snapshot.position_ms.min(u64::from(duration)) as u32;
                 }
             }
-        } else {
+        } else if !self
+            .state
+            .playback
+            .current_id()
+            .is_some_and(|id| self.is_online_track(id))
+        {
             self.state.tick(delta_ms);
         }
+    }
+}
+
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
+fn engine_repeat_mode(mode: RepeatMode) -> x_music_engine::RepeatMode {
+    match mode {
+        RepeatMode::Off => x_music_engine::RepeatMode::Off,
+        RepeatMode::All => x_music_engine::RepeatMode::All,
+        RepeatMode::One => x_music_engine::RepeatMode::One,
     }
 }
 
@@ -1800,7 +3178,12 @@ fn normalized_roots(roots: Vec<String>) -> Vec<String> {
     normalized
 }
 
-fn spawn_local_scan(roots: Vec<String>, tx: Sender<ScanOutcome>) -> bool {
+fn spawn_local_scan(
+    roots: Vec<String>,
+    tx: Sender<ScanOutcome>,
+    progress_tx: Sender<ScanProgress>,
+    cancel: Arc<AtomicBool>,
+) -> bool {
     std::thread::Builder::new()
         .name("x-music-scan".to_owned())
         .spawn(move || {
@@ -1808,7 +3191,14 @@ fn spawn_local_scan(roots: Vec<String>, tx: Sender<ScanOutcome>) -> bool {
                 .iter()
                 .map(PathBuf::from)
                 .collect::<Vec<PathBuf>>();
-            let report = x_music_engine::library::scan_roots(&paths, &ScanOptions::default());
+            let report = x_music_engine::library::scan_roots_controlled(
+                &paths,
+                &ScanOptions::default(),
+                Some(cancel.as_ref()),
+                |progress| {
+                    let _ = progress_tx.send(progress);
+                },
+            );
             let _ = tx.send(ScanOutcome { roots, report });
         })
         .is_ok()
@@ -1854,6 +3244,44 @@ fn convert_engine_lyrics(lyrics: TrackLyrics, duration_ms: u32) -> Vec<LyricLine
     Vec::new()
 }
 
+fn convert_online_lyrics(lyrics: ProviderLyrics, duration_ms: u32) -> Vec<LyricLine> {
+    let parsed_original = parse_lyrics_text(&lyrics.lyric);
+    let mut synced = parsed_original.synced;
+    let unsynced = parsed_original.unsynced;
+    if let Some(translation) = lyrics
+        .translation
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
+        let parsed_translation = parse_lyrics_text(translation);
+        if !parsed_translation.synced.is_empty() {
+            merge_translations(&mut synced, &parsed_translation.synced);
+        }
+    }
+    let parsed = TrackLyrics {
+        synced,
+        unsynced,
+        source: LyricsSource::Embedded,
+    };
+    convert_engine_lyrics(parsed, duration_ms)
+}
+
+fn provider_error_message(locale: Locale, code: ProviderErrorCode) -> String {
+    let key = match code {
+        ProviderErrorCode::NetworkUnavailable => MessageKey::ProviderErrorNetwork,
+        ProviderErrorCode::RateLimited => MessageKey::ProviderErrorRateLimited,
+        ProviderErrorCode::Timeout => MessageKey::ProviderErrorTimeout,
+        ProviderErrorCode::NotFound => MessageKey::ProviderErrorNotFound,
+        ProviderErrorCode::Unavailable => MessageKey::ProviderErrorUnavailable,
+        ProviderErrorCode::InvalidResponse => MessageKey::ProviderErrorInvalidResponse,
+        ProviderErrorCode::Cancelled
+        | ProviderErrorCode::NotSupported
+        | ProviderErrorCode::AuthRequired
+        | ProviderErrorCode::Unknown => MessageKey::ProviderErrorOther,
+    };
+    tr(locale, key).to_owned()
+}
+
 fn cover_for_path(path: &str) -> CoverId {
     let mut hash = 2_166_136_261u32;
     for byte in path.as_bytes() {
@@ -1872,8 +3300,15 @@ fn cover_for_path(path: &str) -> CoverId {
     }
 }
 
-fn convert_engine_track(track: EngineLibraryTrack) -> (String, Track) {
+fn convert_engine_track(
+    track: EngineLibraryTrack,
+    cover_cache_dir: &Path,
+) -> (String, Track, Option<PathBuf>) {
     let path = track.path.to_string_lossy().to_string();
+    let cover_path = track
+        .cover
+        .as_ref()
+        .and_then(|cover| save_cover_to_cache(cover, cover_cache_dir));
     let duration_ms = u32::try_from(track.duration_ms).unwrap_or(u32::MAX);
     let lyrics = convert_engine_lyrics(track.lyrics, duration_ms);
     let title = if track.title.trim().is_empty() {
@@ -1911,7 +3346,69 @@ fn convert_engine_track(track: EngineLibraryTrack) -> (String, Track) {
         added_days_ago: 0,
         lyrics,
     };
-    (path, track)
+    (path, track, cover_path)
+}
+
+const MAX_CACHED_COVER_BYTES: usize = 32 * 1024 * 1024;
+
+fn cover_extension(mime: &str, data: &[u8]) -> Option<&'static str> {
+    let mime = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "image/jpeg" | "image/jpg" => return Some("jpg"),
+        "image/png" => return Some("png"),
+        "image/webp" => return Some("webp"),
+        "image/gif" => return Some("gif"),
+        "image/bmp" => return Some("bmp"),
+        _ => {}
+    }
+    if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        Some("png")
+    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP" {
+        Some("webp")
+    } else if data.starts_with(b"BM") {
+        Some("bmp")
+    } else {
+        None
+    }
+}
+
+fn save_cover_to_cache(cover: &CoverArt, cache_dir: &Path) -> Option<PathBuf> {
+    if cover.data.is_empty() || cover.data.len() > MAX_CACHED_COVER_BYTES {
+        return None;
+    }
+    let extension = cover_extension(&cover.mime, &cover.data)?;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in &cover.data {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    std::fs::create_dir_all(cache_dir).ok()?;
+    let path = cache_dir.join(format!("cover-{hash:016x}.{extension}"));
+    if std::fs::metadata(&path)
+        .map(|meta| meta.len() == cover.data.len() as u64)
+        .unwrap_or(false)
+    {
+        return Some(path);
+    }
+    let temp_path = cache_dir.join(format!(
+        "cover-{hash:016x}-{}.tmp",
+        std::process::id()
+    ));
+    std::fs::write(&temp_path, &cover.data).ok()?;
+    if std::fs::rename(&temp_path, &path).is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+        if !std::fs::metadata(&path)
+            .map(|meta| meta.len() == cover.data.len() as u64)
+            .unwrap_or(false)
+        {
+            return None;
+        }
+    }
+    Some(path)
 }
 
 fn input_style(theme: &Theme) -> InputStyle {
@@ -2102,6 +3599,7 @@ impl Render for XMusicApp {
             .h_full()
             .overflow_y_scroll()
             .track_scroll(&content_scroll)
+            .on_scroll(cx.listener(|_app, _event, _window, cx| cx.notify()))
             .child(components::pages::render(self, window, cx));
 
         let mut main_area = div()
@@ -2136,11 +3634,13 @@ impl Render for XMusicApp {
 #[cfg(test)]
 mod tests {
     use super::{
-        ListFocusMove, list_focus_move_for_key, list_focus_target, next_modal_focus_index,
-        queue_focus_blocked_by_lyrics, should_restore_queue_focus,
+        ListFocusMove, convert_engine_lyrics, list_focus_move_for_key, list_focus_target,
+        next_modal_focus_index, queue_focus_blocked_by_lyrics, save_cover_to_cache,
+        should_restore_queue_focus,
     };
     use gpui::Modifiers;
-    use x_music_core::TrackId;
+    use x_music_core::{LyricLine, TrackId};
+    use x_music_engine::{CoverArt, TrackLyrics};
 
     #[test]
     fn modal_focus_cycle_empty_list_has_no_target() {
@@ -2287,5 +3787,87 @@ mod tests {
             queue_focus_blocked_by_lyrics(true, true),
             true
         ));
+    }
+
+    #[test]
+    fn cover_cache_writes_valid_images_deterministically() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "x-music-cover-cache-test-{}-{unique}",
+            std::process::id()
+        ));
+        let png = CoverArt {
+            mime: "image/png".to_owned(),
+            data: vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4],
+        };
+        let first = save_cover_to_cache(&png, &dir).expect("valid png is cached");
+        let second = save_cover_to_cache(&png, &dir).expect("repeat cache hit");
+        assert_eq!(first, second);
+        assert_eq!(first.extension().and_then(|ext| ext.to_str()), Some("png"));
+        assert_eq!(std::fs::read(&first).expect("cover readable"), png.data);
+
+        let sniffed = CoverArt {
+            mime: "application/octet-stream".to_owned(),
+            data: vec![0xff, 0xd8, 0xff, 0xe0, 9, 9],
+        };
+        let sniffed_path = save_cover_to_cache(&sniffed, &dir).expect("jpeg magic sniffed");
+        assert_eq!(sniffed_path.extension().and_then(|ext| ext.to_str()), Some("jpg"));
+
+        assert!(save_cover_to_cache(
+            &CoverArt {
+                mime: "image/png".to_owned(),
+                data: Vec::new(),
+            },
+            &dir
+        )
+        .is_none());
+        assert!(save_cover_to_cache(
+            &CoverArt {
+                mime: "application/octet-stream".to_owned(),
+                data: vec![1, 2, 3],
+            },
+            &dir
+        )
+        .is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn engine_lyrics_mapping_preserves_synced_and_spreads_plain_text() {
+        let synced = TrackLyrics {
+            synced: vec![LyricLine {
+                at_ms: 1_200,
+                original: "Hello".to_owned(),
+                translation: Some("你好".to_owned()),
+            }],
+            unsynced: Some("ignored when synced".to_owned()),
+            source: x_music_engine::LyricsSource::SidecarLrc,
+        };
+        let mapped = convert_engine_lyrics(synced, 4_000);
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(mapped[0].at_ms, 1_200);
+        assert_eq!(mapped[0].translation.as_deref(), Some("你好"));
+
+        let plain = TrackLyrics {
+            synced: Vec::new(),
+            unsynced: Some("  First line\n\nSecond line\nThird line ".to_owned()),
+            source: x_music_engine::LyricsSource::SidecarTxt,
+        };
+        let mapped = convert_engine_lyrics(plain, 3_000);
+        assert_eq!(mapped.len(), 3);
+        assert_eq!(mapped[0].at_ms, 0);
+        assert_eq!(mapped[1].at_ms, 1_000);
+        assert_eq!(mapped[2].at_ms, 2_000);
+        assert_eq!(mapped[2].original, "Third line");
+
+        let empty = TrackLyrics {
+            synced: Vec::new(),
+            unsynced: Some("  \n ".to_owned()),
+            source: x_music_engine::LyricsSource::SidecarTxt,
+        };
+        assert!(convert_engine_lyrics(empty, 3_000).is_empty());
     }
 }

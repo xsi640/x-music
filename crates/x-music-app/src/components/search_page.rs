@@ -4,13 +4,13 @@ use gpui::{
 };
 use x_music_core::{Playlist, Route, SearchFilter, Track};
 use x_music_i18n::{
-    Locale, MessageKey, Region, format_number, format_playlist_count, format_result_count,
-    format_track_count, tr, trf,
+    Locale, MessageKey, Region, format_media_duration, format_number, format_playlist_count,
+    format_result_count, format_track_count, tr, trf,
 };
 
 use crate::{
     a11y::FocusKey,
-    app::XMusicApp,
+    app::{OnlineSearchStatus, XMusicApp},
     components::{
         A11yState, AccessibleControl,
         pages::{self, TrackPlayContext},
@@ -812,6 +812,261 @@ fn filtered_empty_panel(
     .child(actions)
 }
 
+fn online_status_panel(theme: &Theme, text: String) -> Div {
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .p(px(12.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .child(icons::icon(icons::DISC, 16.0, theme.accent))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(12.5))
+                .line_height(px(18.0))
+                .text_color(theme.text_muted)
+                .child(text),
+        )
+}
+
+fn render_online_results_section(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+) -> Option<Div> {
+    if !app.has_enabled_online_provider() {
+        return None;
+    }
+    let status = app.online_status().clone();
+    match status {
+        OnlineSearchStatus::Idle => None,
+        OnlineSearchStatus::Loading => Some(online_status_panel(
+            theme,
+            tr(locale, MessageKey::SearchOnlineLoading).to_owned(),
+        )),
+        OnlineSearchStatus::Failed(message) => {
+            let text = trf(
+                locale,
+                MessageKey::SearchOnlineFailed,
+                &[("message", message.as_str())],
+            );
+            let retry = pages::secondary_button(
+                "search-online-retry",
+                tr(locale, MessageKey::SearchOnlineRetry),
+                None,
+                theme,
+            )
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("search.online.retry"),
+                Role::Button,
+                tr(locale, MessageKey::SearchOnlineRetry),
+                A11yState::None,
+            )
+            .a11y_activate(cx, |app, _, cx| app.retry_online_search(cx));
+            Some(online_status_panel(theme, text).child(retry))
+        }
+        OnlineSearchStatus::Loaded => {
+            let results: Vec<_> = app.online_results().to_vec();
+            let count = format_track_count(locale, results.len());
+            let section_title = tr(locale, MessageKey::SearchOnlineSection).to_owned();
+            if results.is_empty() {
+                return Some(
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(section_header(theme, section_title, Some(count), None, None))
+                        .child(online_status_panel(
+                            theme,
+                            tr(locale, MessageKey::SearchOnlineEmpty).to_owned(),
+                        )),
+                );
+            }
+            let mut list = div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0));
+            for (index, item) in results.iter().enumerate() {
+                let title = item.track.title.trim().to_owned();
+                let artist = item.track.artist.trim().to_owned();
+                let album = item.track.album.trim().to_owned();
+                let meta_text = match (artist.is_empty(), album.is_empty()) {
+                    (false, false) => trf(
+                        locale,
+                        MessageKey::CombinedArtistAlbum,
+                        &[("artist", artist.as_str()), ("album", album.as_str())],
+                    ),
+                    (false, true) => artist,
+                    (true, false) => album,
+                    (true, true) => String::new(),
+                };
+                let duration = format_media_duration(
+                    u32::try_from(item.track.duration_ms).unwrap_or(u32::MAX),
+                );
+                let loading = app.online_result_loading(index);
+                let active = app.online_result_active(index);
+                let row_border = if active || loading {
+                    theme.accent_border
+                } else {
+                    theme.border
+                };
+                let row_bg = if active {
+                    theme.accent_soft
+                } else {
+                    theme.panel
+                };
+                let hover_bg = if active {
+                    theme.accent_soft
+                } else {
+                    theme.panel_hover
+                };
+                let hover_border = theme.accent_border;
+                let active_bg = theme.panel_active;
+                let icon_data = if loading {
+                    icons::DISC
+                } else if active {
+                    icons::PAUSE
+                } else {
+                    icons::PLAY
+                };
+                let icon_color = if active || loading {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                };
+                let play_label = trf(
+                    locale,
+                    MessageKey::SearchOnlinePlay,
+                    &[("title", title.as_str())],
+                );
+                let trailing = if loading {
+                    Some(tr(locale, MessageKey::PlayerOnlinePreparing).to_owned())
+                } else if item.track.duration_ms > 0 {
+                    Some(duration)
+                } else {
+                    None
+                };
+                let focus_key = FocusKey::scoped("search.online.result", index.to_string());
+                let element_id = format!("search-online-row-{index}");
+                let mut row = div()
+                    .id(element_id)
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(11.0))
+                    .p(px(10.0))
+                    .rounded(px(theme.radius_md))
+                    .border_1()
+                    .border_color(row_border)
+                    .bg(row_bg)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+                    .active(move |style| style.bg(active_bg))
+                    .a11y(
+                        app,
+                        cx,
+                        focus_key,
+                        Role::Button,
+                        play_label,
+                        A11yState::None,
+                    )
+                    .a11y_activate(cx, move |app, _, cx| {
+                        app.play_online_result(index, cx);
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(34.0))
+                            .rounded(px(theme.radius_sm))
+                            .border_1()
+                            .border_color(row_border)
+                            .bg(theme.panel)
+                            .child(icons::icon(icon_data, 14.0, icon_color)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.5))
+                                    .line_height(px(17.0))
+                                    .font(theme.ui_font(600.0))
+                                    .text_color(theme.text)
+                                    .child(title),
+                            )
+                            .when(!meta_text.is_empty(), |column| {
+                                column.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.5))
+                                        .line_height(px(16.0))
+                                        .text_color(theme.text_muted)
+                                        .child(meta_text),
+                                )
+                            }),
+                    );
+                if let Some(text) = trailing {
+                    let color = if loading {
+                        theme.accent
+                    } else {
+                        theme.text_tertiary
+                    };
+                    let font = if loading {
+                        theme.ui_font(500.0)
+                    } else {
+                        theme.mono_font(500.0)
+                    };
+                    row = row.child(
+                        div()
+                            .flex_none()
+                            .max_w(px(160.0))
+                            .truncate()
+                            .text_size(px(11.0))
+                            .font(font)
+                            .text_color(color)
+                            .child(text),
+                    );
+                }
+                list = list.child(row);
+            }
+            Some(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(section_header(theme, section_title, Some(count), None, None))
+                    .child(list),
+            )
+        }
+    }
+}
+
 fn render_results_body(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
@@ -993,18 +1248,26 @@ pub fn render(
     let trimmed = raw_query.trim().to_owned();
     let has_query = !trimmed.is_empty();
 
-    let all_playlists: Vec<Playlist> = app.playlists().to_vec();
-    let library_tracks: Vec<Track> = app.state.library.tracks.clone();
-    let recent: Vec<Track> = app
+    let all_playlists: Vec<Playlist> = app
+        .visible_playlists()
+        .into_iter()
+        .cloned()
+        .collect();
+    let library_tracks: Vec<Track> = app
         .state
-        .recent_tracks()
+        .library
+        .visible_tracks()
+        .into_iter()
+        .cloned()
+        .collect();
+    let recent: Vec<Track> = app
+        .visible_recent_tracks()
         .into_iter()
         .take(5)
         .cloned()
         .collect();
     let favorites: Vec<Track> = app
-        .state
-        .favorites()
+        .visible_favorites()
         .into_iter()
         .take(5)
         .cloned()
@@ -1012,7 +1275,7 @@ pub fn render(
 
     let (matched_playlists, matched_tracks, matched_playlist_total, matched_track_total) =
         if has_query {
-            let base = app.state.search(&trimmed, SearchFilter::All);
+            let base = app.search_results();
             let playlists: Vec<Playlist> = base
                 .playlist_ids
                 .iter()
@@ -1141,20 +1404,29 @@ pub fn render(
         cx,
     );
 
-    let body = if has_query {
-        render_results_body(
-            app,
-            cx,
-            &theme,
-            locale,
-            content_w,
-            active_filter,
-            &matched_playlists,
-            &matched_tracks,
-            total_matches,
-        )
+    let online_section = if has_query && active_filter != SearchFilter::Playlists {
+        render_online_results_section(app, cx, &theme, locale)
     } else {
-        match active_filter {
+        None
+    };
+    let body = if has_query {
+        if total_matches == 0 && online_section.is_some() {
+            None
+        } else {
+            Some(render_results_body(
+                app,
+                cx,
+                &theme,
+                locale,
+                content_w,
+                active_filter,
+                &matched_playlists,
+                &matched_tracks,
+                total_matches,
+            ))
+        }
+    } else {
+        Some(match active_filter {
             SearchFilter::All => render_queryless_all(
                 app,
                 cx,
@@ -1182,7 +1454,7 @@ pub fn render(
                 content_w,
                 &library_tracks,
             ),
-        }
+        })
     };
 
     let mut root = div()
@@ -1195,8 +1467,13 @@ pub fn render(
         .pt(px(26.0))
         .pb(px(38.0))
         .child(header)
-        .child(tray)
-        .child(body);
+        .child(tray);
+    if let Some(body) = body {
+        root = root.child(body);
+    }
+    if let Some(online_section) = online_section {
+        root = root.child(online_section);
+    }
 
     if has_query && total_matches == 0 && !all_playlists.is_empty() {
         let suggestions: Vec<Playlist> = all_playlists.iter().take(4).cloned().collect();

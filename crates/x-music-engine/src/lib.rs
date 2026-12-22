@@ -13,12 +13,20 @@ pub mod error;
 pub mod library;
 pub mod lyrics;
 pub mod playback;
+pub mod provider;
+pub mod provider_gd;
 
 pub use error::{EngineError, Result};
 pub use library::{
     CoverArt, Library, LibraryTrack, LyricsSource, MediaFormat, ScanIssue, ScanOptions,
-    ScanReport, TrackLyrics,
+    ScanProgress, ScanReport, TrackLyrics,
 };
 pub use playback::{
     PlaybackEngine, PlayerCommand, PlayerEvent, PlayerSnapshot, PlaybackState, RepeatMode,
 };
+pub use provider::{
+    CancellationToken, MusicProvider, ProviderCapabilities, ProviderError, ProviderErrorCode,
+    ProviderId, ProviderRegistry, ProviderResult, ProviderSearchOutcome, ProviderSearchPage,
+    ProviderLyrics, ProviderSearchRequest, ProviderStream, ProviderTrack, download_url_to_file,
+};
+pub use provider_gd::GdStudioProvider;

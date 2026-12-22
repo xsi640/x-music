@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use gpui::{
-    BoxShadow, Font, FontFallbacks, FontWeight, Hsla, Rgba, font, linear_color_stop,
-    linear_gradient, px, rgb, rgba,
+    BoxShadow, Font, FontFallbacks, FontFeatures, FontWeight, Hsla, Rgba, font,
+    linear_color_stop, linear_gradient, px, rgb, rgba,
 };
 use x_music_core::ThemeId;
 
@@ -60,6 +62,14 @@ fn color(hex: u32) -> Hsla {
 
 fn with_alpha(hex: u32, alpha: f32) -> Hsla {
     color(hex).opacity(alpha)
+}
+
+/// OpenType features that keep digits and counters from shifting width as they change.
+pub fn tabular_features() -> FontFeatures {
+    FontFeatures(Arc::new(vec![
+        ("tnum".into(), 1),
+        ("lnum".into(), 1),
+    ]))
 }
 
 impl Theme {
@@ -254,6 +264,8 @@ impl Theme {
         font.fallbacks = Some(FontFallbacks::from_fonts(vec![
             "Microsoft YaHei UI".into(),
             "Noto Sans SC".into(),
+            "Noto Sans CJK SC".into(),
+            "Source Han Sans SC".into(),
             "Segoe UI".into(),
         ]));
         font
@@ -267,6 +279,8 @@ impl Theme {
                 font.fallbacks = Some(FontFallbacks::from_fonts(vec![
                     "Microsoft YaHei UI".into(),
                     "Noto Sans SC".into(),
+                    "Noto Sans CJK SC".into(),
+                    "Source Han Sans SC".into(),
                     "Segoe UI".into(),
                 ]));
                 font
@@ -281,6 +295,7 @@ impl Theme {
                 font.weight = FontWeight(weight);
                 font.fallbacks = Some(FontFallbacks::from_fonts(vec![
                     "Noto Serif SC".into(),
+                    "Noto Serif CJK SC".into(),
                     "SimSun".into(),
                     "Microsoft YaHei UI".into(),
                 ]));

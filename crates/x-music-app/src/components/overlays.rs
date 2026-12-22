@@ -1,15 +1,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    Context, Div, Entity, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px,
+    Context, Div, Entity, KeyDownEvent, MouseButton, Role, Stateful, Window, anchored, deferred, div,
+    prelude::*, px,
 };
-use x_music_core::{CoverId, Playlist, PlaylistId, Track, TrackId};
+use x_music_core::{CoverId, Playlist, PlaylistId, Route, Track, TrackId};
 use x_music_i18n::{Locale, MessageKey, Region, format_number, format_track_count, tr, trf};
 
 use crate::{
     a11y::{FocusKey, is_activation_key},
     app::{
-        ModalFocusKey, TOAST_DURATION_MS, XMusicApp, list_focus_move_for_key, list_focus_target,
+        ModalFocusKey, TOAST_DURATION_MS, ToastKind, XMusicApp, list_focus_move_for_key,
+        list_focus_target,
     },
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, icon_button, pages,
@@ -25,6 +27,7 @@ struct PickerPlaylist {
     count_label: String,
     duration_label: String,
     cover_ids: Vec<CoverId>,
+    cover_paths: Vec<Option<std::path::PathBuf>>,
     already_in: bool,
 }
 
@@ -34,16 +37,7 @@ fn activate_queue_row(
     track_index: usize,
     cx: &mut Context<XMusicApp>,
 ) {
-    let queue = app.state.playback.queue.clone();
-    let context = app.state.playback.context_playlist.clone();
-    if track_index < queue.len() {
-        if app.state.playback.current_id() == Some(track_id) {
-            app.state.playback.is_playing = true;
-        } else {
-            app.state.playback.set_queue(queue, track_index, context);
-        }
-        cx.notify();
-    }
+    app.activate_queue_index(track_id, track_index, cx);
 }
 
 fn queue_row_focus_key(track_id: TrackId, index: usize) -> FocusKey {
@@ -165,6 +159,7 @@ fn queue_drawer(
         let title = track.title.clone();
         let artist = track.artist.clone();
         let cover = track.cover;
+        let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let duration = app.format_time(track.duration_ms);
         let format_label = track.format.label();
         let hi_res = XMusicApp::is_hi_res(track);
@@ -291,7 +286,12 @@ fn queue_drawer(
         }
         rows.push(
             row.child(indicator)
-                .child(covers::cover(cover, 36.0, theme.radius_sm))
+                .child(covers::track_cover(
+                    cover,
+                    cover_path.as_deref(),
+                    36.0,
+                    theme.radius_sm,
+                ))
                 .child(
                     div()
                         .flex()
@@ -490,6 +490,7 @@ fn add_to_playlist_modal(
     modal_width: f32,
     modal_max_height: f32,
     add_target: Option<(Track, String)>,
+    batch_count: usize,
     picker_playlists: Vec<PickerPlaylist>,
     name_input: Entity<TextInput>,
     name_content: String,
@@ -590,6 +591,7 @@ fn add_to_playlist_modal(
             .child(pages::themed_collage(
                 theme,
                 &playlist.cover_ids,
+                &playlist.cover_paths,
                 40.0,
                 theme.radius_sm,
                 1.5,
@@ -723,6 +725,16 @@ fn add_to_playlist_modal(
     let target_summary = add_target.as_ref().map(|(track, duration_label)| {
         let hi_res = XMusicApp::is_hi_res(track);
         let format_label = track.format.label();
+        let cover_path = app.track_cover_path(track.id).map(|path| path.to_path_buf());
+        let heading = if batch_count > 1 {
+            trf(
+                locale,
+                MessageKey::SelectionCount,
+                &[("count", &batch_count.to_string())],
+            )
+        } else {
+            tr(locale, MessageKey::PlayerNowPlaying).to_owned()
+        };
         div()
             .w_full()
             .min_w(px(0.0))
@@ -735,7 +747,12 @@ fn add_to_playlist_modal(
             .border_b_1()
             .border_color(theme.divider)
             .bg(theme.panel)
-            .child(covers::cover(track.cover, 48.0, theme.radius_md))
+            .child(covers::track_cover(
+                track.cover,
+                cover_path.as_deref(),
+                48.0,
+                theme.radius_md,
+            ))
             .child(
                 div()
                     .flex()
@@ -749,7 +766,7 @@ fn add_to_playlist_modal(
                             .line_height(px(14.0))
                             .font(theme.ui_font(650.0))
                             .text_color(theme.accent)
-                            .child(tr(locale, MessageKey::PlayerNowPlaying)),
+                            .child(heading),
                     )
                     .child(
                         div()
@@ -1006,11 +1023,32 @@ fn toast_card(
     app: &mut XMusicApp,
     app_text: String,
     remaining_ms: u16,
+    kind: ToastKind,
     theme: &Theme,
     locale: Locale,
     cx: &mut Context<XMusicApp>,
     right: f32,
 ) -> Stateful<Div> {
+    let (icon, tone, tone_soft, tone_border) = match kind {
+        ToastKind::Info => (
+            icons::INFO,
+            theme.accent,
+            theme.accent_soft,
+            theme.accent_border,
+        ),
+        ToastKind::Success => (
+            icons::CHECK,
+            theme.success,
+            theme.success.opacity(0.12),
+            theme.success.opacity(0.38),
+        ),
+        ToastKind::Error => (
+            icons::WARN,
+            theme.danger,
+            theme.danger.opacity(0.14),
+            theme.danger.opacity(0.45),
+        ),
+    };
     let segment_count = 32usize;
     let active_segments = toast_active_segments(remaining_ms, segment_count);
     let mut segments = Vec::with_capacity(segment_count);
@@ -1021,7 +1059,7 @@ fn toast_card(
                 .h(px(2.0))
                 .rounded_full()
                 .bg(if index < active_segments {
-                    theme.accent
+                    tone
                 } else {
                     theme.divider
                 }),
@@ -1046,7 +1084,7 @@ fn toast_card(
         .pb(px(13.0))
         .rounded(px(theme.radius_lg))
         .border_1()
-        .border_color(theme.accent_border)
+        .border_color(tone_border)
         .bg(theme.panel_solid)
         .shadow(theme.soft_shadow())
         .overflow_hidden()
@@ -1081,9 +1119,9 @@ fn toast_card(
                 .size(px(30.0))
                 .rounded(px(theme.radius_md))
                 .border_1()
-                .border_color(theme.accent_border)
-                .bg(theme.accent_soft)
-                .child(icons::icon(icons::CHECK, 15.0, theme.accent)),
+                .border_color(tone_border)
+                .bg(tone_soft)
+                .child(icons::icon(icon, 15.0, tone)),
         )
         .child(
             div()
@@ -1111,6 +1149,99 @@ fn toast_card(
         )
 }
 
+fn selection_action_button(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    id: &'static str,
+    focus_key: FocusKey,
+    icon: &'static [u8],
+    label: String,
+    primary: bool,
+    action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>) + 'static,
+) -> Stateful<Div> {
+    let theme = app.theme().clone();
+    let bg = if primary {
+        theme.accent_soft
+    } else {
+        theme.panel_strong
+    };
+    let border = if primary {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let color = if primary { theme.accent } else { theme.text };
+    let hover = if primary {
+        theme.accent_soft.opacity(0.75)
+    } else {
+        theme.panel_hover
+    };
+    let aria_label = label.clone();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(32.0))
+        .px(px(10.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(icons::icon(icon, 13.0, color))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+                .font(theme.ui_font(560.0))
+                .text_color(color)
+                .child(label),
+        )
+        .a11y(app, cx, focus_key, Role::Button, aria_label, A11yState::None)
+        .a11y_activate(cx, action)
+}
+
+fn context_menu_button(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    id: &'static str,
+    focus_key: FocusKey,
+    icon: &'static [u8],
+    label: String,
+    danger: bool,
+    action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>) + 'static,
+) -> Stateful<Div> {
+    let theme = app.theme().clone();
+    let color = if danger { theme.danger } else { theme.text };
+    let hover = theme.panel_hover;
+    let aria_label = label.clone();
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .h(px(34.0))
+        .px(px(10.0))
+        .rounded(px(theme.radius_sm))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(icons::icon(icon, 14.0, color))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(17.0))
+                .font(theme.ui_font(540.0))
+                .text_color(color)
+                .child(label),
+        )
+        .a11y(app, cx, focus_key, Role::Button, aria_label, A11yState::None)
+        .a11y_activate(cx, action)
+}
+
 /// Root-level overlay layer for the queue drawer, add-to-playlist dialog, and toast.
 pub fn render(
     app: &mut XMusicApp,
@@ -1125,15 +1256,28 @@ pub fn render(
     let create_open = app.create_open;
     let show_queue = queue_open && !create_open;
     let show_add = add_open && !create_open;
+    let selected_count = app
+        .selected_track_ids
+        .iter()
+        .filter(|id| app.state.library.track(**id).is_some())
+        .count();
+    let show_selection = selected_count > 0 && !create_open && !add_open && !queue_open;
+    let show_context_menu = app.context_menu.is_some() && !create_open && !add_open;
+    let context_menu = app.context_menu.clone();
+    let playlist_context = if app.state.route == Route::Playlist {
+        app.state.selected_playlist.clone()
+    } else {
+        None
+    };
     let toast = if !create_open && !add_open {
         app.toast
             .as_ref()
-            .map(|toast| (toast.text.clone(), toast.remaining_ms))
+            .map(|toast| (toast.text.clone(), toast.remaining_ms, toast.kind))
     } else {
         None
     };
 
-    if !show_queue && !show_add && toast.is_none() {
+    if !show_queue && !show_add && !show_selection && !show_context_menu && toast.is_none() {
         return div().into_any_element();
     }
 
@@ -1171,13 +1315,14 @@ pub fn render(
                 (track, duration_label)
             })
         });
-        let raw_playlists: Vec<Playlist> = app.playlists().to_vec();
-        let track_filter = app.add_to_playlist_for;
+        let raw_playlists: Vec<Playlist> = app.visible_playlists().into_iter().cloned().collect();
+        let picker_targets = app.add_to_playlist_target_ids();
         let picker_playlists: Vec<PickerPlaylist> = raw_playlists
             .iter()
             .map(|playlist| {
                 let duration_label = app.format_playlist_duration(playlist);
                 let cover_ids = pages::playlist_cover_ids(app, playlist);
+                let cover_paths = pages::playlist_cover_paths(app, playlist);
                 let count_label = format_track_count(locale, playlist.track_ids.len());
                 PickerPlaylist {
                     id: playlist.id.clone(),
@@ -1185,9 +1330,11 @@ pub fn render(
                     count_label,
                     duration_label,
                     cover_ids,
-                    already_in: track_filter
-                        .map(|track_id| playlist.track_ids.contains(&track_id))
-                        .unwrap_or(false),
+                    cover_paths,
+                    already_in: !picker_targets.is_empty()
+                        && picker_targets
+                            .iter()
+                            .all(|track_id| playlist.track_ids.contains(track_id)),
                 }
             })
             .collect();
@@ -1195,6 +1342,7 @@ pub fn render(
         let name_input = app.add_playlist_name_input.clone();
         let name_content = app.add_playlist_name_input.read(cx).content().to_string();
         let name_error = app.add_playlist_error;
+        let batch_count = app.add_to_playlist_targets.len().max(1);
         let modal = add_to_playlist_modal(
             app,
             cx,
@@ -1204,6 +1352,7 @@ pub fn render(
             modal_width,
             modal_max_height,
             add_target,
+            batch_count,
             picker_playlists,
             name_input,
             name_content,
@@ -1249,7 +1398,237 @@ pub fn render(
             );
     }
 
-    if let Some((text, remaining_ms)) = toast {
+    if show_selection {
+        let count_text = selected_count.to_string();
+        let count_label = trf(
+            locale,
+            MessageKey::SelectionCount,
+            &[("count", &count_text)],
+        );
+        let mut toolbar = div()
+            .id("selection-toolbar")
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(6.0))
+            .max_w(px((app.width - 40.0).max(320.0)))
+            .p(px(8.0))
+            .rounded(px(theme.radius_lg))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel_strong)
+            .shadow(theme.soft_shadow())
+            .occlude()
+            .child(
+                div()
+                    .px(px(6.0))
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .font(theme.ui_font(600.0))
+                    .text_color(theme.text_muted)
+                    .child(count_label),
+            )
+            .child(selection_action_button(
+                app,
+                cx,
+                "selection-play",
+                FocusKey::named("selection.play"),
+                icons::PLAY,
+                tr(locale, MessageKey::SelectionPlay).to_owned(),
+                true,
+                |app, _, cx| app.batch_play_selected(cx),
+            ))
+            .child(selection_action_button(
+                app,
+                cx,
+                "selection-like",
+                FocusKey::named("selection.like"),
+                icons::HEART,
+                tr(locale, MessageKey::SelectionLike).to_owned(),
+                false,
+                |app, _, cx| app.batch_toggle_like_selected(cx),
+            ))
+            .child(selection_action_button(
+                app,
+                cx,
+                "selection-add",
+                FocusKey::named("selection.add"),
+                icons::PLUS,
+                tr(locale, MessageKey::SelectionAddToPlaylist).to_owned(),
+                false,
+                |app, window, cx| app.open_add_to_playlist_for_selection(window, cx),
+            ));
+        if let Some(playlist_id) = playlist_context.clone() {
+            toolbar = toolbar.child(selection_action_button(
+                app,
+                cx,
+                "selection-remove",
+                FocusKey::named("selection.remove"),
+                icons::MINUS,
+                tr(locale, MessageKey::SelectionRemoveFromPlaylist).to_owned(),
+                false,
+                move |app, _, cx| app.remove_selected_from_playlist(playlist_id.clone(), cx),
+            ));
+        }
+        toolbar = toolbar.child(selection_action_button(
+            app,
+            cx,
+            "selection-clear",
+            FocusKey::named("selection.clear"),
+            icons::CLOSE,
+            tr(locale, MessageKey::SelectionClear).to_owned(),
+            false,
+            |app, _, cx| app.clear_track_selection(cx),
+        ));
+        layer = layer.child(
+            div()
+                .id("selection-toolbar-layer")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(PLAYER_DOCK_HEIGHT + 14.0))
+                .flex()
+                .justify_center()
+                .px(px(20.0))
+                .occlude()
+                .child(toolbar),
+        );
+    }
+
+    if show_context_menu {
+        if let Some(menu) = context_menu {
+            if let Some(track) = app.state.library.track(menu.track_id).cloned() {
+                let track_id = menu.track_id;
+                let menu_playlist_id = menu.playlist_id.clone();
+                let like_label = if track.liked {
+                    tr(locale, MessageKey::ContextUnlike).to_owned()
+                } else {
+                    tr(locale, MessageKey::ContextLike).to_owned()
+                };
+                let like_icon = if track.liked {
+                    icons::HEART_FILLED
+                } else {
+                    icons::HEART
+                };
+                let batch_mode = selected_count > 1;
+                let remove_playlist_id = menu.playlist_id.clone();
+                let mut panel = div()
+                    .id("track-context-menu")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .w(px(214.0))
+                    .p(px(6.0))
+                    .rounded(px(theme.radius_lg))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.panel_strong)
+                    .shadow(theme.soft_shadow());
+
+                panel = panel.child(context_menu_button(
+                    app,
+                    cx,
+                    "context-play",
+                    FocusKey::named("context.play"),
+                    icons::PLAY,
+                    tr(locale, MessageKey::ContextPlay).to_owned(),
+                    false,
+                    move |app, _, cx| {
+                        app.context_menu = None;
+                        if app.is_track_active(track_id) {
+                            app.toggle_playback(cx);
+                        } else if let Some(playlist_id) = menu_playlist_id.clone() {
+                            let index = app.state.playlist(&playlist_id).and_then(|playlist| {
+                                playlist.track_ids.iter().position(|id| *id == track_id)
+                            });
+                            if let Some(index) = index {
+                                app.play_playlist(playlist_id, index, cx);
+                            } else {
+                                app.play_track(track_id, cx);
+                            }
+                        } else {
+                            app.play_track(track_id, cx);
+                        }
+                    },
+                ));
+                panel = panel.child(context_menu_button(
+                    app,
+                    cx,
+                    "context-like",
+                    FocusKey::named("context.like"),
+                    like_icon,
+                    like_label,
+                    false,
+                    move |app, _, cx| {
+                        app.context_menu = None;
+                        if batch_mode {
+                            app.batch_toggle_like_selected(cx);
+                        } else {
+                            app.toggle_like(track_id, cx);
+                        }
+                    },
+                ));
+                panel = panel.child(context_menu_button(
+                    app,
+                    cx,
+                    "context-add",
+                    FocusKey::named("context.add"),
+                    icons::PLUS,
+                    tr(locale, MessageKey::ContextAddToPlaylist).to_owned(),
+                    false,
+                    move |app, window, cx| {
+                        if batch_mode {
+                            app.open_add_to_playlist_for_selection(window, cx);
+                        } else {
+                            app.open_add_to_playlist(track_id, window, cx);
+                        }
+                    },
+                ));
+                if let Some(playlist_id) = remove_playlist_id {
+                    panel = panel.child(context_menu_button(
+                        app,
+                        cx,
+                        "context-remove",
+                        FocusKey::named("context.remove"),
+                        icons::MINUS,
+                        tr(locale, MessageKey::ContextRemoveFromPlaylist).to_owned(),
+                        true,
+                        move |app, _, cx| {
+                            app.remove_selected_from_playlist(playlist_id.clone(), cx)
+                        },
+                    ));
+                }
+                panel = panel.child(context_menu_button(
+                    app,
+                    cx,
+                    "context-clear-selection",
+                    FocusKey::named("context.clear"),
+                    icons::CLOSE,
+                    tr(locale, MessageKey::ContextClearSelection).to_owned(),
+                    false,
+                    move |app, _, cx| {
+                        app.context_menu = None;
+                        app.clear_track_selection(cx);
+                    },
+                ));
+
+                let backdrop = div()
+                    .id("context-menu-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|app, _, _, cx| app.close_track_context_menu(cx)),
+                    );
+                let anchored_menu = deferred(anchored().position(menu.position).child(panel));
+                layer = layer.child(backdrop).child(anchored_menu);
+            }
+        }
+    }
+
+    if let Some((text, remaining_ms, kind)) = toast {
         let queue_offset = if show_queue {
             (drawer_width + 24.0).min((app.width - 300.0).max(18.0))
         } else {
@@ -1259,6 +1638,7 @@ pub fn render(
             app,
             text,
             remaining_ms,
+            kind,
             &theme,
             locale,
             cx,

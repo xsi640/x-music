@@ -1,5 +1,6 @@
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
 use x_music_core::ThemeId;
+use x_music_engine::ProviderCapabilities;
 use x_music_i18n::{
     Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number, tr, trf,
 };
@@ -1461,6 +1462,254 @@ fn time_option(
         )
 }
 
+fn provider_capability_labels(capabilities: &ProviderCapabilities, locale: Locale) -> Vec<String> {
+    let mut labels = Vec::new();
+    if capabilities.supports_search() {
+        labels.push(tr(locale, MessageKey::ProviderCapabilitySearch).to_owned());
+    }
+    if capabilities.stream {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityStream).to_owned());
+    }
+    if capabilities.download {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityDownload).to_owned());
+    }
+    if capabilities.lyrics {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityLyrics).to_owned());
+    }
+    if capabilities.recommendations {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityRecommendations).to_owned());
+    }
+    if capabilities.library_sync {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityLibrarySync).to_owned());
+    }
+    if capabilities.collaboration {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityCollaboration).to_owned());
+    }
+    if capabilities.drm {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityDrm).to_owned());
+    }
+    if capabilities.offline_license {
+        labels.push(tr(locale, MessageKey::ProviderCapabilityOfflineLicense).to_owned());
+    }
+    labels
+}
+
+fn provider_card(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    inner_width: f32,
+) -> Div {
+    let title = tr(locale, MessageKey::SettingsProviders).to_owned();
+    let subtitle = tr(locale, MessageKey::SettingsProvidersDescription).to_owned();
+    let privacy = tr(locale, MessageKey::SettingsProvidersPrivacy).to_owned();
+    let empty_title = tr(locale, MessageKey::SettingsProvidersEmpty).to_owned();
+    let empty_body = tr(locale, MessageKey::SettingsProvidersEmptyBody).to_owned();
+    let entries: Vec<_> = app
+        .providers()
+        .providers()
+        .iter()
+        .map(|provider| {
+            let id = provider.id().to_owned();
+            let name = provider.display_name().to_owned();
+            let labels = provider_capability_labels(&provider.capabilities(), locale);
+            let enabled = app.provider_enabled(&id);
+            (id, name, labels.join(" · "), enabled)
+        })
+        .collect();
+
+    let mut body = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            div()
+                .text_size(px(11.5))
+                .line_height(px(16.0))
+                .text_color(theme.text_tertiary)
+                .child(privacy),
+        );
+
+    if entries.is_empty() {
+        body = body.child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .items_start()
+                .gap(px(11.0))
+                .p(px(13.0))
+                .rounded(px(theme.radius_md))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.panel_strong)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(32.0))
+                        .rounded(px(theme.radius_sm))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.panel)
+                        .child(icons::icon(icons::DOWNLOAD, 15.0, theme.text_muted)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .line_height(px(17.0))
+                                .font(theme.ui_font(600.0))
+                                .text_color(theme.text)
+                                .child(empty_title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(16.0))
+                                .text_color(theme.text_muted)
+                                .child(empty_body),
+                        ),
+                ),
+        );
+    } else {
+        for (provider_id, name, capability_text, enabled) in entries {
+            let focus_key = FocusKey::scoped("settings.provider", provider_id.clone());
+            let row_hover = theme.panel_hover;
+            let row_active = theme.panel_active;
+            let row_border = if enabled {
+                theme.accent_border
+            } else {
+                theme.border
+            };
+            let row_bg = if enabled {
+                theme.accent_soft
+            } else {
+                theme.panel
+            };
+            let row_accent_border = theme.accent_border;
+            let row_accent_bg = theme.accent_soft;
+            let toggle_id = format!("settings-provider-toggle-{provider_id}");
+            let element_id = format!("settings-provider-{provider_id}");
+            let description = if capability_text.is_empty() {
+                name.clone()
+            } else {
+                capability_text
+            };
+            let toggle_provider_id = provider_id.clone();
+            body = body.child(
+                div()
+                    .id(element_id.clone())
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .p(px(12.0))
+                    .rounded(px(theme.radius_md))
+                    .border_1()
+                    .border_color(row_border)
+                    .bg(row_bg)
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        style.bg(if enabled {
+                            row_accent_bg
+                        } else {
+                            row_hover
+                        })
+                    })
+                    .active(move |style| style.bg(row_active))
+                    .a11y(
+                        app,
+                        cx,
+                        focus_key,
+                        Role::Switch,
+                        name.clone(),
+                        A11yState::Toggled(enabled),
+                    )
+                    .accessibility_id(element_id)
+                    .aria_description(description.clone())
+                    .a11y_activate(cx, move |app, _window, cx| {
+                        app.toggle_provider_enabled(&toggle_provider_id, cx);
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(34.0))
+                            .rounded(px(theme.radius_sm))
+                            .border_1()
+                            .border_color(if enabled {
+                                row_accent_border
+                            } else {
+                                theme.border
+                            })
+                            .bg(theme.panel)
+                            .child(icons::icon(
+                                icons::DISC,
+                                15.0,
+                                if enabled {
+                                    theme.accent
+                                } else {
+                                    theme.text_muted
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .line_height(px(17.0))
+                                    .font(theme.ui_font(600.0))
+                                    .text_color(theme.text)
+                                    .child(name),
+                            )
+                            .when(!description.is_empty(), |column| {
+                                column.child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .line_height(px(15.0))
+                                        .text_color(theme.text_muted)
+                                        .child(description.clone()),
+                                )
+                            }),
+                    )
+                    .child(toggle_switch(theme, toggle_id, enabled)),
+            );
+        }
+    }
+
+    settings_card(theme, inner_width)
+        .child(section_header(
+            theme,
+            icons::DOWNLOAD,
+            title,
+            Some(subtitle),
+            None,
+        ))
+        .child(body)
+}
+
 fn playback_card(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
@@ -1471,9 +1720,10 @@ fn playback_card(
     let region = app.region();
     let reduce_motion = app.state.library.settings.reduce_motion;
     let crossfade_ms = app.state.library.settings.crossfade_ms;
-    let coming_soon = tr(locale, MessageKey::SettingsComingSoon).to_owned();
     let crossfade_label = tr(locale, MessageKey::SettingsCrossfade).to_owned();
+    let crossfade_description = tr(locale, MessageKey::SettingsCrossfadeDescription).to_owned();
     let reduce_label = tr(locale, MessageKey::SettingsReduceMotion).to_owned();
+    let reduce_description = tr(locale, MessageKey::SettingsReduceMotionDescription).to_owned();
     let crossfade_value = if crossfade_ms == 0 {
         tr(locale, MessageKey::SettingsCrossfadeOff).to_owned()
     } else {
@@ -1527,12 +1777,8 @@ fn playback_card(
             reduce_label.clone(),
             A11yState::Toggled(reduce_motion),
         )
-        .aria_description(coming_soon.clone())
-        .a11y_activate(cx, |app, _window, cx| {
-            let settings = &mut app.state.library.settings;
-            settings.reduce_motion = !settings.reduce_motion;
-            cx.notify();
-        })
+        .aria_description(reduce_description.clone())
+        .a11y_activate(cx, |app, _window, cx| app.toggle_reduce_motion(cx))
         .child(
             div()
                 .flex()
@@ -1580,7 +1826,13 @@ fn playback_card(
                                 .text_color(theme.text)
                                 .child(reduce_label),
                         )
-                        .child(pages::pill_badge(coming_soon.clone(), false, None, theme)),
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(theme.text_muted)
+                                .child(reduce_description.clone()),
+                        ),
                 ),
         )
         .child(toggle_switch(theme, "settings-reduce-motion", reduce_motion));
@@ -1648,8 +1900,7 @@ fn playback_card(
                 )
                 .accessibility_id(format!("settings-crossfade-{preset}"))
                 .a11y_activate(cx, move |app, _window, cx| {
-                    app.state.library.settings.crossfade_ms = preset;
-                    cx.notify();
+                    app.set_crossfade_ms(preset, cx);
                 })
                 .child(
                     div()
@@ -1728,13 +1979,19 @@ fn playback_card(
                                     div()
                                         .text_size(px(11.0))
                                         .line_height(px(15.0))
+                                        .text_color(theme.text_muted)
+                                        .child(crossfade_description.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .line_height(px(15.0))
                                         .font(theme.mono_font(550.0))
                                         .text_color(theme.accent)
                                         .child(crossfade_value),
                                 ),
                         ),
                 )
-                .child(pages::pill_badge(coming_soon, false, None, theme)),
         )
         .child(
             div()
@@ -1755,18 +2012,39 @@ fn playback_card(
             icons::SLIDERS,
             tr(locale, MessageKey::SettingsPlayback).to_owned(),
             None,
-            Some(tr(locale, MessageKey::SettingsComingSoon).to_owned()),
+            None,
         ))
         .child(reduce_row)
         .child(crossfade_block)
 }
 
-fn data_card(_app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -> Div {
+fn data_card(app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -> Div {
     let brand = "X-MUSIC";
     let version = env!("CARGO_PKG_VERSION");
-    let storage_label = tr(locale, MessageKey::LocalStorage).to_owned();
     let demo_label = tr(locale, MessageKey::CommonDemoMode).to_owned();
-    let coming_label = tr(locale, MessageKey::SettingsComingSoon).to_owned();
+    let synced_label = tr(locale, MessageKey::LocalSyncedBadge).to_owned();
+    let audio_unavailable_label = tr(locale, MessageKey::AudioOutputUnavailable).to_owned();
+    let has_local_sources = !app.state.library.local_sources.is_empty();
+    let mut status_pills = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(7.0))
+        .child(pages::pill_badge(
+            if has_local_sources {
+                synced_label
+            } else {
+                demo_label
+            },
+            has_local_sources,
+            None,
+            theme,
+        ));
+    if app.audio_error.is_some() {
+        status_pills =
+            status_pills.child(pages::pill_badge(audio_unavailable_label, false, None, theme));
+    }
 
     let identity = div()
         .w_full()
@@ -1838,17 +2116,7 @@ fn data_card(_app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) 
             None,
         ))
         .child(identity)
-        .child(
-            div()
-                .w_full()
-                .min_w(px(0.0))
-                .flex()
-                .flex_wrap()
-                .gap(px(7.0))
-                .child(pages::pill_badge(storage_label, true, None, theme))
-                .child(pages::pill_badge(demo_label, false, None, theme))
-                .child(pages::pill_badge(coming_label, false, None, theme)),
-        )
+        .child(status_pills)
 }
 
 #[cfg(test)]

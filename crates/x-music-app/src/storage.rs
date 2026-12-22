@@ -75,6 +75,26 @@ pub fn default_state_path() -> PathBuf {
     PathBuf::from(STATE_FILE_NAME)
 }
 
+/// Directory used to cache extracted cover art images for local tracks.
+pub fn default_cover_cache_dir() -> PathBuf {
+    let state_path = default_state_path();
+    state_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.join("covers"))
+        .unwrap_or_else(|| PathBuf::from("covers"))
+}
+
+/// Directory used to cache downloaded online audio before playback.
+pub fn default_online_cache_dir() -> PathBuf {
+    let state_path = default_state_path();
+    state_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.join("online"))
+        .unwrap_or_else(|| PathBuf::from("online"))
+}
+
 pub fn load() -> LoadResult {
     load_from(&default_state_path())
 }

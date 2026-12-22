@@ -1,18 +1,54 @@
+use std::path::{Path, PathBuf};
+
 use gpui::{
-    AnyElement, Context, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, MouseButton, MouseDownEvent, Render, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
-use x_music_core::{AudioFormat, CoverId, Playlist, PlaylistId, PlaylistKind, Route, Track};
+use x_music_core::{AudioFormat, CoverId, Playlist, PlaylistId, PlaylistKind, Route, Track, TrackId};
 use x_music_i18n::{
-    MessageKey, format_number, format_track_count, format_total_duration, tr, trf,
+    MessageKey, format_number, format_playlist_count, format_track_count, format_total_duration, tr,
+    trf,
 };
 
 use crate::{
     a11y::FocusKey,
     app::{LibraryFilter, XMusicApp},
-    components::{A11yState, AccessibleControl, discover, playlist_page, search_page, settings},
+    components::{
+        A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, discover, playlist_page,
+        search_page, settings, text_tooltip,
+    },
     covers, icons,
     theme::Theme,
 };
+
+#[derive(Clone, Debug)]
+struct PlaylistDrag {
+    playlist_id: PlaylistId,
+    from: usize,
+    title: String,
+}
+
+struct PlaylistDragPreview {
+    title: String,
+    theme: Theme,
+}
+
+impl Render for PlaylistDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        div()
+            .px(px(12.0))
+            .py(px(7.0))
+            .rounded(px(theme.radius_md))
+            .border_1()
+            .border_color(theme.accent_border)
+            .bg(theme.panel_strong)
+            .text_size(px(12.0))
+            .font(theme.ui_font(560.0))
+            .text_color(theme.text)
+            .child(self.title.clone())
+    }
+}
 
 /// Route dispatcher for the main content column. The root shell owns vertical
 /// scrolling, so pages must return a plain column without another root scroll.
@@ -42,6 +78,11 @@ pub fn render(
             .w_full()
             .min_w(px(0.0))
             .child(render_library(app, cx))
+            .into_any_element(),
+        Route::Playlists => div()
+            .w_full()
+            .min_w(px(0.0))
+            .child(render_playlists(app, cx))
             .into_any_element(),
         Route::Recent => div()
             .w_full()
@@ -117,9 +158,33 @@ pub(crate) fn playlist_cover_ids(app: &XMusicApp, playlist: &Playlist) -> Vec<Co
     covers
 }
 
+pub(crate) fn playlist_cover_paths(
+    app: &XMusicApp,
+    playlist: &Playlist,
+) -> Vec<Option<PathBuf>> {
+    let mut covers = Vec::with_capacity(4);
+    let mut paths = Vec::with_capacity(4);
+    for track_id in &playlist.track_ids {
+        if let Some(track) = app.state.library.track(*track_id)
+            && !covers.contains(&track.cover)
+        {
+            covers.push(track.cover);
+            paths.push(
+                app.track_cover_path(track.id)
+                    .map(|path| path.to_path_buf()),
+            );
+            if covers.len() == 4 {
+                break;
+            }
+        }
+    }
+    paths
+}
+
 pub(crate) fn themed_collage(
     theme: &Theme,
     cover_ids: &[CoverId],
+    cover_paths: &[Option<PathBuf>],
     size: f32,
     radius: f32,
     gap: f32,
@@ -155,7 +220,12 @@ pub(crate) fn themed_collage(
     }
 
     if distinct.len() == 1 {
-        return base.child(covers::cover(distinct[0], size, 0.0));
+        return base.child(covers::track_cover(
+            distinct[0],
+            cover_paths.first().and_then(|path| path.as_deref()),
+            size,
+            0.0,
+        ));
     }
 
     let cell = ((size - gap) / 2.0).max(1.0);
@@ -166,19 +236,26 @@ pub(crate) fn themed_collage(
         (cell + gap, cell + gap),
     ];
     let mut cells: [Option<CoverId>; 4] = [None; 4];
+    let mut paths: [Option<PathBuf>; 4] = std::array::from_fn(|_| None);
     match distinct.len() {
         2 => {
             cells[0] = Some(distinct[0]);
             cells[3] = Some(distinct[1]);
+            paths[0] = cover_paths.first().and_then(|path| path.clone());
+            paths[3] = cover_paths.get(1).and_then(|path| path.clone());
         }
         3 => {
             cells[0] = Some(distinct[0]);
             cells[1] = Some(distinct[1]);
             cells[2] = Some(distinct[2]);
+            paths[0] = cover_paths.first().and_then(|path| path.clone());
+            paths[1] = cover_paths.get(1).and_then(|path| path.clone());
+            paths[2] = cover_paths.get(2).and_then(|path| path.clone());
         }
         _ => {
-            for (slot, cover_id) in cells.iter_mut().zip(distinct.iter()) {
+            for (index, (slot, cover_id)) in cells.iter_mut().zip(distinct.iter()).enumerate() {
                 *slot = Some(*cover_id);
+                paths[index] = cover_paths.get(index).and_then(|path| path.clone());
             }
         }
     }
@@ -187,7 +264,7 @@ pub(crate) fn themed_collage(
     for (index, cell_cover) in cells.into_iter().enumerate() {
         let (left, top) = positions[index];
         let tile = if let Some(cover_id) = cell_cover {
-            covers::cover(cover_id, cell, 0.0)
+            covers::track_cover(cover_id, paths[index].as_deref(), cell, 0.0)
         } else {
             let icon_size = (cell * 0.42).clamp(16.0, 42.0);
             div()
@@ -650,6 +727,7 @@ pub(crate) fn playlist_card(
     let duration = app.format_playlist_duration(playlist);
     let updated = app.format_updated(playlist.updated_days_ago);
     let cover_ids = playlist_cover_ids(app, playlist);
+    let cover_paths = playlist_cover_paths(app, playlist);
     let pinned = playlist.pinned;
     let liked = playlist.liked;
     let card_id = format!("{id_prefix}-{}", playlist.id.0);
@@ -706,6 +784,7 @@ pub(crate) fn playlist_card(
         .child(themed_collage(
             &theme,
             &cover_ids,
+            &cover_paths,
             cover_size,
             theme.radius_lg,
             2.0,
@@ -902,6 +981,38 @@ pub(crate) enum TrackPlayContext {
     Playlist(PlaylistId),
 }
 
+/// Upper bound for content above a track table (page header, banners, toolbar)
+/// inside the shared vertical scroll container.
+const TRACK_TABLE_HEADER_ALLOWANCE: f32 = 720.0;
+const TRACK_TABLE_OVERSCAN_ROWS: usize = 8;
+
+/// Compute a conservative visible row window for a large track table.
+///
+/// The root scroll container also scrolls page headers, so the table's exact
+/// top offset is unknown here. Subtracting a generous header allowance keeps
+/// the start index from skipping visible rows; the overscan covers the rest.
+fn virtual_row_range(
+    total: usize,
+    row_stride: f32,
+    scroll_top: f32,
+    viewport_height: f32,
+) -> (usize, usize) {
+    if total == 0 {
+        return (0, 0);
+    }
+    let stride = row_stride.max(1.0);
+    let scroll_top = scroll_top.max(0.0);
+    let viewport_height = viewport_height.max(0.0);
+    let start = (((scroll_top - TRACK_TABLE_HEADER_ALLOWANCE).max(0.0)) / stride).floor() as usize;
+    let start = start.saturating_sub(TRACK_TABLE_OVERSCAN_ROWS);
+    let end = (((scroll_top + viewport_height) / stride).ceil() as usize)
+        .saturating_add(TRACK_TABLE_OVERSCAN_ROWS)
+        .max(start.saturating_add(1))
+        .min(total);
+    let start = start.min(end.saturating_sub(1));
+    (start, end)
+}
+
 pub(crate) fn track_table(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
@@ -934,6 +1045,12 @@ pub(crate) fn track_table(
     let mono_font = theme.mono_font(500.0);
     let chip_font = theme.mono_font(600.0);
     let duration_font = theme.mono_font(500.0);
+    let ordered_ids: Vec<TrackId> = tracks.iter().map(|track| track.id).collect();
+    let row_stride = row_height + 1.0;
+    let viewport_height = (app.height - TITLEBAR_HEIGHT - PLAYER_DOCK_HEIGHT).max(240.0);
+    let scroll_top = app.content_scroll.offset().y.as_f32();
+    let (row_start, row_end) =
+        virtual_row_range(tracks.len(), row_stride, scroll_top, viewport_height);
 
     let mut table = div()
         .w_full()
@@ -946,7 +1063,11 @@ pub(crate) fn track_table(
         .bg(theme.panel)
         .overflow_hidden();
 
-    for (index, track) in tracks.iter().enumerate() {
+    if row_start > 0 {
+        table = table.child(div().h(px(row_start as f32 * row_stride)));
+    }
+
+    for (index, track) in tracks.iter().enumerate().take(row_end).skip(row_start) {
         if index > 0 {
             table = table.child(div().h(px(1.0)).mx(px(10.0)).bg(theme.divider));
         }
@@ -954,6 +1075,42 @@ pub(crate) fn track_table(
         let active = active_id == Some(track.id);
         let liked = track.liked;
         let track_id = track.id;
+        let selected = app.is_track_selected(track_id);
+        let select_id = format!("{list_id}-select-{}", track.id.0);
+        let select_key = FocusKey::scoped("page-track-select", format!("{list_id}:{}", track.id.0));
+        let select_label = trf(
+            locale,
+            if selected {
+                MessageKey::A11yDeselectTrack
+            } else {
+                MessageKey::A11ySelectTrack
+            },
+            &[("title", track.title.as_str())],
+        );
+        let select_hover = theme.panel_hover;
+        let select_accent = theme.accent;
+        let select_border = theme.border;
+        let select_soft = theme.accent_soft;
+        let ordered_for_select = ordered_ids.clone();
+        let ordered_for_play = ordered_ids.clone();
+        let playlist_for_context = match &context {
+            TrackPlayContext::Playlist(id) => Some(id.clone()),
+            TrackPlayContext::Standalone => None,
+        };
+        let missing = app.is_track_missing(track_id);
+        let missing_path = app
+            .state
+            .library
+            .source_path(track_id)
+            .map(|path| Path::new(path).display().to_string())
+            .unwrap_or_default();
+        let missing_label = tr(locale, MessageKey::PlayerMissingFile).to_owned();
+        let missing_tooltip = trf(
+            locale,
+            MessageKey::LocalTrackMissingTooltip,
+            &[("path", missing_path.as_str())],
+        );
+        let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let row_id = format!("{list_id}-row-{}", track.id.0);
         let play_id = format!("{row_id}-play");
         let like_id = format!("{row_id}-like");
@@ -1016,6 +1173,36 @@ pub(crate) fn track_table(
                 .child(format_number(region, (index + 1) as u64))
         };
 
+        let select_button = div()
+            .id(select_id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(20.0))
+            .rounded(px(theme.radius_sm))
+            .border_1()
+            .border_color(if selected { select_accent } else { select_border })
+            .bg(if selected { select_soft } else { select_border.opacity(0.0) })
+            .cursor_pointer()
+            .hover(move |style| style.bg(select_hover))
+            .a11y(
+                app,
+                cx,
+                select_key,
+                Role::CheckBox,
+                select_label,
+                A11yState::Toggled(selected),
+            )
+            .a11y_activate_with_modifiers(cx, move |app, _, cx, modifiers| {
+                if modifiers.shift {
+                    app.select_track_range(&ordered_for_select, track_id, cx);
+                } else {
+                    app.toggle_track_selection(track_id, cx);
+                }
+            })
+            .when(selected, |el| el.child(icons::icon(icons::CHECK, 12.0, select_accent)));
+
         let mut play_area = div()
             .id(play_id)
             .flex()
@@ -1026,8 +1213,19 @@ pub(crate) fn track_table(
             .gap(px(10.0))
             .rounded(px(theme.radius_sm))
             .cursor_pointer()
+            .when(missing, |el| {
+                el.tooltip(text_tooltip(missing_tooltip.clone(), &theme))
+            })
             .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
-            .a11y_activate(cx, move |app, _, cx| {
+            .a11y_activate_with_modifiers(cx, move |app, _, cx, modifiers| {
+                if modifiers.shift {
+                    app.select_track_range(&ordered_for_play, track_id, cx);
+                    return;
+                }
+                if modifiers.control || modifiers.platform {
+                    app.toggle_track_selection(track_id, cx);
+                    return;
+                }
                 if app.is_track_active(track_id) {
                     app.toggle_playback(cx);
                 } else {
@@ -1048,7 +1246,12 @@ pub(crate) fn track_table(
                     .justify_center()
                     .child(index_marker),
             )
-            .child(covers::cover(track.cover, cover_size, cover_radius))
+            .child(covers::track_cover(
+                track.cover,
+                cover_path.as_deref(),
+                cover_size,
+                cover_radius,
+            ))
             .child(
                 div()
                     .flex()
@@ -1058,25 +1261,52 @@ pub(crate) fn track_table(
                     .gap(px(2.0))
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .font(if active {
-                                row_active_font.clone()
-                            } else {
-                                row_text_font.clone()
-                            })
-                            .text_color(if active { theme.accent } else { theme.text })
-                            .child(track.title.clone()),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .id(format!("track-title-{}", track_id.0))
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_size(px(13.0))
+                                    .line_height(px(18.0))
+                                    .font(if active {
+                                        row_active_font.clone()
+                                    } else {
+                                        row_text_font.clone()
+                                    })
+                                    .text_color(if active { theme.accent } else { theme.text })
+                                    .child(track.title.clone())
+                                    .tooltip(text_tooltip(track.title.clone(), &theme)),
+                            )
+                            .when(missing, |el| {
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .gap(px(3.0))
+                                        .text_size(px(10.5))
+                                        .font(theme.ui_font(600.0))
+                                        .text_color(theme.danger)
+                                        .child(icons::icon(icons::WARN, 11.0, theme.danger))
+                                        .child(missing_label.clone()),
+                                )
+                            }),
                     )
                     .child(
                         div()
+                            .id(format!("track-subtitle-{}", track_id.0))
                             .truncate()
                             .text_size(px(11.5))
                             .line_height(px(16.0))
                             .font(row_subtitle_font.clone())
                             .text_color(theme.text_muted)
-                            .child(subtitle),
+                            .child(subtitle.clone())
+                            .tooltip(text_tooltip(subtitle, &theme)),
                     ),
             );
 
@@ -1138,6 +1368,7 @@ pub(crate) fn track_table(
                     div()
                         .text_size(px(11.5))
                         .font(duration_font.clone())
+                        .font_features(crate::theme::tabular_features())
                         .text_color(theme.text_muted)
                         .child(app.format_time(track.duration_ms)),
                 ),
@@ -1154,6 +1385,7 @@ pub(crate) fn track_table(
             liked,
             &theme,
         )
+        .tooltip(text_tooltip(like_label.clone(), &theme))
         .a11y(
             app,
             cx,
@@ -1165,11 +1397,13 @@ pub(crate) fn track_table(
         .a11y_activate(cx, move |app, _, cx| app.toggle_like(track_id, cx));
 
         let add_button = icon_square(add_id, icons::PLUS, 15.0, false, &theme)
+            .tooltip(text_tooltip(add_label.clone(), &theme))
             .a11y(app, cx, add_key, Role::Button, add_label, A11yState::None)
             .a11y_activate(cx, move |app, window, cx| {
                 app.open_add_to_playlist(track_id, window, cx)
             });
 
+        let selected_bg = select_soft.opacity(0.35);
         let mut row = div()
             .id(row_id)
             .relative()
@@ -1181,7 +1415,19 @@ pub(crate) fn track_table(
             .pr(px(7.0))
             .rounded(px(theme.radius_md))
             .hover(move |style| style.bg(row_hover))
+            .when(selected, |el| el.bg(selected_bg))
             .when(active, |el| el.bg(theme.active_row_bg()))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |app, event: &MouseDownEvent, _window, cx| {
+                    app.open_track_context_menu(
+                        track_id,
+                        playlist_for_context.clone(),
+                        event.position,
+                        cx,
+                    );
+                }),
+            )
             .when(active, |el| {
                 el.child(
                     div()
@@ -1194,6 +1440,7 @@ pub(crate) fn track_table(
                         .bg(theme.accent),
                 )
             })
+            .child(select_button)
             .child(play_area)
             .child(
                 div()
@@ -1207,7 +1454,38 @@ pub(crate) fn track_table(
         if active {
             row = row.active(move |style| style.bg(row_active));
         }
+        if let TrackPlayContext::Playlist(playlist_id) = &context {
+            let drag = PlaylistDrag {
+                playlist_id: playlist_id.clone(),
+                from: index,
+                title: track.title.clone(),
+            };
+            let preview_theme = theme.clone();
+            let drop_playlist = playlist_id.clone();
+            row = row
+                .cursor_move()
+                .on_drag(drag, move |value: &PlaylistDrag, _, _, cx| {
+                    cx.new(|_| PlaylistDragPreview {
+                        title: value.title.clone(),
+                        theme: preview_theme.clone(),
+                    })
+                })
+                .can_drop(move |value, _, _| {
+                    value
+                        .downcast_ref::<PlaylistDrag>()
+                        .is_some_and(|drag| {
+                            drag.playlist_id == drop_playlist && drag.from != index
+                        })
+                })
+                .on_drop(cx.listener(move |app, drag: &PlaylistDrag, _, cx| {
+                    app.move_playlist_track(drag.playlist_id.clone(), drag.from, index, cx);
+                }));
+        }
         table = table.child(row);
+    }
+
+    if row_end < tracks.len() {
+        table = table.child(div().h(px((tracks.len() - row_end) as f32 * row_stride)));
     }
 
     table
@@ -1219,6 +1497,105 @@ enum Collection {
     Favorites,
 }
 
+fn render_playlists(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let metrics = app.metrics();
+    let content_w = content_width(app);
+    let playlists: Vec<Playlist> = app.visible_playlists().into_iter().cloned().collect();
+    let count_label = format_playlist_count(locale, playlists.len());
+    let title = tr(locale, MessageKey::SidebarPlaylists).to_owned();
+    let create_label = tr(locale, MessageKey::SidebarCreatePlaylist).to_owned();
+
+    let create_button = primary_button(
+        "playlists-new",
+        create_label.clone(),
+        Some(icons::PLUS),
+        &theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("playlists.new"),
+        Role::Button,
+        create_label.clone(),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, window, cx| {
+        app.open_create_playlist(window, cx);
+    });
+
+    let header = div()
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(18.0))
+        .flex_wrap()
+        .child(page_heading(
+            &theme,
+            title.clone(),
+            tr(locale, MessageKey::PlaylistsSubtitle).to_owned(),
+            if metrics.breakpoint == crate::responsive::Breakpoint::Wide {
+                34.0
+            } else {
+                30.0
+            },
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .flex_wrap()
+                .child(pill_badge(count_label, false, None, &theme))
+                .child(create_button),
+        );
+
+    let mut root = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(20.0))
+        .px(px(metrics.horizontal_padding))
+        .pt(px(26.0))
+        .pb(px(38.0))
+        .child(header);
+
+    if playlists.is_empty() {
+        let empty_create = primary_button(
+            "playlists-empty-create",
+            create_label.clone(),
+            Some(icons::PLUS),
+            &theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("playlists.empty_create"),
+            Role::Button,
+            create_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, window, cx| {
+            app.open_create_playlist(window, cx);
+        });
+        root = root.child(
+            empty_panel(
+                &theme,
+                icons::DISC,
+                Some(title),
+                tr(locale, MessageKey::SidebarCreatePlaylistHint).to_owned(),
+            )
+            .child(empty_create),
+        );
+    } else {
+        root = root.child(playlist_grid(app, cx, &playlists, "playlists", content_w));
+    }
+    root
+}
+
 fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let theme = app.theme().clone();
     let locale = app.locale();
@@ -1227,19 +1604,19 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let content_w = content_width(app);
     let has_local_sources = !app.state.library.local_sources.is_empty();
     let active_filter = app.library_filter;
-    let total_count = app.state.library.tracks.len();
+    let total_count = app.state.library.visible_tracks().len();
     let downloaded_count = app
         .state
         .library
-        .tracks
-        .iter()
+        .visible_tracks()
+        .into_iter()
         .filter(|track| track.local)
         .count();
     let hi_res_count = app
         .state
         .library
-        .tracks
-        .iter()
+        .visible_tracks()
+        .into_iter()
         .filter(|track| XMusicApp::is_hi_res(track))
         .count();
     let tracks: Vec<Track> = app
@@ -1247,6 +1624,60 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .into_iter()
         .cloned()
         .collect();
+
+    let scanning_local = app.scanning_local;
+    let badge = if has_local_sources {
+        pill_badge(
+            tr(locale, MessageKey::LocalSyncedBadge),
+            true,
+            Some(icons::CHECK),
+            &theme,
+        )
+    } else {
+        pill_badge(
+            tr(locale, MessageKey::CommonDemoMode),
+            false,
+            None,
+            &theme,
+        )
+    };
+    let primary_action = if scanning_local {
+        cancel_scan_button(app, cx, "library-scan-cancel")
+    } else {
+        secondary_button(
+            "library-import-folder",
+            tr(locale, MessageKey::LibraryImportFolder),
+            Some(icons::FOLDER),
+            &theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("library-import-folder"),
+            Role::Button,
+            tr(locale, MessageKey::LibraryImportFolder).to_owned(),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, window, cx| {
+            app.choose_local_folder(window, cx)
+        })
+    };
+    let rescan_action = if has_local_sources && !scanning_local {
+        Some(rescan_button(app, cx, "library-rescan"))
+    } else {
+        None
+    };
+    let mut header_actions = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .flex_wrap()
+        .child(badge)
+        .child(primary_action);
+    if let Some(action) = rescan_action {
+        header_actions = header_actions.child(action);
+    }
 
     let header = div()
         .flex()
@@ -1264,48 +1695,7 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 30.0
             },
         ))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.0))
-                .flex_wrap()
-                .child(if has_local_sources {
-                    pill_badge(
-                        tr(locale, MessageKey::LocalSyncedBadge),
-                        true,
-                        Some(icons::CHECK),
-                        &theme,
-                    )
-                } else {
-                    pill_badge(
-                        tr(locale, MessageKey::CommonDemoMode),
-                        false,
-                        None,
-                        &theme,
-                    )
-                })
-                .child(
-                    secondary_button(
-                        "library-import-folder",
-                        tr(locale, MessageKey::LibraryImportFolder),
-                        Some(icons::FOLDER),
-                        &theme,
-                    )
-                    .a11y(
-                        app,
-                        cx,
-                        FocusKey::named("library-import-folder"),
-                        Role::Button,
-                        tr(locale, MessageKey::LibraryImportFolder).to_owned(),
-                        A11yState::None,
-                    )
-                    .a11y_activate(cx, |app, window, cx| {
-                        app.choose_local_folder(window, cx)
-                    }),
-                ),
-        );
+        .child(header_actions);
 
     let mut filters = div()
         .flex()
@@ -1359,9 +1749,18 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .px(px(metrics.horizontal_padding))
         .pt(px(26.0))
         .pb(px(38.0))
-        .child(header)
-        .child(filters)
-        .child(section);
+        .child(header);
+    for banner in [
+        audio_unavailable_banner(app, cx),
+        scan_status_banner(app, cx, "library-scan-banner"),
+        local_missing_banner(app, cx),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        root = root.child(banner);
+    }
+    root = root.child(filters).child(section);
 
     if tracks.is_empty() {
         let mut actions = div()
@@ -1447,8 +1846,8 @@ fn render_collection(
     let metrics = app.metrics();
     let content_w = content_width(app);
     let tracks: Vec<Track> = match collection {
-        Collection::Recent => app.state.recent_tracks(),
-        Collection::Favorites => app.state.favorites(),
+        Collection::Recent => app.visible_recent_tracks(),
+        Collection::Favorites => app.visible_favorites(),
     }
     .into_iter()
     .cloned()
@@ -1559,6 +1958,241 @@ fn render_collection(
     root
 }
 
+fn cancel_scan_button(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    id: &'static str,
+) -> Stateful<Div> {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let cancelling = app.scan_cancelling;
+    let label_key = if cancelling {
+        MessageKey::LocalScanCancelling
+    } else {
+        MessageKey::LocalScanCancel
+    };
+    let label = tr(locale, label_key);
+    secondary_button(id, label.to_owned(), Some(icons::CLOSE), &theme)
+        .opacity(if cancelling { 0.55 } else { 1.0 })
+        .a11y(
+            app,
+            cx,
+            FocusKey::named(id),
+            Role::Button,
+            label.to_owned(),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.cancel_local_scan(cx))
+}
+
+fn rescan_button(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    id: &'static str,
+) -> Stateful<Div> {
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let label = tr(locale, MessageKey::LocalRescan);
+    secondary_button(id, label.to_owned(), Some(icons::CHECK), &theme)
+        .a11y(
+            app,
+            cx,
+            FocusKey::named(id),
+            Role::Button,
+            label.to_owned(),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.rescan_local_library(cx))
+}
+
+fn banner_card(theme: &Theme, accent: gpui::Hsla) -> Div {
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .flex_wrap()
+        .p(px(14.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(accent.opacity(0.45))
+        .bg(accent.opacity(0.08))
+}
+
+/// Banner shown when the audio output device could not be opened.
+pub(crate) fn audio_unavailable_banner(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+) -> Option<Div> {
+    let error = app.audio_error.clone()?;
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let title = tr(locale, MessageKey::AudioOutputUnavailable);
+    let description = trf(
+        locale,
+        MessageKey::AudioOutputDescription,
+        &[("message", error.as_str())],
+    );
+    let retry_label = tr(locale, MessageKey::AudioRetry);
+    let retry = secondary_button("audio-output-retry", retry_label, None, &theme)
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("audio.output.retry"),
+            Role::Button,
+            retry_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.retry_audio_output(cx));
+    Some(
+        banner_card(&theme, theme.danger)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(icons::icon(icons::WARN, 17.0, theme.danger))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font(theme.ui_font(650.0))
+                                    .text_color(theme.text)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .line_height(px(17.0))
+                                    .text_color(theme.text_tertiary)
+                                    .child(description),
+                            ),
+                    ),
+            )
+            .child(retry),
+    )
+}
+
+/// Indeterminate scan progress with a cancel action.
+pub(crate) fn scan_status_banner(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    id: &'static str,
+) -> Option<Div> {
+    if !app.scanning_local {
+        return None;
+    }
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let region = app.region();
+    let progress = app.scan_progress.clone().unwrap_or_default();
+    let total = progress.scanned_files + progress.skipped_files;
+    let detail = trf(
+        locale,
+        MessageKey::LocalScanProgress,
+        &[("count", &format_number(region, total as u64))],
+    );
+    let cancel_id = match id {
+        "local" => "local-scan-cancel",
+        _ => "library-scan-cancel",
+    };
+    let cancel = cancel_scan_button(app, cx, cancel_id);
+    Some(
+        banner_card(&theme, theme.accent)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(icons::icon(icons::FOLDER, 16.0, theme.accent))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font(theme.ui_font(650.0))
+                                    .text_color(theme.text)
+                                    .child(tr(locale, MessageKey::LocalScanning)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font(theme.mono_font(500.0))
+                                    .text_color(theme.text_tertiary)
+                                    .child(detail),
+                            ),
+                    ),
+            )
+            .child(cancel),
+    )
+}
+
+/// Banner summarizing local files that disappeared from disk.
+pub(crate) fn local_missing_banner(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+) -> Option<Div> {
+    let missing = app.missing_tracks.len();
+    if missing == 0 {
+        return None;
+    }
+    let theme = app.theme().clone();
+    let locale = app.locale();
+    let region = app.region();
+    let title = trf(
+        locale,
+        MessageKey::LocalMissingCount,
+        &[("count", &format_number(region, missing as u64))],
+    );
+    let rescan = rescan_button(app, cx, "local-missing-rescan");
+    Some(
+        banner_card(&theme, theme.warning)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(icons::icon(icons::WARN, 17.0, theme.warning))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font(theme.ui_font(650.0))
+                                    .text_color(theme.text)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .line_height(px(17.0))
+                                    .text_color(theme.text_tertiary)
+                                    .child(tr(locale, MessageKey::LocalMissingHint)),
+                            ),
+                    ),
+            )
+            .child(rescan),
+    )
+}
+
 fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let theme = app.theme().clone();
     let locale = app.locale();
@@ -1599,46 +2233,56 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
             },
         ))
         .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(8.0))
-                .flex_wrap()
-                .child(if has_local_sources {
-                    pill_badge(
-                        tr(locale, MessageKey::LocalSyncedBadge),
-                        true,
-                        Some(icons::CHECK),
-                        &theme,
-                    )
+            {
+                let mut actions = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .flex_wrap()
+                    .child(if has_local_sources {
+                        pill_badge(
+                            tr(locale, MessageKey::LocalSyncedBadge),
+                            true,
+                            Some(icons::CHECK),
+                            &theme,
+                        )
+                    } else {
+                        pill_badge(
+                            tr(locale, MessageKey::CommonDemoMode),
+                            false,
+                            None,
+                            &theme,
+                        )
+                    });
+                if scanning_local {
+                    actions = actions.child(cancel_scan_button(app, cx, "local-scan-cancel"));
                 } else {
-                    pill_badge(
-                        tr(locale, MessageKey::CommonDemoMode),
-                        false,
-                        None,
-                        &theme,
-                    )
-                })
-                .child(
-                    secondary_button(
-                        "local-scan-folder",
-                        tr(locale, MessageKey::LocalScanFolder),
-                        Some(icons::FOLDER),
-                        &theme,
-                    )
-                    .a11y(
-                        app,
-                        cx,
-                        FocusKey::named("local-scan-folder"),
-                        Role::Button,
-                        tr(locale, MessageKey::LocalScanFolder).to_owned(),
-                        A11yState::None,
-                    )
-                    .a11y_activate(cx, |app, window, cx| {
-                        app.choose_local_folder(window, cx)
-                    }),
-                ),
+                    actions = actions.child(
+                        secondary_button(
+                            "local-scan-folder",
+                            tr(locale, MessageKey::LocalScanFolder),
+                            Some(icons::FOLDER),
+                            &theme,
+                        )
+                        .a11y(
+                            app,
+                            cx,
+                            FocusKey::named("local-scan-folder"),
+                            Role::Button,
+                            tr(locale, MessageKey::LocalScanFolder).to_owned(),
+                            A11yState::None,
+                        )
+                        .a11y_activate(cx, |app, window, cx| {
+                            app.choose_local_folder(window, cx)
+                        }),
+                    );
+                    if has_local_sources {
+                        actions = actions.child(rescan_button(app, cx, "local-rescan"));
+                    }
+                }
+                actions
+            },
         );
 
     let mut root = div()
@@ -1670,15 +2314,27 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .a11y_activate(cx, |app, window, cx| {
             app.choose_local_folder(window, cx)
         });
-        return root.child(
-            empty_panel(
-                &theme,
-                icons::FOLDER,
-                Some(tr(locale, MessageKey::LocalTitle).to_owned()),
-                tr(locale, MessageKey::LocalSubtitle).to_owned(),
-            )
-            .child(scan_cta),
+        let scan_banner = scan_status_banner(app, cx, "local");
+        let audio_banner = audio_unavailable_banner(app, cx);
+        let missing_banner = local_missing_banner(app, cx);
+        let mut panel = empty_panel(
+            &theme,
+            icons::FOLDER,
+            Some(tr(locale, MessageKey::LocalTitle).to_owned()),
+            tr(locale, MessageKey::LocalSubtitle).to_owned(),
         );
+        if let Some(banner) = scan_banner {
+            panel = panel.child(banner);
+        } else {
+            panel = panel.child(scan_cta);
+        }
+        if let Some(banner) = missing_banner {
+            panel = panel.child(banner);
+        }
+        if let Some(banner) = audio_banner {
+            panel = panel.child(banner);
+        }
+        return root.child(panel);
     }
 
     let storage_icon = div()
@@ -1894,20 +2550,52 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         Some(format_track_count(locale, tracks.len())),
     );
 
-    root = root.child(storage_card).child(section).child(track_table(
+    root = root.child(storage_card).child(section);
+    if let Some(banner) = scan_status_banner(app, cx, "local") {
+        root = root.child(banner);
+    }
+    if let Some(banner) = local_missing_banner(app, cx) {
+        root = root.child(banner);
+    }
+    if let Some(banner) = audio_unavailable_banner(app, cx) {
+        root = root.child(banner);
+    }
+    root.child(track_table(
         app,
         cx,
         "local",
         &tracks,
         TrackPlayContext::Standalone,
         content_w,
-    ));
-    root
+    ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::playlist_grid_columns;
+    use super::{playlist_grid_columns, virtual_row_range};
+
+    #[test]
+    fn virtual_row_range_covers_visible_rows_with_overscan() {
+        let (start, end) = virtual_row_range(1000, 57.0, 0.0, 600.0);
+        assert_eq!(start, 0);
+        assert!(end >= 16);
+        assert!(end <= 24);
+
+        let (start, end) = virtual_row_range(1000, 57.0, 30_000.0, 600.0);
+        assert!(start < 512);
+        assert!(end > 532);
+        assert!(end - start <= 64);
+    }
+
+    #[test]
+    fn virtual_row_range_clamps_to_bounds() {
+        assert_eq!(virtual_row_range(0, 57.0, 100.0, 600.0), (0, 0));
+        let (start, end) = virtual_row_range(5, 57.0, 0.0, 600.0);
+        assert_eq!((start, end), (0, 5));
+        let (start, end) = virtual_row_range(5, 57.0, 999_999.0, 600.0);
+        assert_eq!(start, 4);
+        assert_eq!(end, 5);
+    }
 
     #[test]
     fn playlist_grid_columns_uses_compact_thresholds() {

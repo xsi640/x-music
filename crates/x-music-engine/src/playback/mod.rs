@@ -83,6 +83,7 @@ pub enum PlayerCommand {
     Previous,
     SetRepeat(RepeatMode),
     SetShuffle(bool),
+    SetCrossfadeMs(u32),
     ClearQueue,
     Shutdown,
 }
@@ -204,6 +205,10 @@ impl PlaybackEngine {
         self.send(PlayerCommand::SetShuffle(enabled));
     }
 
+    pub fn set_crossfade_ms(&self, milliseconds: u32) {
+        self.send(PlayerCommand::SetCrossfadeMs(milliseconds));
+    }
+
     pub fn clear_queue(&self) {
         self.send(PlayerCommand::ClearQueue);
     }
@@ -259,6 +264,7 @@ struct PlaybackManager {
     queue: QueueState,
     state: PlaybackState,
     volume: f32,
+    crossfade_ms: u32,
     output: Option<OutputDevice>,
     worker: Option<WorkerHandle>,
     current_duration_ms: u64,
@@ -274,6 +280,7 @@ impl PlaybackManager {
             queue: QueueState::new(),
             state: PlaybackState::Stopped,
             volume: DEFAULT_VOLUME,
+            crossfade_ms: 0,
             output: None,
             worker: None,
             current_duration_ms: 0,
@@ -328,6 +335,9 @@ impl PlaybackManager {
                 self.queue.set_shuffle(enabled);
                 self.emit(PlayerEvent::ShuffleChanged(enabled));
                 self.publish();
+            }
+            PlayerCommand::SetCrossfadeMs(milliseconds) => {
+                self.set_crossfade_ms(milliseconds);
             }
             PlayerCommand::ClearQueue => self.clear_queue(),
             PlayerCommand::Shutdown => {}
@@ -499,7 +509,15 @@ impl PlaybackManager {
                 let state = self.state;
                 self.halt_transport();
                 self.base_ms = target;
-                if let Err(err) = self.ensure_output().and_then(|()| self.spawn_worker(&path, target)) {
+                if let Err(err) = self.ensure_output() {
+                    self.state = PlaybackState::Stopped;
+                    self.emit_error(err.to_string());
+                    self.emit(PlayerEvent::StateChanged(self.state));
+                    self.publish();
+                    return;
+                }
+                self.configure_fade(target, self.current_duration_ms);
+                if let Err(err) = self.spawn_worker(&path, target) {
                     self.state = PlaybackState::Stopped;
                     self.emit_error(err.to_string());
                     self.emit(PlayerEvent::StateChanged(self.state));
@@ -525,6 +543,23 @@ impl PlaybackManager {
         self.shared.set_volume(clamped);
         self.emit(PlayerEvent::VolumeChanged(clamped));
         self.publish();
+    }
+
+    fn set_crossfade_ms(&mut self, milliseconds: u32) {
+        self.crossfade_ms = milliseconds.min(10_000);
+        self.configure_fade(self.base_ms, self.current_duration_ms);
+    }
+
+    fn configure_fade(&self, base_ms: u64, duration_ms: u64) {
+        let Some(device) = self.output.as_ref() else {
+            return;
+        };
+        let rate = u64::from(device.info.sample_rate).max(1);
+        let base_frames = base_ms.saturating_mul(rate) / 1000;
+        let duration_frames = duration_ms.saturating_mul(rate) / 1000;
+        let fade_frames = u64::from(self.crossfade_ms).saturating_mul(rate) / 1000;
+        self.shared
+            .configure_timing(base_frames, duration_frames, fade_frames);
     }
 
     fn play_index(&mut self, index: usize, start_ms: u64) {
@@ -566,6 +601,7 @@ impl PlaybackManager {
         };
         self.current_duration_ms = info.duration_ms;
         self.base_ms = target;
+        self.configure_fade(target, info.duration_ms);
         self.shared.paused.store(false, Ordering::Release);
         self.state = PlaybackState::Playing;
         if let Err(err) = self.spawn_worker(&path, target) {
@@ -634,6 +670,7 @@ impl PlaybackManager {
         }
         let device = build_output_stream(self.shared.clone())?;
         self.output = Some(device);
+        self.configure_fade(self.base_ms, self.current_duration_ms);
         Ok(())
     }
 

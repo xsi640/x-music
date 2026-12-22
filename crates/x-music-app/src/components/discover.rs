@@ -1,7 +1,7 @@
 use gpui::{
     Context, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
-use x_music_core::{Route, Track};
+use x_music_core::{Playlist, Route, Track};
 use x_music_i18n::{
     MessageKey, format_number, format_playlist_count, format_track_count, tr, trf,
 };
@@ -169,24 +169,24 @@ pub fn render(
         .as_ref()
         .and_then(|id| app.state.playlist(id))
         .cloned();
-    let playlists = app.playlists().to_vec();
-    let total_tracks = app.state.library.tracks.len();
+    let playlists: Vec<Playlist> = app.visible_playlists().into_iter().cloned().collect();
+    let total_tracks = app.state.library.visible_tracks().len();
     let recent: Vec<Track> = app
-        .state
-        .recent_tracks()
+        .visible_recent_tracks()
         .into_iter()
         .take(5)
         .cloned()
         .collect();
     let favorites: Vec<Track> = app
-        .state
-        .favorites()
+        .visible_favorites()
         .into_iter()
         .take(5)
         .cloned()
         .collect();
 
     let hero: Option<Div> = current_track.as_ref().map(|track| {
+        let track_id = track.id;
+        let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let stacked = content_w < 560.0;
         let dense_scale = if dense { 0.82 } else { 1.0 };
         let cover_size = if stacked {
@@ -539,7 +539,12 @@ pub fn render(
             .bg(theme.panel_solid.opacity(0.55))
             .p(px(5.0))
             .shadow(theme.soft_shadow())
-            .child(covers::cover(track.cover, cover_size, theme.radius_lg));
+            .child(covers::track_cover(
+                track.cover,
+                cover_path.as_deref(),
+                cover_size,
+                theme.radius_lg,
+            ));
 
         let glow_size = if stacked {
             240.0

@@ -12,3 +12,13 @@ unicode-segmentation = "1"
 x-music-core = { path = "../x-music-core" }
 x-music-engine = { path = "../x-music-engine" }
 x-music-i18n = { path = "../x-music-i18n" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

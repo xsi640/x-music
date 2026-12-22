@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -184,6 +184,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     #[serde(deserialize_with = "crate::persistence::deserialize_crossfade_ms")]
     pub crossfade_ms: u16,
+    /// Explicit opt-in map for optional online providers, keyed by stable provider id.
+    pub provider_preferences: BTreeMap<String, bool>,
 }
 
 impl Default for Settings {
@@ -196,6 +198,7 @@ impl Default for Settings {
             follow_system_locale: true,
             reduce_motion: false,
             crossfade_ms: 0,
+            provider_preferences: BTreeMap::new(),
         }
     }
 }
@@ -206,6 +209,7 @@ pub enum Route {
     Discover,
     Search,
     Library,
+    Playlists,
     Playlist,
     Recent,
     Favorites,
@@ -525,6 +529,18 @@ impl AppState {
         self.record_recent(id);
     }
 
+    /// Replace the queue with an explicit list of tracks and start at `start`.
+    pub fn play_track_list(&mut self, track_ids: Vec<TrackId>, start: usize) {
+        if track_ids.is_empty() {
+            return;
+        }
+        let start = start.min(track_ids.len() - 1);
+        self.playback.set_queue(track_ids, start, None);
+        if let Some(track_id) = self.playback.current_id() {
+            self.record_recent(track_id);
+        }
+    }
+
     pub fn play_playlist(&mut self, id: &PlaylistId, start: usize) {
         let Some(playlist) = self.playlist(id).cloned() else {
             return;
@@ -683,6 +699,68 @@ impl AppState {
         true
     }
 
+    pub fn remove_track_from_playlist(
+        &mut self,
+        playlist_id: &PlaylistId,
+        track_id: TrackId,
+    ) -> bool {
+        self.remove_tracks_from_playlist(playlist_id, &[track_id]) > 0
+    }
+
+    pub fn remove_tracks_from_playlist(
+        &mut self,
+        playlist_id: &PlaylistId,
+        track_ids: &[TrackId],
+    ) -> usize {
+        let Some(playlist) = self
+            .library
+            .playlists
+            .iter_mut()
+            .find(|playlist| &playlist.id == playlist_id)
+        else {
+            return 0;
+        };
+        let before = playlist.track_ids.len();
+        playlist
+            .track_ids
+            .retain(|track_id| !track_ids.contains(track_id));
+        let removed = before - playlist.track_ids.len();
+        if removed > 0 {
+            playlist.updated_days_ago = 0;
+        }
+        removed
+    }
+
+    /// Move a playlist entry within the playlist. Indexes are clamped; moving a
+    /// track onto itself or an empty playlist is a no-op.
+    pub fn move_track_in_playlist(
+        &mut self,
+        playlist_id: &PlaylistId,
+        from: usize,
+        to: usize,
+    ) -> bool {
+        let Some(playlist) = self
+            .library
+            .playlists
+            .iter_mut()
+            .find(|playlist| &playlist.id == playlist_id)
+        else {
+            return false;
+        };
+        if playlist.track_ids.is_empty() {
+            return false;
+        }
+        let from = from.min(playlist.track_ids.len() - 1);
+        let to = to.min(playlist.track_ids.len() - 1);
+        if from == to {
+            return false;
+        }
+        let track_id = playlist.track_ids.remove(from);
+        playlist.track_ids.insert(to, track_id);
+        playlist.updated_days_ago = 0;
+        true
+    }
+
     pub fn search(&self, query: &str, filter: SearchFilter) -> SearchResults {
         let needle = query.trim().to_lowercase();
         let tokens: Vec<&str> = needle.split_whitespace().filter(|s| !s.is_empty()).collect();
@@ -769,6 +847,15 @@ impl AppState {
     }
 }
 
+pub const DEMO_PLAYLIST_IDS: [&str; 6] = [
+    "late-night",
+    "night-drive",
+    "2am-road",
+    "rain-study",
+    "neon-walk",
+    "deep-focus",
+];
+
 impl Library {
     pub fn track(&self, id: TrackId) -> Option<&Track> {
         self.tracks.iter().find(|track| track.id == id)
@@ -779,6 +866,54 @@ impl Library {
             .iter()
             .find(|source| source.track_id == id)
             .map(|source| source.path.as_str())
+    }
+
+    pub fn has_local_sources(&self) -> bool {
+        !self.local_sources.is_empty()
+    }
+
+    pub fn is_local_source_track(&self, id: TrackId) -> bool {
+        self.local_sources.iter().any(|source| source.track_id == id)
+    }
+
+    /// Tracks that should be shown to the user. Once a real local library has
+    /// been synced, bundled demo tracks are hidden from browsing, search, and
+    /// playlist creation; they remain untouched in storage so removing all
+    /// local roots can restore the demo experience.
+    pub fn visible_tracks(&self) -> Vec<&Track> {
+        let has_local = self.has_local_sources();
+        self.tracks
+            .iter()
+            .filter(|track| {
+                !has_local || self.is_local_source_track(track.id) || !track.local
+            })
+            .collect()
+    }
+
+    pub fn is_track_visible(&self, id: TrackId) -> bool {
+        !self.has_local_sources()
+            || self.is_local_source_track(id)
+            || self.track(id).is_some_and(|track| !track.local)
+    }
+
+    pub fn is_playlist_visible(&self, playlist: &Playlist) -> bool {
+        if !self.has_local_sources() {
+            return true;
+        }
+        if !DEMO_PLAYLIST_IDS.contains(&playlist.id.0.as_str()) {
+            return true;
+        }
+        playlist
+            .track_ids
+            .iter()
+            .any(|id| self.is_local_source_track(*id))
+    }
+
+    pub fn visible_playlists(&self) -> Vec<&Playlist> {
+        self.playlists
+            .iter()
+            .filter(|playlist| self.is_playlist_visible(playlist))
+            .collect()
     }
 
     pub fn sync_local_tracks(
@@ -1446,5 +1581,31 @@ mod tests {
         assert_eq!(state.playback.queue, vec![a]);
         assert_eq!(state.playback.current_id(), Some(a));
         assert_eq!(state.playback.position_ms, 0);
+    }
+
+    #[test]
+    fn playlist_tracks_can_be_removed_and_reordered() {
+        let mut state = AppState::demo();
+        let playlist_id = state.library.playlists[0].id.clone();
+        let original = state.library.playlists[0].track_ids.clone();
+        assert!(original.len() >= 3);
+
+        let first = original[0];
+        let last = original[original.len() - 1];
+        assert!(state.move_track_in_playlist(&playlist_id, 0, 2));
+        let reordered = &state.library.playlists[0].track_ids;
+        assert_eq!(reordered[2], first);
+        assert_eq!(reordered[0], original[1]);
+        assert!(!state.move_track_in_playlist(&playlist_id, 1, 1));
+
+        assert_eq!(
+            state.remove_tracks_from_playlist(&playlist_id, &[first, last]),
+            2
+        );
+        assert!(!state.remove_track_from_playlist(&playlist_id, last));
+        assert_eq!(
+            state.library.playlists[0].track_ids.len(),
+            original.len() - 2
+        );
     }
 }

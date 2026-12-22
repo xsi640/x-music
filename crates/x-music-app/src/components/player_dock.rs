@@ -7,7 +7,7 @@ use x_music_i18n::{MessageKey, format_number, tr, trf};
 use crate::{
     a11y::FocusKey,
     app::XMusicApp,
-    components::{A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, icon_button},
+    components::{A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, icon_button, text_tooltip},
     covers, icons,
 };
 
@@ -210,6 +210,23 @@ pub fn render(
     let lyrics_open = app.lyrics_open;
     let queue_open = app.queue_open;
     let has_track = track.is_some();
+    let audio_error = app.audio_error.clone();
+    let current_is_local = track
+        .as_ref()
+        .is_some_and(|track| app.state.library.source_path(track.id).is_some());
+    let play_tooltip_label = if audio_error.is_some() && current_is_local {
+        tr(locale, MessageKey::AudioUnavailableTooltip).to_owned()
+    } else {
+        tr(
+            locale,
+            if is_playing {
+                MessageKey::PlayerPause
+            } else {
+                MessageKey::PlayerPlay
+            },
+        )
+        .to_owned()
+    };
     let slider_focus_bg = theme.accent_soft;
     let slider_focus_border = theme.accent;
     let slider_hover_bg = theme.panel_hover;
@@ -264,6 +281,7 @@ pub fn render(
     let track_info = if let Some(track) = track.as_ref() {
         let track_id = track.id;
         let track_title = track.title.clone();
+        let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let liked = track.liked;
         let title_color = if is_playing { theme.text } else { theme.text_muted };
         let like_color = if liked { theme.accent } else { theme.text_tertiary };
@@ -286,7 +304,12 @@ pub fn render(
             .gap(px(11.0))
             .min_w(px(0.0))
             .flex_1()
-            .child(covers::cover(track.cover, 46.0, theme.radius_md))
+            .child(covers::track_cover(
+                track.cover,
+                cover_path.as_deref(),
+                46.0,
+                theme.radius_md,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -296,18 +319,22 @@ pub fn render(
                     .gap(px(2.0))
                     .child(
                         div()
+                            .id("dock-track-title")
                             .truncate()
                             .text_size(px(12.5))
                             .font(theme.ui_font(600.0))
                             .text_color(title_color)
-                            .child(track.title.clone()),
+                            .child(track.title.clone())
+                            .tooltip(text_tooltip(track.title.clone(), &theme)),
                     )
                     .child(
                         div()
+                            .id("dock-track-artist")
                             .truncate()
                             .text_size(px(11.0))
                             .text_color(theme.text_muted)
-                            .child(track.artist.clone()),
+                            .child(track.artist.clone())
+                            .tooltip(text_tooltip(track.artist.clone(), &theme)),
                     ),
             )
             .when(!compact, |el| {
@@ -327,9 +354,10 @@ pub fn render(
                             cx,
                             FocusKey::named("player.like"),
                             Role::Button,
-                            like_aria,
+                            like_aria.clone(),
                             A11yState::Toggled(liked),
                         )
+                        .tooltip(text_tooltip(like_aria.clone(), &theme))
                         .a11y_activate(cx, move |app, _, cx| app.toggle_like(track_id, cx))
                         .child(icons::icon(
                             if liked {
@@ -378,6 +406,7 @@ pub fn render(
         .child(track_info);
 
     let shuffle_button = control_button("dock-shuffle", icons::SHUFFLE, shuffle, 32.0)
+        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerShuffle), &theme))
         .a11y(
             app,
             cx,
@@ -388,6 +417,7 @@ pub fn render(
         )
         .a11y_activate(cx, |app, _, cx| app.toggle_shuffle(cx));
     let previous_button = control_button("dock-previous", icons::PREV, false, 32.0)
+        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerPrevious), &theme))
         .a11y(
             app,
             cx,
@@ -412,7 +442,9 @@ pub fn render(
         .bg(theme.accent_gradient())
         .cursor_pointer()
         .opacity(if has_track { 1.0 } else { 0.45 })
-        .hover(|style| style.opacity(0.9))
+        .hover(move |style| style.opacity(if has_track { 0.9 } else { 0.45 }))
+        .active(move |style| style.opacity(if has_track { 0.8 } else { 0.45 }))
+        .tooltip(text_tooltip(play_tooltip_label, &theme))
         .a11y(
             app,
             cx,
@@ -443,6 +475,7 @@ pub fn render(
             theme.accent_ink,
         ));
     let next_button = control_button("dock-next", icons::NEXT, false, 32.0)
+        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerNext), &theme))
         .a11y(
             app,
             cx,
@@ -464,6 +497,7 @@ pub fn render(
         repeat_enabled,
         32.0,
     )
+    .tooltip(text_tooltip(repeat_aria, &theme))
     .a11y(
         app,
         cx,
@@ -647,6 +681,7 @@ pub fn render(
                 .w(px(geometry.time_width))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
+                .font_features(crate::theme::tabular_features())
                 .text_color(theme.text_tertiary)
                 .child(elapsed),
         )
@@ -659,6 +694,7 @@ pub fn render(
                 .justify_end()
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
+                .font_features(crate::theme::tabular_features())
                 .text_color(theme.text_tertiary)
                 .child(total),
         );
@@ -686,6 +722,7 @@ pub fn render(
         geometry.mute_size,
         &theme,
     )
+    .tooltip(text_tooltip(tr(locale, MessageKey::PlayerMute), &theme))
     .a11y(
         app,
         cx,
@@ -840,6 +877,7 @@ pub fn render(
                 .w(px(geometry.volume_percent_width))
                 .text_size(px(11.0))
                 .font(theme.mono_font(500.0))
+                .font_features(crate::theme::tabular_features())
                 .text_color(theme.text_muted)
                 .child(volume_text),
         );
@@ -851,6 +889,7 @@ pub fn render(
             lyrics_open,
             geometry.dock_button_size,
         )
+        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerLyrics), &theme))
         .a11y(
             app,
             cx,
@@ -871,6 +910,7 @@ pub fn render(
         queue_open,
         geometry.dock_button_size,
     )
+    .tooltip(text_tooltip(tr(locale, MessageKey::PlayerQueue), &theme))
     .a11y(
         app,
         cx,

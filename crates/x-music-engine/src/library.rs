@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
@@ -199,6 +200,12 @@ pub struct ScanIssue {
     pub message: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScanProgress {
+    pub scanned_files: usize,
+    pub skipped_files: usize,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ScanReport {
     pub tracks: Vec<LibraryTrack>,
@@ -209,6 +216,8 @@ pub struct ScanReport {
     /// they are hidden.
     pub skipped_files: usize,
     pub elapsed_ms: u64,
+    /// True when a caller-supplied cancellation flag stopped the scan early.
+    pub cancelled: bool,
 }
 
 impl ScanReport {
@@ -498,19 +507,64 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
 /// Scan multiple roots. Missing roots and unreadable files are reported as
 /// issues without aborting the scan.
 pub fn scan_roots(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
-    scan_paths(roots, options)
+    scan_roots_controlled(roots, options, None, |_| {})
+}
+
+/// Scan roots with cooperative cancellation and progress callbacks.
+///
+/// The callback receives throttled progress updates while scanning. If
+/// `cancelled` becomes true, the scan stops at the next file boundary and
+/// returns a partial report with `cancelled = true`.
+pub fn scan_roots_controlled(
+    roots: &[PathBuf],
+    options: &ScanOptions,
+    cancelled: Option<&AtomicBool>,
+    mut on_progress: impl FnMut(ScanProgress),
+) -> ScanReport {
+    scan_paths_with(roots, options, cancelled, &mut on_progress)
 }
 
 fn scan_paths(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
+    scan_paths_with(roots, options, None, &mut |_| {})
+}
+
+fn scan_paths_with(
+    roots: &[PathBuf],
+    options: &ScanOptions,
+    cancelled: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(ScanProgress),
+) -> ScanReport {
     let started = Instant::now();
     let mut tracks = Vec::new();
     let mut issues = Vec::new();
     let mut scanned_files = 0usize;
     let mut skipped_files = 0usize;
+    let mut cancelled_scan = false;
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut seen_files: HashSet<PathBuf> = HashSet::new();
+    let mut last_emit = Instant::now();
+    let mut last_emitted_total = 0usize;
 
-    for root in roots {
+    let mut emit_progress = |scanned: usize, skipped: usize, force: bool| {
+        let total = scanned + skipped;
+        if force
+            || total.saturating_sub(last_emitted_total) >= 16
+            || last_emit.elapsed() >= Duration::from_millis(120)
+        {
+            last_emitted_total = total;
+            last_emit = Instant::now();
+            on_progress(ScanProgress {
+                scanned_files: scanned,
+                skipped_files: skipped,
+            });
+        }
+    };
+
+    'roots: for root in roots {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            cancelled_scan = true;
+            break 'roots;
+        }
         let root = PathBuf::from(root);
         if !root.exists() {
             issues.push(ScanIssue {
@@ -528,9 +582,11 @@ fn scan_paths(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
             }
             if MediaFormat::from_path(&normalized).is_none() {
                 skipped_files += 1;
+                emit_progress(scanned_files, skipped_files, false);
                 continue;
             }
             scanned_files += 1;
+            emit_progress(scanned_files, skipped_files, false);
             match inspect_audio_file(&normalized, options) {
                 Ok(track) => {
                     if seen_ids.insert(track.id.clone()) {
@@ -557,6 +613,10 @@ fn scan_paths(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
             }
             !is_hidden_name(entry.file_name())
         }) {
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                cancelled_scan = true;
+                break 'roots;
+            }
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
@@ -581,9 +641,11 @@ fn scan_paths(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
             }
             if MediaFormat::from_path(&normalized).is_none() {
                 skipped_files += 1;
+                emit_progress(scanned_files, skipped_files, false);
                 continue;
             }
             scanned_files += 1;
+            emit_progress(scanned_files, skipped_files, false);
             match inspect_audio_file(&normalized, options) {
                 Ok(track) => {
                     if seen_ids.insert(track.id.clone()) {
@@ -598,24 +660,28 @@ fn scan_paths(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
         }
     }
 
-    tracks.sort_by(|a, b| {
-        (
-            a.artist.to_lowercase(),
-            a.album.to_lowercase(),
-            a.disc_number.unwrap_or(0),
-            a.track_number.unwrap_or(0),
-            a.title.to_lowercase(),
-            a.path.to_string_lossy().to_lowercase(),
-        )
-            .cmp(&(
-                b.artist.to_lowercase(),
-                b.album.to_lowercase(),
-                b.disc_number.unwrap_or(0),
-                b.track_number.unwrap_or(0),
-                b.title.to_lowercase(),
-                b.path.to_string_lossy().to_lowercase(),
-            ))
-    });
+    emit_progress(scanned_files, skipped_files, true);
+
+    if !cancelled_scan {
+        tracks.sort_by(|a, b| {
+            (
+                a.artist.to_lowercase(),
+                a.album.to_lowercase(),
+                a.disc_number.unwrap_or(0),
+                a.track_number.unwrap_or(0),
+                a.title.to_lowercase(),
+                a.path.to_string_lossy().to_lowercase(),
+            )
+                .cmp(&(
+                    b.artist.to_lowercase(),
+                    b.album.to_lowercase(),
+                    b.disc_number.unwrap_or(0),
+                    b.track_number.unwrap_or(0),
+                    b.title.to_lowercase(),
+                    b.path.to_string_lossy().to_lowercase(),
+                ))
+        });
+    }
 
     ScanReport {
         tracks,
@@ -623,6 +689,7 @@ fn scan_paths(roots: &[PathBuf], options: &ScanOptions) -> ScanReport {
         scanned_files,
         skipped_files,
         elapsed_ms: started.elapsed().as_millis() as u64,
+        cancelled: cancelled_scan,
     }
 }
 
@@ -938,6 +1005,40 @@ mod tests {
         fs::write(&state, r#"{"schema_version": 99, "roots": [], "tracks": []}"#).unwrap();
         let error = Library::load(&state).unwrap_err();
         assert!(matches!(error, EngineError::Library(_)));
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reports_progress_and_honors_cancellation() {
+        let dir = unique_temp_dir("progress");
+        for index in 0..20 {
+            write_test_wav(&dir.join(format!("Track {index:02}.wav")), 0.01, 8_000, 1);
+        }
+
+        let mut updates = Vec::new();
+        let report = scan_roots_controlled(
+            std::slice::from_ref(&dir),
+            &ScanOptions::default(),
+            None,
+            |progress| updates.push(progress),
+        );
+        assert_eq!(report.tracks.len(), 20);
+        assert!(!report.cancelled);
+        assert!(!updates.is_empty(), "scan should emit throttled progress");
+        let last = updates.last().expect("final progress callback");
+        assert_eq!(last.scanned_files, 20);
+        assert_eq!(last.skipped_files, 0);
+
+        let cancelled = AtomicBool::new(true);
+        let report = scan_roots_controlled(
+            std::slice::from_ref(&dir),
+            &ScanOptions::default(),
+            Some(&cancelled),
+            |_| {},
+        );
+        assert!(report.cancelled);
+        assert!(report.tracks.is_empty());
 
         fs::remove_dir_all(&dir).ok();
     }

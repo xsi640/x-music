@@ -221,6 +221,7 @@ pub fn render(
         .cloned()
         .collect();
     let cover_ids = pages::playlist_cover_ids(app, &playlist);
+    let cover_paths = pages::playlist_cover_paths(app, &playlist);
     let tags = playlist.tags.clone();
     let has_tracks = !tracks.is_empty();
     let is_user = matches!(playlist.kind, PlaylistKind::User);
@@ -531,6 +532,7 @@ pub fn render(
         .child(pages::themed_collage(
             &theme,
             &cover_ids,
+            &cover_paths,
             cover_size,
             theme.radius_lg,
             2.0,

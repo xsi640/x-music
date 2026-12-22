@@ -16,8 +16,8 @@ pub mod titlebar;
 use std::rc::Rc;
 
 use gpui::{
-    ClickEvent, Context, Div, ElementId, KeyDownEvent, Role, SharedString, Stateful, Toggled,
-    Window, div, prelude::*, px,
+    AnyView, App, ClickEvent, Context, Div, ElementId, KeyDownEvent, Modifiers, Render, Role,
+    SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 
 use crate::{a11y::{FocusKey, is_activation_key}, app::XMusicApp, icons, theme::Theme};
@@ -37,6 +37,44 @@ pub(crate) fn accessibility_id_for_key(key: &FocusKey) -> SharedString {
         FocusKey::Scoped { namespace, id } => format!("xmusic-{namespace}-{id}"),
     }
     .into()
+}
+
+/// Theme-aware text tooltip used for truncation and icon-only controls.
+struct TextTooltip {
+    label: SharedString,
+    theme: Theme,
+}
+
+impl Render for TextTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(340.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(self.theme.radius_sm))
+            .border_1()
+            .border_color(self.theme.border_strong)
+            .bg(self.theme.panel_solid)
+            .text_color(self.theme.text)
+            .text_size(px(11.5))
+            .line_height(px(17.0))
+            .font(self.theme.ui_font(500.0))
+            .shadow(self.theme.soft_shadow())
+            .child(self.label.clone())
+    }
+}
+
+pub(crate) fn text_tooltip(
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label = label.into();
+    let theme = theme.clone();
+    move |_window, cx| {
+        let label = label.clone();
+        let theme = theme.clone();
+        cx.new(|_| TextTooltip { label, theme }).into()
+    }
 }
 
 /// Shared focus, semantics, focus-ring, and activation toolkit for stateful
@@ -59,6 +97,15 @@ pub(crate) trait AccessibleControl: Sized {
         self,
         cx: &mut Context<XMusicApp>,
         action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>) + 'static,
+    ) -> Stateful<Div>;
+
+    /// Like `a11y_activate`, but forwards click modifiers to the pointer
+    /// action so rows can support Ctrl/Cmd-toggle and Shift-range selection.
+    /// Keyboard activation passes empty modifiers.
+    fn a11y_activate_with_modifiers(
+        self,
+        cx: &mut Context<XMusicApp>,
+        action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>, Modifiers) + 'static,
     ) -> Stateful<Div>;
 }
 
@@ -123,6 +170,30 @@ impl AccessibleControl for Stateful<Div> {
             window.prevent_default();
             cx.stop_propagation();
             key_action(app, window, cx);
+        }))
+    }
+
+    fn a11y_activate_with_modifiers(
+        self,
+        cx: &mut Context<XMusicApp>,
+        action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>, Modifiers) + 'static,
+    ) -> Stateful<Div> {
+        let action: Rc<
+            dyn Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>, Modifiers),
+        > = Rc::new(action);
+        let click_action = action.clone();
+        let key_action = action;
+        self.on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            click_action(app, window, cx, event.modifiers());
+        }))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            key_action(app, window, cx, Modifiers::default());
         }))
     }
 }

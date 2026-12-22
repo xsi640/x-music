@@ -28,9 +28,16 @@ impl PersistedState {
     pub const SCHEMA_VERSION: u32 = PERSISTED_STATE_SCHEMA_VERSION;
 
     pub fn from_state(state: &AppState) -> Self {
+        let mut state = state.clone();
+        let track_ids: HashSet<TrackId> = state.library.tracks.iter().map(|track| track.id).collect();
+        for playlist in &mut state.library.playlists {
+            playlist.track_ids.retain(|id| track_ids.contains(id));
+        }
+        state.library.recent_ids.retain(|id| track_ids.contains(id));
+        state.playback.queue.retain(|id| track_ids.contains(id));
         Self {
             schema_version: Self::SCHEMA_VERSION,
-            state: state.clone(),
+            state,
         }
     }
 
@@ -263,6 +270,21 @@ fn sanitize_settings(settings: &mut Settings) {
         .and_then(canonical_locale)
         .map(str::to_owned);
     settings.crossfade_ms = settings.crossfade_ms.min(MAX_CROSSFADE_MS);
+    let preferences = std::mem::take(&mut settings.provider_preferences);
+    settings.provider_preferences = preferences
+        .into_iter()
+        .filter_map(|(provider_id, enabled)| {
+            let trimmed = provider_id.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > 96
+                || trimmed.chars().any(char::is_control)
+            {
+                return None;
+            }
+            Some((trimmed.to_owned(), enabled))
+        })
+        .take(64)
+        .collect();
 }
 
 fn canonical_region(value: &str) -> Option<&'static str> {
@@ -404,6 +426,7 @@ mod tests {
             follow_system_locale: false,
             reduce_motion: true,
             crossfade_ms: 2_000,
+            provider_preferences: Default::default(),
         };
         state.route = Route::Settings;
 
@@ -413,6 +436,52 @@ mod tests {
         let restored = restore_state(&json).expect("settings should restore");
         assert_eq!(restored.library.settings, state.library.settings);
         assert_eq!(restored.route, Route::Settings);
+    }
+
+    #[test]
+    fn provider_preferences_are_preserved_and_sanitized() {
+        let mut state = AppState::default();
+        state
+            .library
+            .settings
+            .provider_preferences
+            .insert(" local-demo ".to_owned(), true);
+        state
+            .library
+            .settings
+            .provider_preferences
+            .insert("disabled-demo".to_owned(), false);
+        for index in 0..80 {
+            state
+                .library
+                .settings
+                .provider_preferences
+                .insert(format!("provider-{index:02}"), index % 2 == 0);
+        }
+        state
+            .library
+            .settings
+            .provider_preferences
+            .insert("   ".to_owned(), true);
+        state
+            .library
+            .settings
+            .provider_preferences
+            .insert("bad\nkey".to_owned(), true);
+        state
+            .library
+            .settings
+            .provider_preferences
+            .insert("x".repeat(97), true);
+
+        let restored = sanitize_state(state);
+        let preferences = &restored.library.settings.provider_preferences;
+        assert_eq!(preferences.len(), 64);
+        assert_eq!(preferences.get("local-demo"), Some(&true));
+        assert_eq!(preferences.get("disabled-demo"), Some(&false));
+        assert!(!preferences.contains_key("   "));
+        assert!(!preferences.contains_key("bad\nkey"));
+        assert!(!preferences.contains_key(&"x".repeat(97)));
     }
 
     #[test]

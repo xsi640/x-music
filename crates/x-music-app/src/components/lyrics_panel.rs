@@ -92,6 +92,10 @@ pub fn render(
     let region = app.region();
     let metrics = app.metrics();
     let track = app.current_track().cloned();
+    let track_cover_path = track
+        .as_ref()
+        .and_then(|track| app.track_cover_path(track.id))
+        .map(|path| path.to_path_buf());
     let position_ms = app.state.playback.position_ms;
     let show_translation = app.lyrics_translation;
     let lyrics_follow = app.lyrics_follow;
@@ -161,7 +165,12 @@ pub fn render(
             .px(px(16.0))
             .pt(px(14.0))
             .pb(px(10.0))
-            .child(covers::cover(track.cover, 42.0, theme.radius_md))
+            .child(covers::track_cover(
+                track.cover,
+                track_cover_path.as_deref(),
+                42.0,
+                theme.radius_md,
+            ))
             .child(
                 div()
                     .flex_1()

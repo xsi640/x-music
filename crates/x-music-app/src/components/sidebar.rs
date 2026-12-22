@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{
     Context, Div, KeyDownEvent, Modifiers, Role, Stateful, Window, div, prelude::*, px,
 };
-use x_music_core::Route;
+use x_music_core::{Playlist, Route};
 use x_music_i18n::{MessageKey, format_number, format_track_count, tr, trf};
 
 use crate::{
@@ -286,7 +286,36 @@ pub fn render(
         })
         .child(icons::icon(icons::PLUS, 14.5, muted));
 
-    let playlists = app.state.library.playlists.clone();
+    let view_all_label = tr(locale, MessageKey::SidebarViewAllPlaylists);
+    let view_all_active = route == Route::Playlists;
+    let view_all_button = div()
+        .id("sidebar-view-all-playlists")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(if compact { 34.0 } else { 24.0 }))
+        .rounded(px(theme.radius_sm))
+        .cursor_pointer()
+        .when(view_all_active, |el| el.bg(accent_soft))
+        .hover(move |style| style.bg(hover_bg))
+        .active(move |style| style.bg(active_press_bg))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("sidebar.view_all_playlists"),
+            Role::Button,
+            view_all_label,
+            A11yState::Selected(view_all_active),
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Playlists, cx))
+        .child(icons::icon(
+            icons::CHEV_RIGHT,
+            13.0,
+            if view_all_active { accent } else { muted },
+        ));
+
+    let playlists: Vec<Playlist> = app.visible_playlists().into_iter().cloned().collect();
     let playlist_count = playlists.len();
     let playlist_ids = Rc::new(
         playlists
@@ -331,7 +360,7 @@ pub fn render(
         for (index, playlist) in playlists.iter().enumerate() {
             let playlist_id = playlist.id.clone();
             let playlist_name = playlist.name.clone();
-            let track_count = playlist.track_ids.len();
+            let track_count = app.playlist_tracks(&playlist.id).len();
             let pinned = playlist.pinned;
             let is_selected = route == Route::Playlist
                 && selected_playlist.as_ref() == Some(&playlist.id);
@@ -345,14 +374,24 @@ pub fn render(
                 &[("name", playlist_name.as_str())],
             );
 
-            let cover_ids: Vec<_> = playlist
+            let mut cover_ids = Vec::new();
+            let mut cover_paths = Vec::new();
+            for track in playlist
                 .track_ids
                 .iter()
-                .filter_map(|id| app.state.library.track(*id).map(|track| track.cover))
+                .filter(|id| app.state.library.is_track_visible(**id))
+                .filter_map(|id| app.state.library.track(*id))
                 .take(4)
-                .collect();
+            {
+                cover_ids.push(track.cover);
+                cover_paths.push(
+                    app.track_cover_path(track.id)
+                        .map(|path| path.to_path_buf()),
+                );
+            }
             let collage = covers::playlist_collage(
                 &cover_ids,
+                &cover_paths,
                 if compact { 32.0 } else { 32.0 },
                 7.0,
                 1.0,
@@ -543,6 +582,7 @@ pub fn render(
             .pt(px(8.0))
             .gap(px(4.0))
             .child(new_playlist_button)
+            .child(view_all_button)
             .child(playlist_list)
     } else {
         div()
@@ -572,17 +612,25 @@ pub fn render(
                             .text_color(faint)
                             .child(tr(locale, MessageKey::SidebarPlaylists)),
                     )
-                    .child(new_playlist_button),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(2.0))
+                            .child(view_all_button)
+                            .child(new_playlist_button),
+                    )
             )
             .child(playlist_list)
     };
 
-    let total_count = app.state.library.tracks.len();
+    let total_count = app.state.library.visible_tracks().len();
     let local_count = app
         .state
         .library
-        .tracks
-        .iter()
+        .visible_tracks()
+        .into_iter()
         .filter(|track| track.local)
         .count();
     let used_label = format_number(region, local_count as u64);

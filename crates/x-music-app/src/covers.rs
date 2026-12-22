@@ -1,5 +1,8 @@
+use std::path::{Path, PathBuf};
+
 use gpui::{
-    Div, Hsla, ParentElement, Styled, div, hsla, linear_color_stop, linear_gradient, px, relative,
+    Div, Hsla, ObjectFit, ParentElement, Styled, StyledImage as _, div, hsla, img,
+    linear_color_stop, linear_gradient, px, relative,
 };
 use x_music_core::CoverId;
 
@@ -195,7 +198,31 @@ pub fn cover(cover_id: CoverId, size: f32, radius: f32) -> Div {
     }
 }
 
-pub fn playlist_collage(covers: &[CoverId], size: f32, radius: f32, gap: f32) -> Div {
+pub fn track_cover(
+    cover_id: CoverId,
+    cover_path: Option<&Path>,
+    size: f32,
+    radius: f32,
+) -> Div {
+    let base = cover(cover_id, size, radius);
+    match cover_path {
+        Some(path) => base.child(
+            img(path.to_path_buf())
+                .absolute()
+                .size_full()
+                .object_fit(ObjectFit::Cover),
+        ),
+        None => base,
+    }
+}
+
+pub fn playlist_collage(
+    covers: &[CoverId],
+    cover_paths: &[Option<PathBuf>],
+    size: f32,
+    radius: f32,
+    gap: f32,
+) -> Div {
     let cell = (size - gap) / 2.0;
     let mut fallback = [
         CoverId::Polaris,
@@ -206,6 +233,14 @@ pub fn playlist_collage(covers: &[CoverId], size: f32, radius: f32, gap: f32) ->
     for (index, cover_id) in covers.iter().take(4).enumerate() {
         fallback[index] = *cover_id;
     }
+    let cell_cover = |index: usize| {
+        track_cover(
+            fallback[index],
+            cover_paths.get(index).and_then(|path| path.as_deref()),
+            cell,
+            0.0,
+        )
+    };
     div()
         .relative()
         .flex_shrink_0()
@@ -219,28 +254,28 @@ pub fn playlist_collage(covers: &[CoverId], size: f32, radius: f32, gap: f32) ->
                 .absolute()
                 .left(px(0.))
                 .top(px(0.))
-                .child(cover(fallback[0], cell, 0.0)),
+                .child(cell_cover(0)),
         )
         .child(
             div()
                 .absolute()
                 .left(px(cell + gap))
                 .top(px(0.))
-                .child(cover(fallback[1], cell, 0.0)),
+                .child(cell_cover(1)),
         )
         .child(
             div()
                 .absolute()
                 .left(px(0.))
                 .top(px(cell + gap))
-                .child(cover(fallback[2], cell, 0.0)),
+                .child(cell_cover(2)),
         )
         .child(
             div()
                 .absolute()
                 .left(px(cell + gap))
                 .top(px(cell + gap))
-                .child(cover(fallback[3], cell, 0.0)),
+                .child(cell_cover(3)),
         )
 }
 

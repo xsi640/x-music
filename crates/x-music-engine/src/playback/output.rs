@@ -16,6 +16,12 @@ pub(crate) struct SharedOutput {
     volume_bits: AtomicU32,
     /// Frames consumed by the output callback since the last transport reset.
     pub played_frames: AtomicU64,
+    /// Absolute frame offset of the current transport start.
+    base_frames: AtomicU64,
+    /// Total frames in the current track (0 when unknown).
+    duration_frames: AtomicU64,
+    /// Fade-in / fade-out length in frames (0 disables fades).
+    fade_frames: AtomicU64,
     /// Bumped on every transport reset so stale callbacks cannot update the
     /// new track's position.
     pub generation: AtomicU64,
@@ -32,6 +38,9 @@ impl SharedOutput {
             active: AtomicBool::new(false),
             volume_bits: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()),
             played_frames: AtomicU64::new(0),
+            base_frames: AtomicU64::new(0),
+            duration_frames: AtomicU64::new(0),
+            fade_frames: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             decoder_eof: AtomicBool::new(false),
             finished: AtomicBool::new(false),
@@ -42,6 +51,12 @@ impl SharedOutput {
 
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn configure_timing(&self, base_frames: u64, duration_frames: u64, fade_frames: u64) {
+        self.base_frames.store(base_frames, Ordering::Relaxed);
+        self.duration_frames.store(duration_frames, Ordering::Relaxed);
+        self.fade_frames.store(fade_frames, Ordering::Relaxed);
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -189,6 +204,10 @@ where
     if frames == 0 {
         return;
     }
+    let base_frames = shared.base_frames.load(Ordering::Relaxed);
+    let duration_frames = shared.duration_frames.load(Ordering::Relaxed);
+    let fade_frames = shared.fade_frames.load(Ordering::Relaxed);
+    let already_played = shared.played_frames.load(Ordering::Relaxed);
 
     let Ok(mut buffer) = shared.buffer.lock() else {
         return;
@@ -199,8 +218,26 @@ where
         if buffer.len() < channels {
             break;
         }
+        let mut gain = volume;
+        if fade_frames > 0 {
+            let position = base_frames
+                .saturating_add(already_played)
+                .saturating_add(consumed);
+            if consumed < fade_frames && position < fade_frames {
+                let t = consumed as f32 / fade_frames as f32;
+                gain *= t * t * (3.0 - 2.0 * t);
+            }
+            if duration_frames > 0 {
+                let fade_start = duration_frames.saturating_sub(fade_frames);
+                if position >= fade_start {
+                    let remaining = duration_frames.saturating_sub(position);
+                    let t = (remaining as f32 / fade_frames as f32).clamp(0.0, 1.0);
+                    gain *= t * t * (3.0 - 2.0 * t);
+                }
+            }
+        }
         for channel in 0..channels {
-            let value = buffer.pop_front().unwrap_or(0.0) * volume;
+            let value = buffer.pop_front().unwrap_or(0.0) * gain;
             data[offset + channel] = <T as cpal::FromSample<f32>>::from_sample_(value);
         }
         offset += channels;
@@ -262,5 +299,32 @@ mod tests {
         assert_eq!(data, [0.0; 2]);
         assert_eq!(shared.buffer.lock().unwrap().len(), 2);
         assert_eq!(shared.played_frames.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn fade_envelope_ramps_in_and_out() {
+        let shared = SharedOutput::new(1.0);
+        shared.active.store(true, Ordering::Release);
+        shared.configure_timing(0, 8, 4);
+        shared.buffer.lock().unwrap().extend([1.0_f32; 8]);
+        let mut data = [0.0_f32; 8];
+        fill_output(&mut data, 1, &shared);
+        assert!(data[0].abs() < 1e-6);
+        assert!(data[1] > 0.0 && data[1] < 1.0);
+        assert!((data[4] - 1.0).abs() < 1e-6);
+        assert!(data[6] > 0.0 && data[6] < 1.0);
+        assert!(data[7] > 0.0 && data[7] < data[6]);
+    }
+
+    #[test]
+    fn fade_out_accounts_for_transport_base_offset() {
+        let shared = SharedOutput::new(1.0);
+        shared.active.store(true, Ordering::Release);
+        shared.configure_timing(6, 8, 4);
+        shared.buffer.lock().unwrap().extend([1.0_f32; 2]);
+        let mut data = [0.0_f32; 2];
+        fill_output(&mut data, 1, &shared);
+        assert!(data[0] > 0.0 && data[0] < 1.0);
+        assert!(data[1] < data[0]);
     }
 }

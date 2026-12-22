@@ -103,22 +103,21 @@ pub fn render(
     );
 
     let mut preview_covers: Vec<CoverId> = Vec::with_capacity(4);
-    if selected_tracks.is_empty() {
-        for track in &app.state.library.tracks {
-            if !preview_covers.contains(&track.cover) {
-                preview_covers.push(track.cover);
-                if preview_covers.len() == 4 {
-                    break;
-                }
-            }
-        }
+    let mut preview_cover_paths = Vec::with_capacity(4);
+    let preview_tracks: Vec<&Track> = if selected_tracks.is_empty() {
+        app.state.library.visible_tracks()
     } else {
-        for track in &selected_tracks {
-            if !preview_covers.contains(&track.cover) {
-                preview_covers.push(track.cover);
-                if preview_covers.len() == 4 {
-                    break;
-                }
+        selected_tracks.iter().collect()
+    };
+    for track in preview_tracks {
+        if !preview_covers.contains(&track.cover) {
+            preview_covers.push(track.cover);
+            preview_cover_paths.push(
+                app.track_cover_path(track.id)
+                    .map(|path| path.to_path_buf()),
+            );
+            if preview_covers.len() == 4 {
+                break;
             }
         }
     }
@@ -126,6 +125,7 @@ pub fn render(
     let collage = pages::themed_collage(
         &theme,
         &preview_covers,
+        &preview_cover_paths,
         cover_size,
         theme.radius_md,
         collage_gap,
@@ -335,6 +335,7 @@ pub fn render(
         let title = track.title.clone();
         let artist = track.artist.clone();
         let cover = track.cover;
+        let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let order = format_number(region, (index + 1) as u64);
         let remove_hover = theme.danger.opacity(0.12);
         let remove_focus = app.modal_focus_handle(ModalFocusKey::CreateRemove(track_id), cx);
@@ -394,7 +395,12 @@ pub fn render(
                         .text_color(theme.accent)
                         .child(order),
                 )
-                .child(covers::cover(cover, 28.0, theme.radius_sm))
+                .child(covers::track_cover(
+                    cover,
+                    cover_path.as_deref(),
+                    28.0,
+                    theme.radius_sm,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -509,6 +515,7 @@ pub fn render(
         let title = track.title.clone();
         let artist = track.artist.clone();
         let cover = track.cover;
+        let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let duration = app.format_time(track.duration_ms);
         let format_label = track.format.label();
         let hi_res = XMusicApp::is_hi_res(track);
@@ -614,7 +621,12 @@ pub fn render(
                 window.focus(&handle, cx);
             }))
             .child(indicator)
-            .child(covers::cover(cover, 36.0, theme.radius_sm))
+            .child(covers::track_cover(
+                cover,
+                cover_path.as_deref(),
+                36.0,
+                theme.radius_sm,
+            ))
             .child(
                 div()
                     .flex_1()
