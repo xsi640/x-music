@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/x-music-core",
     "crates/x-music-i18n",
+    "crates/x-music-engine",
     "crates/x-music-app",
 ]
 

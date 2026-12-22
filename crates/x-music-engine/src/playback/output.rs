@@ -1,0 +1,266 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+use crate::error::{EngineError, Result};
+
+/// State shared between the manager thread, decoder worker and the realtime
+/// audio callback. All fields are lock-free except the sample queue and the
+/// rare error slot.
+pub(crate) struct SharedOutput {
+    pub paused: AtomicBool,
+    pub active: AtomicBool,
+    /// Output volume stored as `f32` bits (0.0..=1.0).
+    volume_bits: AtomicU32,
+    /// Frames consumed by the output callback since the last transport reset.
+    pub played_frames: AtomicU64,
+    /// Bumped on every transport reset so stale callbacks cannot update the
+    /// new track's position.
+    pub generation: AtomicU64,
+    pub decoder_eof: AtomicBool,
+    pub finished: AtomicBool,
+    pub buffer: Mutex<VecDeque<f32>>,
+    worker_error: Mutex<Option<String>>,
+}
+
+impl SharedOutput {
+    pub fn new(volume: f32) -> Self {
+        Self {
+            paused: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            volume_bits: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()),
+            played_frames: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
+            decoder_eof: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
+            buffer: Mutex::new(VecDeque::new()),
+            worker_error: Mutex::new(None),
+        }
+    }
+
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        let clamped = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.volume_bits.store(clamped.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn report_error(&self, message: impl Into<String>) {
+        if let Ok(mut slot) = self.worker_error.lock() {
+            if slot.is_none() {
+                *slot = Some(message.into());
+            }
+        }
+        self.decoder_eof.store(true, Ordering::Release);
+    }
+
+    pub fn take_error(&self) -> Option<String> {
+        self.worker_error
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    /// Reset transport state. Caller must stop the decoder worker and bump
+    /// `generation` before calling this.
+    pub fn reset_transport(&self) {
+        if let Ok(mut buffer) = self.buffer.lock() {
+            buffer.clear();
+        }
+        self.played_frames.store(0, Ordering::Relaxed);
+        self.decoder_eof.store(false, Ordering::Release);
+        self.finished.store(false, Ordering::Release);
+        self.paused.store(false, Ordering::Relaxed);
+        if let Ok(mut slot) = self.worker_error.lock() {
+            *slot = None;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutputInfo {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+pub(crate) struct OutputDevice {
+    pub _stream: cpal::Stream,
+    pub info: OutputInfo,
+}
+
+pub(crate) fn build_output_stream(shared: Arc<SharedOutput>) -> Result<OutputDevice> {
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| EngineError::Audio("no default audio output device".into()))?;
+    let supported = device
+        .default_output_config()
+        .map_err(|err| EngineError::Audio(format!("failed to query audio output config: {err}")))?;
+    let sample_format = supported.sample_format();
+    let config = supported.config();
+    let info = OutputInfo {
+        sample_rate: config.sample_rate.0,
+        channels: config.channels,
+    };
+    if info.sample_rate == 0 || info.channels == 0 {
+        return Err(EngineError::Audio(
+            "audio output reported an invalid sample rate or channel count".into(),
+        ));
+    }
+
+    let stream = match sample_format {
+        cpal::SampleFormat::I8 => build_typed::<i8>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::I16 => build_typed::<i16>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::I32 => build_typed::<i32>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::I64 => build_typed::<i64>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::U8 => build_typed::<u8>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::U16 => build_typed::<u16>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::U32 => build_typed::<u32>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::U64 => build_typed::<u64>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::F32 => build_typed::<f32>(&device, &config, shared, info.channels)?,
+        cpal::SampleFormat::F64 => build_typed::<f64>(&device, &config, shared, info.channels)?,
+        other => {
+            return Err(EngineError::Audio(format!(
+                "unsupported audio sample format: {other:?}"
+            )))
+        }
+    };
+    stream
+        .play()
+        .map_err(|err| EngineError::Audio(format!("failed to start audio output stream: {err}")))?;
+    Ok(OutputDevice {
+        _stream: stream,
+        info,
+    })
+}
+
+fn build_typed<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    shared: Arc<SharedOutput>,
+    channels: u16,
+) -> Result<cpal::Stream>
+where
+    T: cpal::SizedSample + cpal::FromSample<f32> + 'static,
+{
+    let callback_shared = shared.clone();
+    let error_shared = shared;
+    let stream = device
+        .build_output_stream(
+            config,
+            move |data: &mut [T], _info: &cpal::OutputCallbackInfo| {
+                fill_output(data, channels as usize, &callback_shared);
+            },
+            move |err: cpal::StreamError| {
+                error_shared.report_error(format!("audio stream error: {err}"));
+            },
+            None,
+        )
+        .map_err(|err| EngineError::Audio(format!("failed to build audio output stream: {err}")))?;
+    Ok(stream)
+}
+
+/// Fill an interleaved output buffer with silence or queued samples.
+pub(crate) fn fill_output<T>(data: &mut [T], channels: usize, shared: &SharedOutput)
+where
+    T: cpal::SizedSample + cpal::FromSample<f32>,
+{
+    let zero = <T as cpal::FromSample<f32>>::from_sample_(0.0_f32);
+    for sample in data.iter_mut() {
+        *sample = zero;
+    }
+    if channels == 0 || data.is_empty() {
+        return;
+    }
+    if !shared.active.load(Ordering::Acquire) || shared.paused.load(Ordering::Acquire) {
+        return;
+    }
+    let generation = shared.generation.load(Ordering::Acquire);
+    let volume = shared.volume();
+    let frames = data.len() / channels;
+    if frames == 0 {
+        return;
+    }
+
+    let Ok(mut buffer) = shared.buffer.lock() else {
+        return;
+    };
+    let mut consumed = 0_u64;
+    let mut offset = 0_usize;
+    for _ in 0..frames {
+        if buffer.len() < channels {
+            break;
+        }
+        for channel in 0..channels {
+            let value = buffer.pop_front().unwrap_or(0.0) * volume;
+            data[offset + channel] = <T as cpal::FromSample<f32>>::from_sample_(value);
+        }
+        offset += channels;
+        consumed += 1;
+    }
+    let empty = buffer.is_empty();
+    drop(buffer);
+
+    if generation == shared.generation.load(Ordering::Acquire) {
+        if consumed > 0 {
+            shared
+                .played_frames
+                .fetch_add(consumed, Ordering::Relaxed);
+        }
+        if empty && shared.decoder_eof.load(Ordering::Acquire) {
+            shared.finished.store(true, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inactive_output_is_silent() {
+        let shared = SharedOutput::new(0.8);
+        shared.buffer.lock().unwrap().extend([0.5_f32, 0.5]);
+        let mut data = [1.0_f32; 4];
+        fill_output(&mut data, 2, &shared);
+        assert_eq!(data, [0.0; 4]);
+        assert_eq!(shared.played_frames.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn consumes_frames_applies_volume_and_marks_finished() {
+        let shared = SharedOutput::new(0.5);
+        shared.active.store(true, Ordering::Release);
+        shared.decoder_eof.store(true, Ordering::Release);
+        shared.buffer.lock().unwrap().extend([0.8_f32, -0.4]);
+        let mut data = [9.0_f32; 4];
+        fill_output(&mut data, 2, &shared);
+        assert!((data[0] - 0.4).abs() < 1e-6);
+        assert!((data[1] + 0.2).abs() < 1e-6);
+        assert_eq!(data[2], 0.0);
+        assert_eq!(data[3], 0.0);
+        assert_eq!(shared.played_frames.load(Ordering::Relaxed), 1);
+        assert!(shared.finished.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn paused_leaves_buffer_and_position_untouched() {
+        let shared = SharedOutput::new(1.0);
+        shared.active.store(true, Ordering::Release);
+        shared.paused.store(true, Ordering::Release);
+        shared.buffer.lock().unwrap().extend([0.3_f32, 0.3]);
+        let mut data = [1.0_f32; 2];
+        fill_output(&mut data, 2, &shared);
+        assert_eq!(data, [0.0; 2]);
+        assert_eq!(shared.buffer.lock().unwrap().len(), 2);
+        assert_eq!(shared.played_frames.load(Ordering::Relaxed), 0);
+    }
+}
