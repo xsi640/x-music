@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-25（Asia/Shanghai）
 >
-> 当前状态：**已完成可用性/去演示/图标修复，并新增 CUE+APE、主题静默切换、网络播放持久缓存、社区多源在线音源、最近播放点击不重排与设置按钮开关，编译/单测/真实 APE 区间播放/启动验证通过，等待人工功能验收**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**172 个测试**：app 73、core 42、engine 47、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。HEAD `6601b5e feat: complete feature pass and add online provider`，工作区有 2026-12-25 全部未提交改动。已修复扫描失败误删歌单、隐藏曲目索引错位、随机/循环队列脱节、重启队列索引错位、crossfade 回调锯齿、损坏 LRC 溢出、只读状态保护、退出落盘、Toast 遮挡、扫描取消按钮重复 a11y ID 启动崩溃等问题；引擎生成的 WAV 经真实输出流播放到结束的单测已通过；Windows 任务栏/标题栏与托盘已改用嵌入的 X-MUSIC 图标资源。**完整 GUI 点击/拖放/IME/视觉/听音/在线缓存重启/托盘菜单/媒体键人工验收仍未完成；社区 Provider 引擎探针已实测四平台搜索/取流/歌词/封面/下载；CUA 尝试激活当前窗口做应用内搜索失败（failed to activate captured window）。**
+> 当前状态：**已完成可用性/去演示/图标修复，并新增 CUE+APE、主题静默切换、网络播放持久缓存、社区多源在线音源、最近播放点击不重排与设置按钮开关；本轮已完成并提交第一轮多格式音频支持（Opus、WavPack、Musepack、Matroska/MKA/MKV/WebM、MP1/MP2，提交 `fa19839`），代码已编译且既有 172 个测试通过，但新格式尚无真实音频/集成测试验收，处于“实现未验证”状态**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**172 个测试**：app 73、core 42、engine 47、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。最近代码提交 `fa19839 feat: add Opus, WavPack, Musepack and Matroska audio support`（前序 `f84442d feat: complete playback reliability and community sources`）；本轮仅本交接文档更新未提交。已修复扫描失败误删歌单、隐藏曲目索引错位、随机/循环队列脱节、重启队列索引错位、crossfade 回调锯齿、损坏 LRC 溢出、只读状态保护、退出落盘、Toast 遮挡、扫描取消按钮重复 a11y ID 启动崩溃等问题；引擎生成的 WAV 经真实输出流播放到结束的单测已通过；Windows 任务栏/标题栏与托盘已改用嵌入的 X-MUSIC 图标资源。**完整 GUI 点击/拖放/IME/视觉/听音/在线缓存重启/托盘菜单/媒体键人工验收仍未完成；社区 Provider 引擎探针已实测四平台搜索/取流/歌词/封面/下载；CUA 尝试激活当前窗口做应用内搜索失败（failed to activate captured window）。**
 
 ## 1. 当前任务目标
 
@@ -17,10 +17,12 @@
 
 ## 2. Git 快照与工作区
 
-核对时间：2026-12-25。分支 `main`，跟踪 `origin/main`，HEAD `6601b5e`。
+核对时间：2026-12-25。分支 `main`，跟踪 `origin/main`，HEAD `fa19839`。
 
 ```text
 最近提交：
+  fa19839 feat: add Opus, WavPack, Musepack and Matroska audio support
+  f84442d feat: complete playback reliability and community sources
   6601b5e feat: complete feature pass and add online provider
   db31ffb docs: update handoff baseline after playback integration
   009ae24 feat: wire local library scanning and playback into app
@@ -28,7 +30,7 @@
   b1ae44a feat: finish visual review cleanup and dense layouts
   ef62a7c feat: add persistence, accessibility and handoff docs
 
-工作区：有 2026-12-25 可用性修复未提交（core/engine/app/i18n 共 15+ 个源码文件与交接文档）
+工作区：历史可用性修复 + CUE/缓存/最近播放/设置开关已包含在 f84442d，多格式支持已提交于 fa19839；当前仅本交接文档更新（随后单独提交）
 ```
 
 除非用户明确要求，不要 commit/push。提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
@@ -39,13 +41,13 @@
 
 - `docs/functional-design.md`、`docs/internationalization.md`、`docs/competitive-benchmark.md`、`design/` 概念稿与研究资产均已跟踪。
 
-### 3.2 引擎 crate：`x-music-engine`（提交 `523bcec` + 本轮未提交扩展）
+### 3.2 引擎 crate：`x-music-engine`（提交 `523bcec` + `f84442d`）
 
 - `library.rs`：本地目录递归扫描、lofty 元数据/内嵌封面/内嵌或同目录歌词读取、按路径稳定 ID、曲库合并/搜索/排序/缺损清理/JSON 存取；十种格式 Flac/Mp3/Wav/Ogg/Aac/M4a/Aiff/Caf/Ape；同目录 `.cue` 展开为独立区间曲目；`scan_roots_controlled` 支持进度回调和协作式取消（`ScanProgress`、`ScanReport.cancelled`）。
 - `lyrics.rs`：LRC 解析、时间戳归一化、同步/翻译与纯文本歌词处理。
 - `playback/`：symphonia 解码、cpal 真实音频输出、音量/暂停/恢复/停止/seek、队列、顺序/随机/单曲循环/列表循环、上一首/下一首、**PCM 交叉淡入淡出（crossfade）**、后台线程与有界事件通道、`PlayerSnapshot`/`PlayerEvent`。
-- `provider.rs`（本轮新增未提交）：在线 Provider 协议与注册表——`MusicProvider` trait、`ProviderCapabilities`、`ProviderRegistry`、`ProviderErrorCode`、`ProviderTrack`/`ProviderSearchRequest`/`ProviderSearchPage`/`ProviderStream`/`ProviderLyrics`、`CancellationToken`；单 provider 失败隔离、能力声明、取消搜索、重复/空 ID 拒绝；新增 `download_url_to_file()`（urllib 直连下载、256MB 上限、180s 超时、`.part` 原子替换、Windows 锁重试）。
-- `provider_community.rs`（本轮新增未提交）：社区多源 Provider，搜索并行查询网易/QQ/酷狗/酷我，取流使用社区维护的线路池（网易 bileizhen/qjqq/官方，QQ vkeys/yuafeng/cyapi，酷我 nmobi/mobi/anti/海棠，酷狗 kxwa/cyapi/官方），带健康度降权、连续失败冷却和自动降级；歌词/封面优先平台接口，酷我歌词/封面用网易或 QQ 同名匹配兜底；`provider_gd.rs` 已移除。
+- `provider.rs`（已提交于 `f84442d`）：在线 Provider 协议与注册表——`MusicProvider` trait、`ProviderCapabilities`、`ProviderRegistry`、`ProviderErrorCode`、`ProviderTrack`/`ProviderSearchRequest`/`ProviderSearchPage`/`ProviderStream`/`ProviderLyrics`、`CancellationToken`；单 provider 失败隔离、能力声明、取消搜索、重复/空 ID 拒绝；新增 `download_url_to_file()`（urllib 直连下载、256MB 上限、180s 超时、`.part` 原子替换、Windows 锁重试）。
+- `provider_community.rs`（已提交于 `f84442d`）：社区多源 Provider，搜索并行查询网易/QQ/酷狗/酷我，取流使用社区维护的线路池（网易 bileizhen/qjqq/官方，QQ vkeys/yuafeng/cyapi，酷我 nmobi/mobi/anti/海棠，酷狗 kxwa/cyapi/官方），带健康度降权、连续失败冷却和自动降级；歌词/封面优先平台接口，酷我歌词/封面用网易或 QQ 同名匹配兜底；`provider_gd.rs` 已移除。
 - 47 个单测通过，含 provider 协议/注册表、社区四平台解析与 URL 提取、CUE 展开/编码/时间戳、APE PCM 转换、真实 WAV 经输出设备播放到结束与 CUE 区间裁剪测试（无声卡环境跳过）。
 
 ### 3.3 领域层、持久化、无障碍与视觉基线
@@ -63,7 +65,7 @@
 - 无演示数据策略：生产代码不再包含演示曲目/歌单/模拟播放。空库时 Discover 显示导入本地音乐/在线搜索入门卡片，Library/Local 显示真实空态与导入入口；历史 `state.json` 里的演示曲目与 6 个演示歌单在加载清洗时自动移除。仅在有真实本地来源或在线来源时才能进入播放。
 - 封面缓存、ToastKind、`Route::Playlists` 全部歌单页：见 §3.6。
 
-### 3.5 本轮非人工验收功能补齐（未提交）
+### 3.5 非人工验收功能补齐（已提交于 f84442d）
 
 - **UI/状态细节**：截断标题/曲目名/歌单名 Tooltip；统一禁用态与 hover/pressed/focus；CJK 字体回退栈与等宽/tabular 数字；`reduce_motion` 接入 `cx.set_reduce_motion`；`crossfade` 接入引擎真实淡入淡出；纯文本歌词映射；本地根/来源持久化清洗；扫描进度/取消/重试；音频初始化失败提示。
 - **多选与批量操作**：曲目表/队列多选（Ctrl/Shift 与复选框）、全选/清除、批量收藏/取消收藏/加入队列/从队列移除/加入歌单/导入歌单、批量删除自建歌单曲目；模态批量确认。
@@ -74,13 +76,13 @@
 - **Windows 系统集成**：`windows-sys` 托盘图标与菜单（播放/暂停、上一首、下一首、显示、退出）、全局媒体键（Play/Pause、Next、Previous、Stop）、隐藏消息窗口独立线程、`app.rs` 轮询命令与同步文案。
 - **其他功能**：ToastKind（成功/错误图标与色调）、全部歌单页 `/playlists` 与侧栏入口、真实封面缓存/显示/歌单拼贴、搜索/页签过滤与可见性统一、本地曲目排序/队列重映射、持久化设置扩展。
 
-### 3.6 后续未提交：真实封面、ToastKind、全部歌单页
+### 3.6 真实封面、ToastKind、全部歌单页（已提交于 f84442d）
 
 - **真实封面显示**：`storage::default_cover_cache_dir()` 缓存到 `covers/`；`app.rs` 的 `local_covers`、`track_cover_path()`、`convert_engine_track()`、`poll_scan_results()`；`save_cover_to_cache()` 校验大小/扩展名/魔数并按 FNV-64 内容哈希命名；`covers::track_cover`/`playlist_collage` 与 `pages::playlist_cover_paths` 接入各界面。
 - **ToastKind**：`ToastKind::{Info,Success,Error}`、`notify_toast_kind`/`notify_key_kind`；`overlays.rs` 按类型显示图标与主题色调。
 - **全部歌单页**：`Route::Playlists`、`PlaylistsSubtitle`、`render_playlists()`、侧栏“查看全部歌单”。
 
-### 3.7 在线 Provider 集成（本轮未提交，非人工验收项）
+### 3.7 在线 Provider 集成（已提交于 f84442d，非人工验收项）
 
 - 决策：改用社区多源 Provider，不依赖 GD Studio，不嵌入 JS 运行时；搜索走平台公开网页接口，取流走社区线路池，统一 `MusicProvider`/Registry 边界；实测 Windows curl 需 `--ssl-no-revoke`（Rust ureq/rustls 无该问题）。
 - 引擎：`provider_community.rs` 实现四平台搜索、社区线路取流、歌词与封面；`download_url_to_file()` 供在线音频缓存；engine 增加 `ureq`/`serde_json` 依赖。
@@ -90,7 +92,7 @@
 - 设置页：已移除 Provider 卡片（界面不显示来源/Provider；保留核心 `provider_preferences` 与 API 能力）。
 - 验证：`cargo check --workspace`、`cargo test --workspace`（当前 172 通过）、`git diff --check` 通过；临时引擎探针已实测网易/QQ/酷狗/酷我四平台搜索、320k 取流、歌词、封面与完整音频下载（含 ID3/fLaC 头校验）。**CUA 激活窗口失败，未人工验证应用内搜索/点击播放/缓存重启/设置与四主题/双语/三断点布局。**
 
-### 3.8 2026-12-25 可用性根因修复（未提交）
+### 3.8 2026-12-25 可用性根因修复（已提交于 f84442d）
 
 - **扫描保护**：`sync_local_tracks_preserving()` 对扫描失败范围（离线盘/无权限目录/不可读文件）保留旧本地曲目、收藏与歌单成员，不再因部分失败误删数据；导入本地音乐后同步清理队列中不可见曲目与失效上下文。
 - **播放队列与索引**：核心队列真正支持随机播放与历史回退，单曲循环下手动“下一首/上一首”会切歌；无来源本地行不再导致歌单点击/拖放/队列激活索引错位；持久化快照过滤无效队列项时同步重映射 `queue_index`。
@@ -103,7 +105,7 @@
 - **启动崩溃修复**：扫描期间页头与扫描横幅不再同时渲染相同 ID 的取消按钮，消除 GPUI 调试模式 `Duplicate a11y node id` panic；新二进制已实际启动并保持窗口运行。
 - **回归测试**：新增扫描保护、随机队列/手动切歌、无源本地行过滤、旧演示数据迁移、队列清理、持久化索引、crossfade 跨回调、LRC 溢出、翻译去重、多声道降混、只读状态与英文复数测试。
 
-### 3.9 2026-12-25 最新：CUE/APE、主题静默切换、在线缓存持久化（未提交）
+### 3.9 2026-12-25 最新：CUE/APE、主题静默切换、在线缓存持久化（已提交于 f84442d）
 
 - **CUE/APE**：`AudioFormat::Ape`；`library.rs` 识别 `.ape` 并展开同目录 `.cue`（UTF-8/BOM/GB18030/UTF-16、多 `FILE`、每首曲目时长与元数据）；`Track.source_start_ms` 与 `LocalSource.start_ms` 按 `(path, start_ms)` 生成稳定独立 ID；`playback` 新增 `play_path_range`/`PlaybackEngine::play_path_range` 按区间解码与 seek/pause/resume/结束。`ape-decoder 0.3.2` 已 vendored 到 `vendor/ape-decoder` 并通过 `[patch.crates-io]` 修补旧版 3.95–3.98（version < 3990）熵解码表与分支；dev 构建为该 crate 设 `opt-level = 2`。实测 `E:\music\alan` 1 个 APE + 1 个 CUE 展开 14 首，`E:\music` 扫描 297 首；真实 `CDImage.ape` 在 release 探针中验证 331653ms 起点区间播放（5 秒推进至 4880ms 且无错误）与 500ms 区间正常 `TrackEnded`。
 - **主题静默切换**：`XMusicApp::set_theme()` 不再弹出 `ToastThemeChanged`，仅更新主题/设置/输入样式并重绘，避免切换风格时显示 Toast 倒计时进度。
@@ -113,12 +115,25 @@
 - **语言切换入口**：移除主界面标题栏的 `title-locale` 按钮与 `cycle_locale()`，语言切换仅保留在设置页的界面语言选择区。
 - **验证**：`cargo check --workspace`、`cargo test --workspace`（172 通过：app 73、core 42、engine 47、i18n 10）、`git diff --check` 通过；`cargo build -p x-music-app` 成功；新二进制实际启动；社区 Provider 引擎探针实测四平台搜索/取流/歌词/封面/下载通过；CUA 尝试激活当前窗口做应用内搜索失败，**未完成应用内 CUE 区间点击播放、在线下载后重启离线复用与完整 GUI 验收**。
 
+### 3.10 2026-12-25 多格式音频支持（已提交于 fa19839，未真实验收）
+
+- **当前任务目标**：响应“添加更多流行的音频格式”，本轮确认范围为首批纯 Rust 方案：**Opus（`.opus`，含 Ogg Opus、CAF/MP4/MKA 内 Opus）、WavPack（`.wv`、`.wvc`）、Musepack（`.mpc`/`.mp+`/`.mpp`，SV7/SV8）、Matroska 音频（`.mka`/`.mkv`/`.webm`，只取音轨）、MP1/MP2（`.mp1`/`.mp2`）**；DSF/DFF（DSD）与 WMA 明确留待后续阶段，不在本轮代码中伪装支持。
+- **已完成代码**：
+  - 依赖：`crates/x-music-engine/Cargo.toml` 将 `symphonia` 从 0.5.4 升级到 `0.6.1`（`all`），新增 `symphonia-opus = "0.1.3"`、`oxideav-wavpack = "0.0.6"`、`oxideav-musepack = "0.0.5"`，dev-dependency 新增 `opus-pure = "0.2.7"` 供后续测试生成 Opus；`Cargo.lock` 已同步更新（移除 `symphonia-utils-xiph`，新增 `symphonia-common` 及 OxideAV/Opus 依赖）。
+  - 模型与映射：`x-music-engine::library::MediaFormat` 与 `x-music-core::AudioFormat` 扩展为 16 种格式，新增 `Mp1/Mp2/Opus/WavPack/Musepack/Matroska`；`from_extension/from_path/as_str` 与 `AudioFormat::ALL/label` 同步；`library.rs` 的扩展名映射单测已更新为 `opus/OPUS/wv/mpc/mp+/mka/mkv/WebM/mp1/mp2`，不再断言 `opus => None`。
+  - Symphonia 0.6 探测层：新增 `crates/x-music-engine/src/media_probe.rs`，封装 `Probe`、默认 codec 注册表（额外以 `Tier::Fallback` 注册 `symphonia_opus::OpusDecoder`）、轨道信息（采样率/声道/时长/`time_base`/`delay`）与 `AudioDecoderOptions::gapless(false)`（改由解码层统一手动 trim，支持 packet trim 与 Opus `OpusHead` pre-skip 回退）。
+  - 扫描与元数据：`library.rs` 对 Matroska 走 `inspect_matroska_file()`，用 Symphonia 元数据读取标题/艺术家/专辑/专辑艺术家/流派/年份/曲目号/碟号/歌词/内嵌封面（`FrontCover` 优先、否则首张；同时合并当前音频轨的 per-track 标签/封面，并保留同目录 LRC 优先与文件名回退）；APE 与 Matroska 之外的格式继续走 lofty（lofty 已支持 `.opus`、`.wv`、`.mpc`）。
+  - 解码分派：`playback/decoder.rs` 新增 `decode_wavpack_into_shared()`（`oxideav_wavpack::StreamReader` + 可选同名 `.wvc`；整数/浮点 PCM 缩放；DSD-in-WV 明确报错）、`decode_musepack_into_shared()`（`oxideav_musepack::mpc_decode::decode_mpc_stream_tagged`，整文件解码后按起止帧切片/重采样）与 `decode_symphonia_into_shared()`（Symphonia 0.6 通用音频缓冲按帧复制为 `f32`，手动 `trim_start/trim_end` 与 Opus `pre_skip`；对无显式 `time_base` 的 Ogg/MP3 回退为 `1/source_rate`，seek 使用同一时间基计算补偿帧）。`probe_audio_info()` 优先 lofty，WavPack 在 lofty 失败时回退到 OxideAV 头扫描，Symphonia 时长回退使用 `track.num_frames`；APE 路径保持原有独立实现。
+  - 应用接线：`app.rs` 更新 `convert_engine_format`、`audio_extension_from_url`、`format_for_audio_path`（新增 `opus/wv/mpc/mp+/mpp/mka/mkv/webm/mp1/mp2/oga`）；`provider_community.rs` 的 `stream_quality_for_url` 将 `.opus` 与 `.ogg/.oga` 区分；`storage.rs` 在线缓存查找扩展名列表扩充为 `mp3/flac/m4a/aac/ogg/opus/wav/wv/mpc/mka/mp1/mp2`。
+- **尚未完成/待验证**：新格式没有任何真实音频文件集成测试或人工听音验收（环境未找到 ffmpeg/编码器可执行文件，未生成有效样本）；Symphonia 0.6 升级后既有 FLAC/MP3/AAC/M4A/OGG/CAF/AIFF/WAV 只重跑了单测，未做真实应用内播放回归；WavPack 的 `.wvc`/浮点/24-bit、Musepack SV7/SV8 与长文件内存、Opus 的 pre-skip/seek/MP4-Opus、MKA/MKV/WebM 音轨与封面/标签均未实测；Local 页 16 个格式徽章的 960/1120/1360 换行布局未目视验收；DSF/DFF 与 WMA 尚未实现。
+- **本轮验证记录**：提交前运行 `cargo check --workspace` 退出 0（仅既有 dead-code/unused 警告）；`cargo test --workspace --quiet` 通过 **172** 个测试（app 73、core 42、engine 47、i18n 10）；`git diff --check` 通过；代码已提交并通过 `git push` 推送（`fa19839`）。编辑过程中曾关闭两个并行子任务（测试编写与只读审查），关闭时均未修改工作区文件，未采信任何未返回的子任务结果。
+
 ## 4. 尚未完成的工作
 
 ### 4.1 人工验收（当前唯一主要缺口，勿误报为已完成）
 
 - **Windows GUI 实机验收**：四主题 × 双语 × 三断点（960×640、1120×720、≥1360）、字体回退、高 DPI、滚动、hover/pressed/focus/disabled、标题栏按钮/拖动、Compact 歌词抽屉、模态/Toast/内联新建、全部歌单页、右键菜单/拖放/虚拟列表现场操作。
-- **本地播放验收**：点击 Library/Local 导入按钮、原生文件夹选择器、空目录/大目录/无权限目录/重复目录、扫描进度与取消、扫描完成/失败 Toast；真实 Flac/Mp3/Wav/Ogg/Aac/M4a/Aiff/Caf 播放/暂停/seek/音量/切歌/随机/循环/自动下一首/crossfade；缺失文件标记与重扫；真实封面在 UI 的显示/裁切/回退/拼贴；歌词高亮/点击 seek/翻译开关/纯文本。
+- **本地播放验收**：点击 Library/Local 导入按钮、原生文件夹选择器、空目录/大目录/无权限目录/重复目录、扫描进度与取消、扫描完成/失败 Toast；真实 Flac/Mp3/Wav/Ogg/Aac/M4a/Aiff/Caf 以及本轮新增 Opus/WavPack/Musepack/MKA/MKV/WebM/MP1/MP2 的扫描、元数据、播放/暂停/seek/音量/切歌/随机/循环/自动下一首/crossfade；缺失文件标记与重扫；真实封面在 UI 的显示/裁切/回退/拼贴；歌词高亮/点击 seek/翻译开关/纯文本。
 - **系统集成验收**：托盘图标/右键菜单/左键显示/退出；媒体键在真实 Windows 桌面上的响应；开机/焦点切换/多窗口下的行为；注意 Windows 系统媒体控制（SMTC）的元数据/缩略图未实现（可选 P1）。
 - **键盘/IME/读屏**：Tab 顺序、模态焦点陷阱与归还、Space 兜底、真实中文 IME 组合/候选/提交/取消、AccessKit 角色/名称/状态/Toast 播报。
 - **持久化端到端**：真实 Windows 跨进程重启、退出 flush、坏文件隔离、只读 ACL/锁冲突、异常退出 `.tmp`、`local_roots/local_sources`/`provider_preferences`/歌单顺序/队列恢复。
@@ -129,6 +144,16 @@
 - **Windows SMTC/任务栏媒体缩略图**：未实现（托盘与全局媒体键已实现）。
 - **演示数据策略**：已按用户要求全部移除生产环境演示曲目/歌单/模拟播放兜底；历史持久化中的演示行会在加载清洗时删除。仅测试 fixture 使用小型测试曲目。
 - **工程整理**：`cargo fmt --all -- --check` 仍失败；残余 dead-code/unused 警告（约 22 个，含已不再渲染的 `provider_card`/`provider_capability_labels` 与若干历史辅助）；未全仓格式化。
+
+### 4.3 用户新增界面与交互修改（2026-12-25，待实现）
+
+- [ ] **新建歌单界面**：降低标题区域高度；空间有限时，封面区域只显示封面图片。
+- [ ] **统一操作进度**：所有操作在右下角显示进度，包括收藏等操作；瞬间完成的操作不显示进度条。
+- [ ] **最近播放顺序刷新**：点击最近播放中的曲目时不要立即排到最上方，仅重新载入界面后才刷新顺序（覆盖 §3.9 中离开最近页后仍实时更新顺序的旧行为）。
+- [ ] **所有歌曲播放交互**：单击不播放，改为双击播放。
+- [ ] **移除左下角入口**：删除左下角的“已同步”和“设置”。
+- [ ] **合并随机与循环控制**：移除独立随机按钮，将随机歌曲合并到列表循环按钮中。
+- [ ] **本地音乐页精简**：移除“本地曲库已就绪”的大图标，不再展示该提示。
 
 ## 5. 修改过的主要文件（本轮重点）
 
@@ -153,6 +178,12 @@
 | `crates/x-music-app/build.rs`、`assets/x-music.rc`、`assets/x-music.ico`（新） | 嵌入 Windows 图标资源 ID 1 供标题栏/任务栏/资源管理器使用 | 构建成功；exe 可提取 16/24/32/48/64/128/256 图标；运行窗口类图标非空 |
 | `crates/x-music-i18n/src/lib.rs` | 扫描/音频/多选/右键/批量/Provider/系统托盘文案、单周复数与只读版本提示 | 10 测试通过 |
 | `crates/x-music-app/Cargo.toml`、`Cargo.lock` | app 引入引擎；Windows 目标引入 `windows-sys 0.61`；build-dependency `embed-resource` | 编译通过 |
+| `crates/x-music-engine/Cargo.toml`（本轮多格式） | `symphonia` 升级到 `0.6.1`（`all`）；新增 `symphonia-opus 0.1.3`、`oxideav-wavpack 0.0.6`、`oxideav-musepack 0.0.5`；dev 依赖 `opus-pure 0.2.7` | `cargo check --workspace` 通过；新格式未真实音频验收 |
+| `crates/x-music-engine/src/media_probe.rs`（新） | Symphonia 0.6 探测封装、Opus codec 注册（`Tier::Fallback`）、轨道信息/时长/时间基与手动 gapless 选项 | 编译通过；未接真实文件测试 |
+| `crates/x-music-engine/src/library.rs`（本轮多格式） | `MediaFormat` 新增 `Mp1/Mp2/Opus/WavPack/Musepack/Matroska`；扩展名映射；Matroska 元数据/封面/歌词读取；映射单测 | engine 47 测试通过；Matroska 真实文件未验证 |
+| `crates/x-music-engine/src/playback/decoder.rs`（本轮多格式） | WavPack StreamReader（含 `.wvc`）、Musepack 整文件解码切片、Symphonia 0.6 通用解码 + 手动 trim/Opus pre-skip/seek 补偿；`probe_audio_info` WavPack 回退 | 编译通过、旧 WAV/APE 单测通过；新格式未听音/集成测试 |
+| `crates/x-music-core/src/lib.rs`（本轮多格式） | `AudioFormat` 扩为 16 种（`Mp1/Mp2/Opus/WavPack/Musepack/Matroska`），`ALL/label` 同步 | core 42 测试通过；UI 16 徽章布局未验收 |
+| `crates/x-music-app/src/{app,storage}.rs`、`provider_community.rs`（本轮多格式） | 格式映射/在线缓存扩展名/流质量判断同步支持 `opus/wv/mpc/mka/mp1/mp2/oga` | 编译/单测通过；在线缓存与新格式播放未实测 |
 
 ## 6. 当前实现思路和重要技术决策
 
@@ -166,33 +197,41 @@
 8. **既有无障碍/焦点/响应式/主题纪律沿用。** 稳定 FocusKey、模态陷阱与归还、真实断点重排、四主题令牌化、用户文案全走 i18n。
 9. **已核实的 GPUI 限制。** `Div::on_click` 不自动聚焦；无 `aria_disabled`/live-region 便捷 API；Windows 标题栏继续 `WindowControlArea` + `app_owns_titlebar_drag`；不引入未验证的窗口/动画 API。
 10. **封面缓存决策。** 不把图片字节写入 `state.json`；app 将引擎 `CoverArt` 写入状态目录同级 `covers/`，FNV-64 内容哈希命名，非法/过大图片忽略并回退主题封面。
+11. **多格式解码坚持纯 Rust、无 C/FFI。** Symphonia 0.6 + `symphonia-opus`（MPL-2.0）覆盖 Opus 与 MKV/WebM 解封装；WavPack 用 `oxideav-wavpack`（MIT）、Musepack 用 `oxideav-musepack`（MIT）；`opus-pure`（BSD-3-Clause）仅作为 dev-dependency 供测试生成 Opus 音频，运行时未使用。未引入 GPL/FFmpeg/系统编解码器。
+12. **升级 Symphonia 0.5.4 → 0.6.1 的边界。** 仅 `playback/decoder.rs` 与新增 `media_probe.rs` 适配 0.6 的 `AudioDecoder/AudioCodecParameters`、`Probe::probe`、`FormatReader::next_packet` 返回 `Option`、通用缓冲复制与 `Packet` trim 字段；统一 `AudioDecoderOptions::gapless(false)`，由解码层手动处理 `trim_start/trim_end` 并在 `track.delay` 缺失时读取 `OpusHead.pre_skip`，避免双重 trim。
+13. **WavPack 与 Musepack 接入策略。** WavPack 使用 `StreamReader` 按块读取，支持 `.wv`（含整型/浮点/多声道）并尝试匹配同名 `.wvc`；DSD-in-WV 当前不转 PCM，直接返回明确错误。Musepack 使用上游 `decode_mpc_stream_tagged` 整文件解码，再按 `source_rate` 与起止时间切片/重采样；后续如遇长文件内存问题需改流式。
+14. **Matroska 只处理音频轨。** 通过 Symphonia `MkvReader` 选择默认 Audio track，逐个 manifest track 读取 `codec_params`、时长/采样率/声道；标签/封面从 Symphonia 元数据 revision 读取，缺失回退文件名/侧车歌词；不解析视频帧，不承诺视频渲染。
 
 ## 7. 已知问题、错误和风险
 
 - **构建状态**：`cargo check --workspace`、`cargo test --workspace`（172 通过：app 73、core 42、engine 47、i18n 10）、`git diff --check` 通过；`cargo build -p x-music-app` 成功；`cargo fmt --all -- --check` 失败（历史未格式化）。
 - **系统集成验证有限**：已确认 `system.rs` 隐藏窗口创建成功、`Shell_NotifyIconW(NIM_ADD)=1`、启动 5 秒无崩溃/无 stderr；托盘菜单点击、热键注册/响应、退出清理未人工验证；`FindWindowExW(HWND_MESSAGE, ...)` 探测未定位到消息窗口（消息窗口不参与常规查找），但 `CreateWindowExW`/NIM_ADD 已验证。Windows SMTC/任务栏缩略图未实现。
 - **在线 Provider**：社区多源 Provider 与 app 搜索/播放/歌词/封面已接通并通过解析/单测；真实应用内播放/下载/封面/歌词显示、失败/限流/无网络提示、在线曲目切歌队列与重启后离线复用尚未人工验证；社区第三方线路可用性与版权/合规需持续评估。
+- **多格式音频（本轮新增，未验收）**：Opus/WavPack/Musepack/MKA/MKV/WebM/MP1/MP2 代码已接入并通过编译与既有单测，但**没有任何新格式真实音频集成测试或人工听音验收**；Symphonia 0.5→0.6 升级可能影响旧格式（FLAC/MP3/AAC/M4A/OGG/CAF/AIFF/WAV）真实播放，需回归；Opus pre-skip/seek/MP4-Opus、WavPack `.wvc`/浮点/24-bit/多声道/DSD 拒绝、Musepack SV7/SV8 与长文件内存、MKA/MKV/WebM 标签/封面/多音轨选择均未实测。WavPack 与 Musepack 当前会把文件读入内存（WavPack 还读取 `.wvc`），大文件内存风险需评估；Local 页 16 个格式徽章在 960px 的换行/可读性未目视确认。DSF/DFF 与 WMA 未实现。
 - **GUI/交互**：已实际启动最新调试构建并用 AX 确认 CUE 曲目显示、标题栏主题切换无 Toast；CUA 曾因用户按 Esc 停止，本轮再次激活窗口失败（failed to activate captured window），因此应用内在线搜索/播放/缓存重启、四主题/双语/三断点、真实 CUE 区间播放、多选、右键、拖放、虚拟列表、Tooltip、扫描进度/取消、错误横幅与歌词仍待人工验收。
 - **本地库风险**：扫描失败保护已有核心单测，但真实离线盘/无权限目录/锁文件与原生文件夹选择尚未人工验证；大型扁平目录歌词侧车查找仍有 O(N²) 优化空间；封面缓存坏文件/删除/重建跨进程恢复未人工验证。
 - **音频/crossfade**：`plays_generated_wav_through_output_stream_to_completion` 在真实输出流上通过；Windows 实际设备切换/独占/无声卡/九格式播放/听感与 crossfade 仍未人工确认；输出流错误后重建路径已修复并有编译/静态覆盖，仍需实机确认。
 - **持久化/退出**：已新增 `Drop for XMusicApp` flush 和 ReadFailed/UnsupportedVersion 只读保护，并有 storage 单测；正常关窗跨进程恢复、异常退出 `.tmp`、只读 ACL、真实锁文件仍需人工验证。
-- **工作区风险**：本轮全部改动未提交；提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
+- **工作区风险**：多格式首轮代码已提交于 `fa19839`（随后交接文档单独提交）；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
 
 ## 8. 下一步（按优先级）
 
-1. **Windows 实机验收**：四主题 × 双语 × 三断点、字体回退、高 DPI、标题栏、Tooltip、禁用/焦点状态、全页面滚动与长文案；修复问题。
-2. **本地库/真实播放人工走查**：文件夹选择、扫描进度/取消/重试、缺失文件、封面显示、歌词同步/翻译/纯文本、十种格式与 CUE 区间播放、seek/音量/切歌/随机/循环/自动下一首/crossfade、错误 Toast/音频错误横幅。
-3. **系统集成人工验证**：托盘菜单/左键/右单击/退出清理、全局媒体键、多窗口焦点、启动/退出无残留图标；按需要决定是否补 SMTC/任务栏缩略图。
-4. **持久化真实磁盘验证**：跨进程重启恢复 `local_roots/local_sources`、liked/歌单引用与顺序/队列/设置/provider 偏好；坏文件隔离、ACL/锁、异常 `.tmp`。
-5. **键盘/IME/读屏验证**：Tab、模态陷阱/归还、Enter/Space、全局快捷键、中文 IME、AccessKit。
-6. **在线功能人工验收**：真实应用内搜索（中英文/长查询/无结果/断网/限流）、点击在线结果播放/暂停/seek/切歌/下载缓存、歌词与封面显示、错误 Toast/重试、重启不在库中残留在线临时曲目；确认界面不出现 Provider 名称/接口地址/Provider 卡片。
-7. **后续功能与整理**：按需扩展多 Provider/更多 source、修复在线队列与本地库边界；继续完善空库/导入入门体验；`cargo fmt` 全仓整理仅在用户同意后做。
-8. **提交与交接**：只有用户明确要求时，检查 staged diff 后 commit/push。
+1. **完成多格式音频验证并补测试（最高优先级）**：用 `opus-pure`/`oxideav-wavpack`/`oxideav-musepack` 与可用真实样本补充扫描/解码/seek/trim/元数据测试；在 Windows 应用内逐一导入并播放 `.opus`、`.wv`（含 `.wvc`/浮点/24-bit）、`.mpc/.mp+`、`.mka/.mkv/.webm`（含音轨选择）、`.mp1/.mp2`；回归既有 FLAC/MP3/AAC/M4A/OGG/CAF/AIFF/WAV；检查 16 格式徽章在 960/1120/1360 与双语的布局。
+2. **执行用户新增界面与交互修改**：完成 §4.3 的 7 项需求，并补充对应单测与交互/视觉验证。
+3. **Windows 实机验收**：四主题 × 双语 × 三断点、字体回退、高 DPI、标题栏、Tooltip、禁用/焦点状态、全页面滚动与长文案；修复问题。
+4. **本地库/真实播放人工走查**：文件夹选择、扫描进度/取消/重试、缺失文件、封面显示、歌词同步/翻译/纯文本、全部已支持格式与 CUE 区间播放、seek/音量/切歌/随机/循环/自动下一首/crossfade、错误 Toast/音频错误横幅。
+5. **系统集成人工验证**：托盘菜单/左键/右单击/退出清理、全局媒体键、多窗口焦点、启动/退出无残留图标；按需要决定是否补 SMTC/任务栏缩略图。
+6. **持久化真实磁盘验证**：跨进程重启恢复 `local_roots/local_sources`、liked/歌单引用与顺序/队列/设置/provider 偏好；坏文件隔离、ACL/锁、异常 `.tmp`。
+7. **键盘/IME/读屏验证**：Tab、模态陷阱/归还、Enter/Space、全局快捷键、中文 IME、AccessKit。
+8. **在线功能人工验收**：真实应用内搜索（中英文/长查询/无结果/断网/限流）、点击在线结果播放/暂停/seek/切歌/下载缓存、歌词与封面显示、错误 Toast/重试、重启不在库中残留在线临时曲目；确认界面不出现 Provider 名称/接口地址/Provider 卡片。
+9. **后续格式决策**：若继续扩格式，优先单独评估 DSF/DFF（DSD→PCM 流式转换、CPU/内存、解码精度）与 WMA（Windows Media Foundation 仅 Windows 且需 COM/异步流，或等待成熟纯 Rust 解码器）；不要用 `rockbox-codecs` 等 GPL/C 依赖绕过许可证/纯 Rust 约束。
+10. **后续功能与整理**：按需扩展多 Provider/更多 source、修复在线队列与本地库边界；继续完善空库/导入入门体验；`cargo fmt` 全仓整理仅在用户同意后做。
+11. **提交与交接**：只有用户明确要求时，检查 staged diff 后 commit/push。
 
 ## 9. 继续工作时需要注意的上下文
 
 - **用户预期**：高审美标准、世界级现代桌面音乐播放器；拒绝模板感与“能编译就算完成”；四主题第一等公民，Editorial Mono 不得照搬暗色玻璃；默认 1120×720、最小 960×640，禁止缩放糊弄。
-- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，HEAD `6601b5e`；工作区有 2026-12-25 可用性修复未提交（见 `git status`）。
+- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，HEAD `fa19839`（交接文档随后单独提交）；历史可用性修复/社区源在 `f84442d`，多格式在 `fa19839`；见 `git status`。
 - **权威顺序**：用户最新指令 > 更深层目录 `AGENTS.md`（当前无）> 根 `AGENTS.md` > `TASK.md` 快照 > 历史文档/设计稿。
 - **常用数据路径**：`app.state.library.tracks`、`app.state.library.playlists`、`app.state.library.track(id)`、`app.state.library.local_sources`、`app.state.library.local_roots`、`app.state.library.settings.provider_preferences`；度量类型 `LayoutMetrics`，统一用 `app.metrics()`；不要写不存在的 `app.state.tracks`/`app.track(id)`。
 - **重点保护**：`main.rs` 透明标题栏与 `WindowControlArea`；`text_input.rs` UTF-16/IME/选区安全；`app.rs` 引擎/扫描线程/托盘/持久化/模态焦点/快捷键守卫；`player_dock.rs` seek/volume 焦点与 `volume_dragging`；`components/mod.rs` 的 `AccessibleControl` 与共享辅助签名；`system.rs` 的 Win32 清理顺序。
@@ -205,6 +244,7 @@
 - [ ] **Windows GUI 实机验收**：四主题 × 简体中文/English × 960×640 / 1120×720 / ≥1360、CJK 回退与 tabular 数字、高 DPI、长文案换行/截断/Tooltip、四主题 hover/pressed/focus/disabled/阴影、标题栏拖动/最小化/最大化/关闭、Compact 歌词抽屉。
 - [ ] **本地文件夹扫描**：Library/Local 导入按钮、原生文件夹选择器、空目录/大目录/无权限/重复目录、扫描进度/取消/重试、扫描完成/失败/选择失败 Toast、缺失曲目标记。
 - [ ] **真实音频**：应用内播放 Flac/Mp3/Wav/Ogg/Aac/M4a/Aiff/Caf；暂停/恢复/seek/音量/上一首/下一首/随机/循环/自动下一首；crossfade 切换听感；音频错误横幅/设备不可用提示与重试（引擎生成 WAV 真实输出流测试已通过，应用内其余格式/听感未验收）。
+- [ ] **多格式音频（本轮新增，明确未验证）**：Opus `.opus`（Ogg/CAF/MP4/MKA）、WavPack `.wv`/`.wvc`（整型/浮点/多声道/DSD 拒绝）、Musepack `.mpc/.mp+/.mpp`（SV7/SV8、长文件内存）、Matroska `.mka/.mkv/.webm`（仅音轨、元数据/封面/多音轨）、MP1/MP2 `.mp1/.mp2` 的真实扫描/时长/标签/解码/seek/trim/暂停恢复与听音；Symphonia 0.6 升级后旧格式真实播放回归；`storage.rs` 新扩展名在线缓存；Local 页 16 格式徽章三断点布局。
 - [ ] **封面/歌词**：真实内嵌封面缓存、显示、裁切、回退与歌单拼贴；同步/翻译/纯文本歌词高亮、点击 seek、翻译开关。
 - [ ] **多选/右键/拖放/虚拟列表**：Ctrl/Shift 与复选框多选、全选/清除、批量收藏/队列/歌单/导入/移除、上下文菜单各动作、自建歌单曲目拖放与队列拖放、长列表滚动与可视范围渲染。
 - [ ] **在线功能（社区多源）**：应用内在线搜索、点击结果播放/暂停/seek/切歌、320k 下载缓存与重试、歌词/翻译与封面显示、错误/断网/限流提示；确认界面不显示 Provider 名称/Provider 卡片/接口地址；`provider_preferences` 持久化与重启恢复（UI 已隐藏来源设置）。
@@ -216,4 +256,4 @@
 
 ## 11. 本次复核记录
 
-复核时间 2026-12-25：分支 `main` / HEAD `6601b5e`（叠加本次未提交可用性/去演示/图标/CUE/缓存/最近播放/设置开关修复）；`cargo test --workspace` 通过 **172** 个测试（app 73、core 42、engine 47、i18n 10）；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`cargo build -p x-music-app` 成功；真实 WAV 经输出流播放与真实 APE（`CDImage.ape` 3980）区间播放已通过；`E:\music\alan` CUE 展开 14 首、`E:\music` 297 首；社区多源 Provider 已用临时探针实测网易/QQ/酷狗/酷我搜索、320k 取流、歌词、封面与完整下载；应用启动后 AX 树确认 CUE 曲目存在、主题切换无 Toast；`ExtractIconExW` 可从 exe 提取大/小图标，运行窗口 `GCLP_HICON`/`GCLP_HICONSM` 非空；`git diff --check` 通过。CUA 激活窗口失败；未完成应用内在线搜索/播放、CUE 区间点击播放、在线下载后重启离线复用、GUI 拖放/IME/视觉/听音/托盘菜单/媒体键人工验收，未全仓格式化。
+复核时间 2026-12-25：分支 `main` / HEAD `fa19839`（前序 `f84442d` 包含可用性/去演示/图标/CUE/缓存/最近播放/设置开关/社区源修复；`fa19839` 包含 Opus/WavPack/Musepack/Matroska/MP1/MP2 多格式接入）；`cargo test --workspace --quiet` 通过 **172** 个测试（app 73、core 42、engine 47、i18n 10）；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；此前已验证 `cargo build -p x-music-app` 成功、真实 WAV 经输出流播放与真实 APE（`CDImage.ape` 3980）区间播放通过、`E:\music\alan` CUE 展开 14 首、`E:\music` 297 首、社区多源 Provider 临时探针搜索/取流/歌词/封面/下载通过、应用 AX 树 CUE 曲目与主题切换无 Toast、exe 图标可提取；CUA 激活窗口失败，完整 GUI/听音/在线缓存重启/托盘/媒体键未人工验收。**多格式首轮代码仅完成编译与旧单测回归，未新增新格式集成测试或真实音频验收，未重新执行 GUI 启动 smoke；未全仓格式化。**
