@@ -12,6 +12,7 @@
 pub mod error;
 pub mod library;
 pub mod lyrics;
+mod media_probe;
 pub mod playback;
 pub mod provider;
 pub mod provider_community;

@@ -775,7 +775,9 @@ fn stream_quality_for_url<'a>(url: &str, fallback: &'a str) -> &'a str {
         "m4a"
     } else if path.ends_with(".aac") {
         "aac"
-    } else if path.ends_with(".ogg") || path.ends_with(".opus") {
+    } else if path.ends_with(".opus") {
+        "opus"
+    } else if path.ends_with(".ogg") || path.ends_with(".oga") {
         "ogg"
     } else if path.ends_with(".wav") {
         "wav"

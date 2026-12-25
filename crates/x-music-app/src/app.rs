@@ -3495,7 +3495,13 @@ fn convert_engine_format(format: MediaFormat) -> AudioFormat {
     match format {
         MediaFormat::Flac => AudioFormat::Flac,
         MediaFormat::Mp3 => AudioFormat::Mp3,
+        MediaFormat::Mp1 => AudioFormat::Mp1,
+        MediaFormat::Mp2 => AudioFormat::Mp2,
+        MediaFormat::Opus => AudioFormat::Opus,
         MediaFormat::Ape => AudioFormat::Ape,
+        MediaFormat::WavPack => AudioFormat::WavPack,
+        MediaFormat::Musepack => AudioFormat::Musepack,
+        MediaFormat::Matroska => AudioFormat::Matroska,
         MediaFormat::Wav => AudioFormat::Wav,
         MediaFormat::Ogg => AudioFormat::Ogg,
         MediaFormat::Aac => AudioFormat::Aac,
@@ -3606,8 +3612,20 @@ fn audio_extension_from_url(url: &str, quality: Option<&str>) -> &'static str {
         "m4a"
     } else if path.ends_with(".aac") {
         "aac"
-    } else if path.ends_with(".ogg") || path.ends_with(".opus") {
+    } else if path.ends_with(".opus") {
+        "opus"
+    } else if path.ends_with(".ogg") || path.ends_with(".oga") {
         "ogg"
+    } else if path.ends_with(".wv") {
+        "wv"
+    } else if path.ends_with(".mpc") || path.ends_with(".mp+") || path.ends_with(".mpp") {
+        "mpc"
+    } else if path.ends_with(".mka") || path.ends_with(".mkv") || path.ends_with(".webm") {
+        "mka"
+    } else if path.ends_with(".mp1") {
+        "mp1"
+    } else if path.ends_with(".mp2") {
+        "mp2"
     } else if path.ends_with(".wav") {
         "wav"
     } else if quality.is_some_and(|value| value.eq_ignore_ascii_case("flac")) {
@@ -3627,7 +3645,13 @@ fn format_for_audio_path(path: &Path) -> AudioFormat {
         Some("flac") => AudioFormat::Flac,
         Some("m4a") | Some("mp4") => AudioFormat::M4a,
         Some("aac") => AudioFormat::Aac,
-        Some("ogg") | Some("opus") => AudioFormat::Ogg,
+        Some("ogg") | Some("oga") => AudioFormat::Ogg,
+        Some("opus") => AudioFormat::Opus,
+        Some("mp1") => AudioFormat::Mp1,
+        Some("mp2") => AudioFormat::Mp2,
+        Some("wv") => AudioFormat::WavPack,
+        Some("mpc") | Some("mp+") | Some("mpp") => AudioFormat::Musepack,
+        Some("mka") | Some("mkv") | Some("webm") => AudioFormat::Matroska,
         Some("wav") => AudioFormat::Wav,
         Some("ape") => AudioFormat::Ape,
         Some("aiff") | Some("aif") => AudioFormat::Aiff,

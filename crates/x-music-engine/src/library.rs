@@ -11,11 +11,13 @@ use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use serde::{Deserialize, Serialize};
+use symphonia::core::meta::{RawValue, StandardTag, StandardVisualKey, Tag as SymphoniaTag};
 use walkdir::WalkDir;
 use x_music_core::LyricLine;
 
 use crate::error::{EngineError, Result};
 use crate::lyrics::{self, ParsedLyrics};
+use crate::media_probe;
 
 pub const LIBRARY_SCHEMA_VERSION: u32 = 1;
 
@@ -25,7 +27,13 @@ pub const LIBRARY_SCHEMA_VERSION: u32 = 1;
 pub enum MediaFormat {
     Flac,
     Mp3,
+    Mp1,
+    Mp2,
+    Opus,
     Ape,
+    WavPack,
+    Musepack,
+    Matroska,
     Wav,
     Ogg,
     Aac,
@@ -39,7 +47,13 @@ impl MediaFormat {
         match extension.trim_start_matches('.').to_ascii_lowercase().as_str() {
             "flac" => Some(Self::Flac),
             "mp3" => Some(Self::Mp3),
+            "mp1" => Some(Self::Mp1),
+            "mp2" => Some(Self::Mp2),
+            "opus" => Some(Self::Opus),
             "ape" => Some(Self::Ape),
+            "wv" => Some(Self::WavPack),
+            "mpc" | "mp+" | "mpp" => Some(Self::Musepack),
+            "mka" | "mkv" | "webm" => Some(Self::Matroska),
             "wav" | "wave" => Some(Self::Wav),
             "ogg" | "oga" => Some(Self::Ogg),
             "aac" => Some(Self::Aac),
@@ -60,7 +74,13 @@ impl MediaFormat {
         match self {
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
+            Self::Mp1 => "mp1",
+            Self::Mp2 => "mp2",
+            Self::Opus => "opus",
             Self::Ape => "ape",
+            Self::WavPack => "wavpack",
+            Self::Musepack => "musepack",
+            Self::Matroska => "matroska",
             Self::Wav => "wav",
             Self::Ogg => "ogg",
             Self::Aac => "aac",
@@ -443,6 +463,9 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
     if format == MediaFormat::Ape {
         return inspect_ape_file(path, options, file_size, file_modified_ms);
     }
+    if format == MediaFormat::Matroska {
+        return inspect_matroska_file(path, options, file_size, file_modified_ms);
+    }
 
     let tagged = Probe::open(path)
         .and_then(|probe| probe.read())
@@ -504,6 +527,236 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
         duration_ms,
         source_start_ms: 0,
         format,
+        bit_depth,
+        sample_rate_hz,
+        bitrate_kbps,
+        channels,
+        year,
+        genre,
+        cover,
+        lyrics,
+        file_size,
+        file_modified_ms,
+    })
+}
+
+fn inspect_matroska_file(
+    path: &Path,
+    options: &ScanOptions,
+    file_size: u64,
+    file_modified_ms: Option<u64>,
+) -> Result<LibraryTrack> {
+    let mut format = media_probe::open_symphonia_format(path)?;
+    let track_info = media_probe::inspect_symphonia_track(format.as_ref())?;
+
+    let mut title: Option<String> = None;
+    let mut artist: Option<String> = None;
+    let mut album: Option<String> = None;
+    let mut album_artist: Option<String> = None;
+    let mut genre: Option<String> = None;
+    let mut year: Option<u32> = None;
+    let mut track_number: Option<u32> = None;
+    let mut disc_number: Option<u32> = None;
+    let mut embedded_lyrics: Option<String> = None;
+    let mut cover: Option<CoverArt> = None;
+
+    {
+        let metadata = format.metadata();
+        if let Some(revision) = metadata.current() {
+            let audio_track_id = u64::from(track_info.track_id);
+            let mut tags: Vec<&SymphoniaTag> = Vec::new();
+            for per_track in &revision.per_track {
+                if per_track.track_id == audio_track_id {
+                    tags.extend(per_track.metadata.tags.iter());
+                }
+            }
+            tags.extend(revision.media.tags.iter());
+            for tag in tags {
+                if let Some(std_tag) = &tag.std {
+                    match std_tag {
+                        StandardTag::TrackTitle(value)
+                        | StandardTag::CollectionTitle(value)
+                        | StandardTag::MovieTitle(value) => {
+                            let value = value.trim();
+                            if !value.is_empty() {
+                                title.get_or_insert_with(|| value.to_owned());
+                            }
+                        }
+                        StandardTag::Artist(value) => {
+                            let value = value.trim();
+                            if !value.is_empty() {
+                                artist.get_or_insert_with(|| value.to_owned());
+                            }
+                        }
+                        StandardTag::AlbumArtist(value) => {
+                            let value = value.trim();
+                            if !value.is_empty() {
+                                album_artist.get_or_insert_with(|| value.to_owned());
+                            }
+                        }
+                        StandardTag::Album(value) => {
+                            let value = value.trim();
+                            if !value.is_empty() {
+                                album.get_or_insert_with(|| value.to_owned());
+                            }
+                        }
+                        StandardTag::Genre(value) => {
+                            let value = value.trim();
+                            if !value.is_empty() {
+                                genre.get_or_insert_with(|| value.to_owned());
+                            }
+                        }
+                        StandardTag::RecordingYear(value)
+                        | StandardTag::ReleaseYear(value)
+                        | StandardTag::OriginalReleaseYear(value) => {
+                            year.get_or_insert(u32::from(*value));
+                        }
+                        StandardTag::TrackNumber(value) => {
+                            if let Ok(value) = u32::try_from(*value) {
+                                track_number.get_or_insert(value);
+                            }
+                        }
+                        StandardTag::DiscNumber(value) => {
+                            if let Ok(value) = u32::try_from(*value) {
+                                disc_number.get_or_insert(value);
+                            }
+                        }
+                        StandardTag::Lyrics(value) => {
+                            embedded_lyrics.get_or_insert_with(|| value.to_string());
+                        }
+                        _ => {}
+                    }
+                } else if let RawValue::String(value) = &tag.raw.value {
+                    let key = tag
+                        .raw
+                        .key
+                        .rsplit_once('@')
+                        .map(|(_, key)| key)
+                        .unwrap_or(tag.raw.key.as_str())
+                        .to_ascii_uppercase();
+                    let value = value.trim();
+                    if value.is_empty() {
+                        continue;
+                    }
+                    match key.as_str() {
+                        "TITLE" => {
+                            title.get_or_insert_with(|| value.to_owned());
+                        }
+                        "ARTIST" => {
+                            artist.get_or_insert_with(|| value.to_owned());
+                        }
+                        "ALBUM" => {
+                            album.get_or_insert_with(|| value.to_owned());
+                        }
+                        "ALBUM_ARTIST" | "ALBUMARTIST" => {
+                            album_artist.get_or_insert_with(|| value.to_owned());
+                        }
+                        "GENRE" => {
+                            genre.get_or_insert_with(|| value.to_owned());
+                        }
+                        "DATE" | "YEAR" | "DATE_RELEASED" | "DATE_RECORDED" => {
+                            if year.is_none() {
+                                year = parse_year(value);
+                            }
+                        }
+                        "TRACKNUMBER" | "TRACK" => {
+                            if track_number.is_none() {
+                                track_number = parse_index(value);
+                            }
+                        }
+                        "DISC" | "DISCNUMBER" => {
+                            if disc_number.is_none() {
+                                disc_number = parse_index(value);
+                            }
+                        }
+                        "LYRICS" => {
+                            embedded_lyrics.get_or_insert_with(|| value.to_owned());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if options.read_cover {
+                let mut visuals = Vec::new();
+                for per_track in &revision.per_track {
+                    if per_track.track_id == audio_track_id {
+                        visuals.extend(per_track.metadata.visuals.iter());
+                    }
+                }
+                visuals.extend(revision.media.visuals.iter());
+                if let Some(visual) = visuals
+                    .iter()
+                    .find(|visual| visual.usage == Some(StandardVisualKey::FrontCover))
+                    .or_else(|| visuals.first())
+                {
+                    let mime = visual
+                        .media_type
+                        .as_deref()
+                        .filter(|mime| !mime.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| sniff_image_mime(&visual.data).to_owned());
+                    cover = Some(CoverArt {
+                        mime,
+                        data: visual.data.to_vec(),
+                    });
+                }
+            }
+        }
+    }
+
+    let (fallback_artist, fallback_title) = filename_fallback(path);
+    let title = title.unwrap_or(fallback_title);
+    let artist = artist.or(fallback_artist).unwrap_or_default();
+    let album = album.unwrap_or_default();
+    let lyrics = if options.read_lyrics {
+        match lyrics::load_sidecar_lyrics(path) {
+            Ok(Some(parsed)) if !parsed.is_empty() => {
+                TrackLyrics::from_parsed(parsed, LyricsSource::SidecarLrc)
+            }
+            _ => embedded_lyrics
+                .as_deref()
+                .map(lyrics::parse_lyrics_text)
+                .filter(|parsed| !parsed.is_empty())
+                .map(|parsed| TrackLyrics::from_parsed(parsed, LyricsSource::Embedded))
+                .unwrap_or_default(),
+        }
+    } else {
+        TrackLyrics::default()
+    };
+
+    let duration_ms = track_info.duration_ms.unwrap_or(0);
+    let sample_rate_hz = track_info.codec_params.sample_rate;
+    let bit_depth = track_info
+        .codec_params
+        .bits_per_sample
+        .map(|bits| bits.min(u32::from(u16::MAX)) as u16);
+    let channels = track_info
+        .codec_params
+        .channels
+        .as_ref()
+        .map(|channels| channels.count().min(usize::from(u16::MAX)) as u16);
+    let bitrate_kbps = (duration_ms > 0).then(|| {
+        file_size
+            .saturating_mul(8)
+            .checked_div(duration_ms)
+            .unwrap_or(0)
+            .min(u64::from(u32::MAX)) as u32
+    });
+    let normalized = normalized_path(path);
+    let id = stable_track_id(&normalized);
+
+    Ok(LibraryTrack {
+        id,
+        path: normalized,
+        title,
+        artist,
+        album,
+        album_artist,
+        track_number,
+        disc_number,
+        duration_ms,
+        source_start_ms: 0,
+        format: MediaFormat::Matroska,
         bit_depth,
         sample_rate_hz,
         bitrate_kbps,
@@ -1389,7 +1642,16 @@ mod tests {
     fn media_format_maps_extensions_case_insensitively() {
         assert_eq!(MediaFormat::from_extension("FLAC"), Some(MediaFormat::Flac));
         assert_eq!(MediaFormat::from_path(Path::new("a/b.M4A")), Some(MediaFormat::M4a));
-        assert_eq!(MediaFormat::from_extension("opus"), None);
+        assert_eq!(MediaFormat::from_extension("opus"), Some(MediaFormat::Opus));
+        assert_eq!(MediaFormat::from_extension("OPUS"), Some(MediaFormat::Opus));
+        assert_eq!(MediaFormat::from_extension("wv"), Some(MediaFormat::WavPack));
+        assert_eq!(MediaFormat::from_extension("mpc"), Some(MediaFormat::Musepack));
+        assert_eq!(MediaFormat::from_extension("mp+"), Some(MediaFormat::Musepack));
+        assert_eq!(MediaFormat::from_extension("mka"), Some(MediaFormat::Matroska));
+        assert_eq!(MediaFormat::from_extension("mkv"), Some(MediaFormat::Matroska));
+        assert_eq!(MediaFormat::from_path(Path::new("a/b.WebM")), Some(MediaFormat::Matroska));
+        assert_eq!(MediaFormat::from_extension("mp1"), Some(MediaFormat::Mp1));
+        assert_eq!(MediaFormat::from_extension("mp2"), Some(MediaFormat::Mp2));
         assert_eq!(MediaFormat::from_extension("ape"), Some(MediaFormat::Ape));
     }
 

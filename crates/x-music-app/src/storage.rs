@@ -147,7 +147,9 @@ fn legacy_online_cache_path(provider_id: &str, remote_id: &str) -> PathBuf {
 /// Return an existing cache file for this online track, preferring the stable
 /// path and falling back to a legacy cache entry when present.
 pub fn existing_online_cache_path(provider_id: &str, remote_id: &str) -> Option<PathBuf> {
-    for extension in ["mp3", "flac", "m4a", "aac", "ogg", "wav"] {
+    for extension in [
+        "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wv", "mpc", "mka", "mp1", "mp2",
+    ] {
         let stable = online_cache_path_with_extension(provider_id, remote_id, extension);
         if stable.is_file() {
             return Some(stable);

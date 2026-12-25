@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,19 +7,16 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use lofty::file::AudioFile;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CodecParameters, DecoderOptions};
+use symphonia::core::codecs::audio::AudioCodecParameters;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{
-    FormatOptions, FormatReader, SeekMode, SeekTo,
-};
-use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use symphonia::core::units::Time;
+use symphonia::core::formats::{FormatReader, SeekMode, SeekTo};
+use symphonia::core::units::{Time, TimeBase};
 
 use super::output::SharedOutput;
 use crate::error::{EngineError, Result};
+use crate::library::MediaFormat;
+use crate::media_probe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AudioInfo {
@@ -30,21 +27,52 @@ pub(crate) struct AudioInfo {
 
 /// Read duration and basic stream properties without decoding audio.
 pub(crate) fn probe_audio_info(path: &Path) -> Result<AudioInfo> {
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("ape"))
+    match MediaFormat::from_path(path) {
+        Some(MediaFormat::Ape) => {
+            let file = File::open(path)?;
+            let decoder = ape_decoder::ApeDecoder::new(BufReader::new(file)).map_err(|err| {
+                EngineError::Metadata(format!("failed to read '{}': {err}", path.display()))
+            })?;
+            let info = decoder.info();
+            return Ok(AudioInfo {
+                sample_rate: info.sample_rate,
+                channels: info.channels,
+                duration_ms: info.duration_ms,
+            });
+        }
+        Some(MediaFormat::WavPack) => {
+            if let Ok(info) = probe_with_lofty(path) {
+                return Ok(info);
+            }
+            return probe_wavpack_info(path);
+        }
+        _ => {}
+    }
+
+    if let Ok(info) = probe_with_lofty(path) {
+        return Ok(info);
+    }
+    if let Ok(format) = media_probe::open_symphonia_format(path)
+        && let Ok(track) = media_probe::inspect_symphonia_track(format.as_ref())
     {
-        let file = File::open(path)?;
-        let decoder = ape_decoder::ApeDecoder::new(BufReader::new(file))
-            .map_err(|err| EngineError::Metadata(format!("failed to read '{}': {err}", path.display())))?;
-        let info = decoder.info();
         return Ok(AudioInfo {
-            sample_rate: info.sample_rate,
-            channels: info.channels,
-            duration_ms: info.duration_ms,
+            sample_rate: track.codec_params.sample_rate.unwrap_or(0),
+            channels: track
+                .codec_params
+                .channels
+                .as_ref()
+                .map(|channels| channels.count().min(usize::from(u16::MAX)) as u16)
+                .unwrap_or(0),
+            duration_ms: track.duration_ms.unwrap_or(0),
         });
     }
+    Err(EngineError::Metadata(format!(
+        "failed to probe audio metadata: {}",
+        path.display()
+    )))
+}
+
+fn probe_with_lofty(path: &Path) -> Result<AudioInfo> {
     let tagged = lofty::probe::Probe::open(path)
         .map_err(|err| EngineError::Metadata(format!("failed to open '{}': {err}", path.display())))?
         .read()
@@ -54,6 +82,29 @@ pub(crate) fn probe_audio_info(path: &Path) -> Result<AudioInfo> {
         sample_rate: properties.sample_rate().unwrap_or(0),
         channels: u16::from(properties.channels().unwrap_or(0)),
         duration_ms: properties.duration().as_millis().min(u128::from(u64::MAX)) as u64,
+    })
+}
+
+fn probe_wavpack_info(path: &Path) -> Result<AudioInfo> {
+    let bytes = fs::read(path)?;
+    let index = oxideav_wavpack::StreamIndex::scan(&bytes)
+        .map_err(|err| EngineError::Metadata(format!("failed to probe WavPack: {err}")))?;
+    let sample_rate = oxideav_wavpack::stream_sample_rate(&bytes)
+        .map_err(|err| EngineError::Metadata(format!("failed to probe WavPack: {err}")))?
+        .unwrap_or(0);
+    let duration_ms = if sample_rate > 0 {
+        index
+            .frame_count()
+            .saturating_mul(1000)
+            .checked_div(u64::from(sample_rate))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    Ok(AudioInfo {
+        sample_rate,
+        channels: u16::try_from(index.channels()).unwrap_or(0),
+        duration_ms,
     })
 }
 
@@ -100,12 +151,8 @@ fn decode_into_shared(
     shared: &SharedOutput,
     stop: &AtomicBool,
 ) -> Result<()> {
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("ape"))
-    {
-        return decode_ape_into_shared(
+    match MediaFormat::from_path(path) {
+        Some(MediaFormat::Ape) => decode_ape_into_shared(
             path,
             start_ms,
             play_duration_ms,
@@ -114,55 +161,98 @@ fn decode_into_shared(
             max_buffered_frames,
             shared,
             stop,
-        );
+        ),
+        Some(MediaFormat::WavPack) => decode_wavpack_into_shared(
+            path,
+            start_ms,
+            play_duration_ms,
+            target_rate,
+            target_channels,
+            max_buffered_frames,
+            shared,
+            stop,
+        ),
+        Some(MediaFormat::Musepack) => decode_musepack_into_shared(
+            path,
+            start_ms,
+            play_duration_ms,
+            target_rate,
+            target_channels,
+            max_buffered_frames,
+            shared,
+            stop,
+        ),
+        _ => decode_symphonia_into_shared(
+            path,
+            start_ms,
+            play_duration_ms,
+            target_rate,
+            target_channels,
+            max_buffered_frames,
+            shared,
+            stop,
+        ),
     }
-    let file = File::open(path)
-        .map_err(|err| EngineError::Decode(format!("failed to open '{}': {err}", path.display())))?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
-    let mut hint = Hint::new();
-    if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
-        hint.with_extension(extension);
-    }
-    let format_options = FormatOptions {
-        enable_gapless: true,
-        ..Default::default()
-    };
-    let mut probed = symphonia::default::get_probe()
-        .format(&hint, stream, &format_options, &MetadataOptions::default())
-        .map_err(|err| EngineError::Decode(format!("failed to probe audio: {err}")))?;
-    let format = probe_format_mut(&mut probed.format);
+}
 
-    let (track_id, codec_params, source_rate, _source_channels) = {
-        let track = format
-            .default_track()
-            .ok_or_else(|| EngineError::Decode("no audio track found".into()))?;
-        let params = track.codec_params.clone();
-        let rate = params.sample_rate.unwrap_or(target_rate).max(1);
-        let channels = params.channels.map(|ch| ch.count()).unwrap_or(2).max(1);
-        (track.id, params, rate, channels)
-    };
+fn decode_symphonia_into_shared(
+    path: &Path,
+    start_ms: u64,
+    play_duration_ms: Option<u64>,
+    target_rate: u32,
+    target_channels: u16,
+    max_buffered_frames: usize,
+    shared: &SharedOutput,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let mut format = media_probe::open_symphonia_format(path)?;
+    let track_info = media_probe::inspect_symphonia_track(format.as_ref())?;
+    let track_id = track_info.track_id;
+    let track_time_base = track_info.time_base;
+    let track_delay = track_info.delay;
+    let codec_params = track_info.codec_params;
 
-    let frames_to_skip = seek_target_frames(format, start_ms, track_id, &codec_params, source_rate)?;
-
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&codec_params, &DecoderOptions::default())
+    let mut decoder = media_probe::symphonia_codecs()
+        .make_audio_decoder(&codec_params, &media_probe::decoder_options())
         .map_err(|err| EngineError::Decode(format!("failed to create decoder: {err}")))?;
+    let source_rate = decoder
+        .codec_params()
+        .sample_rate
+        .or(codec_params.sample_rate)
+        .unwrap_or(target_rate)
+        .max(1);
+    let effective_time_base =
+        track_time_base.or_else(|| TimeBase::try_from_recip(source_rate));
+    let mut frames_to_skip = seek_target_frames(
+        format.as_mut(),
+        start_ms,
+        track_id,
+        effective_time_base,
+        source_rate,
+    )?;
+    decoder.reset();
 
-    let target_channels_usize = target_channels as usize;
+    let opus_pre_skip_48k = if codec_params.codec == CODEC_ID_OPUS && track_delay.is_none() {
+        opus_pre_skip_48k(&codec_params)
+    } else {
+        0
+    };
+    let target_channels_usize = usize::from(target_channels.max(1));
     let max_samples = max_buffered_frames
         .max(1)
         .saturating_mul(target_channels_usize);
-    let mut resampler = LinearResampler::new(source_rate, target_rate);
-    let mut frames_to_skip = frames_to_skip;
+    let mut resampler: Option<LinearResampler> = None;
     let mut remaining_frames = play_duration_ms
         .map(|duration| duration.saturating_mul(u64::from(target_rate)) / 1000);
+    let mut first_packet = true;
 
     loop {
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
         let packet = match format.next_packet() {
-            Ok(packet) => packet,
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
             Err(SymphoniaError::IoError(err))
                 if err.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
@@ -175,33 +265,55 @@ fn decode_into_shared(
                 return Err(EngineError::Decode(format!("failed to read packet: {err}")));
             }
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
-        let decoded = match decoder.decode(&packet) {
-            Ok(decoded) => decoded,
-            Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
-            Err(err) => {
-                return Err(EngineError::Decode(format!("failed to decode audio: {err}")));
-            }
+        let (packet_rate, packet_channels, frames, mut samples) = {
+            let decoded = match decoder.decode(&packet) {
+                Ok(decoded) => decoded,
+                Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
+                Err(err) => {
+                    return Err(EngineError::Decode(format!("failed to decode audio: {err}")));
+                }
+            };
+            let frames = decoded.frames();
+            let packet_rate = decoded.spec().rate().max(1);
+            let packet_channels = decoded.spec().channels().count().max(1);
+            let mut samples = vec![0.0_f32; decoded.samples_interleaved()];
+            decoded.copy_to_slice_interleaved(&mut samples);
+            (packet_rate, packet_channels, frames, samples)
         };
-        let spec = *decoded.spec();
-        let packet_channels = spec.channels.count().max(1);
-        let mut sample_buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-        sample_buffer.copy_interleaved_ref(decoded);
-        let mapped = map_channels(
-            sample_buffer.samples(),
-            packet_channels,
-            target_channels_usize,
-        );
-        let frames = mapped.len() / target_channels_usize;
-        let skip = frames_to_skip.min(frames as u64) as usize;
-        frames_to_skip -= skip as u64;
-        let start_sample = skip * target_channels_usize;
-        if start_sample >= mapped.len() {
+        if frames == 0 {
+            first_packet = false;
             continue;
         }
-        let mut resampled = resampler.process(&mapped[start_sample..], target_channels_usize);
+        let trim_start_frames = if first_packet
+            && opus_pre_skip_48k > 0
+            && packet.trim_start.is_zero()
+        {
+            (opus_pre_skip_48k.saturating_mul(u64::from(packet_rate)) / 48_000) as usize
+        } else {
+            media_probe::frames_for_duration(effective_time_base, packet.trim_start, packet_rate)
+        };
+        let trim_end_frames =
+            media_probe::frames_for_duration(effective_time_base, packet.trim_end, packet_rate);
+        first_packet = false;
+
+        let start_frame = trim_start_frames.min(frames);
+        let end_frame = frames.saturating_sub(trim_end_frames).max(start_frame);
+        let trimmed = &samples[start_frame * packet_channels..end_frame * packet_channels];
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mapped = map_channels(trimmed, packet_channels, target_channels_usize);
+        let mapped_frames = mapped.len() / target_channels_usize;
+        let skip = frames_to_skip.min(mapped_frames as u64) as usize;
+        frames_to_skip -= skip as u64;
+        if skip >= mapped_frames {
+            continue;
+        }
+        let resampler = resampler.get_or_insert_with(|| LinearResampler::new(packet_rate, target_rate));
+        let mut resampled = resampler.process(&mapped[skip * target_channels_usize..], target_channels_usize);
         if let Some(limit) = remaining_frames.as_mut() {
             if *limit == 0 {
                 break;
@@ -212,6 +324,178 @@ fn decode_into_shared(
             *limit -= take as u64;
         }
         push_samples(&resampled, max_samples, shared, stop);
+        if remaining_frames == Some(0) {
+            break;
+        }
+        samples.clear();
+    }
+    Ok(())
+}
+
+fn decode_wavpack_into_shared(
+    path: &Path,
+    start_ms: u64,
+    play_duration_ms: Option<u64>,
+    target_rate: u32,
+    target_channels: u16,
+    max_buffered_frames: usize,
+    shared: &SharedOutput,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let bytes = fs::read(path).map_err(|err| {
+        EngineError::Decode(format!("failed to read '{}': {err}", path.display()))
+    })?;
+    let first = oxideav_wavpack::first_audio_block(&bytes)
+        .map_err(|err| EngineError::Decode(format!("failed to probe WavPack audio: {err}")))?
+        .ok_or_else(|| EngineError::Decode("WavPack stream has no audio blocks".into()))?;
+    if first.is_dsd() {
+        return Err(EngineError::Decode(
+            "WavPack DSD streams are not supported for PCM playback".into(),
+        ));
+    }
+    let is_float = first.is_float();
+    let bits_per_sample = u32::from(first.header().flags.bytes_per_sample()) * 8;
+    let source_rate = oxideav_wavpack::stream_sample_rate(&bytes)
+        .map_err(|err| EngineError::Decode(format!("failed to probe WavPack audio: {err}")))?
+        .filter(|rate| *rate > 0)
+        .ok_or_else(|| EngineError::Decode("WavPack stream has no sample rate".into()))?;
+    let correction_path = path.with_extension("wvc");
+    let correction = fs::read(&correction_path).ok();
+    let mut reader = match correction.as_deref() {
+        Some(correction) => oxideav_wavpack::StreamReader::new_with_correction(&bytes, correction),
+        None => oxideav_wavpack::StreamReader::new(&bytes),
+    }
+    .map_err(|err| EngineError::Decode(format!("failed to index WavPack audio: {err}")))?;
+    let source_channels = reader.channels().max(1);
+    let start_frame = start_ms.saturating_mul(u64::from(source_rate)) / 1000;
+    reader
+        .seek(start_frame)
+        .map_err(|err| EngineError::Decode(format!("failed to seek WavPack audio: {err}")))?;
+
+    let target_channels_usize = usize::from(target_channels.max(1));
+    let max_samples = max_buffered_frames
+        .max(1)
+        .saturating_mul(target_channels_usize);
+    let mut resampler = LinearResampler::new(source_rate, target_rate);
+    let mut remaining_frames = play_duration_ms
+        .map(|duration| duration.saturating_mul(u64::from(target_rate)) / 1000);
+    let scale = wavpack_sample_scale(bits_per_sample);
+
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let chunk = reader
+            .read_frames(8192)
+            .map_err(|err| EngineError::Decode(format!("failed to decode WavPack audio: {err}")))?;
+        if chunk.is_empty() {
+            break;
+        }
+        let samples: Vec<f32> = if is_float {
+            chunk
+                .iter()
+                .map(|bits| f32::from_bits(*bits as u32))
+                .collect()
+        } else {
+            chunk
+                .iter()
+                .map(|sample| (*sample as f32 / scale).clamp(-1.0, 1.0))
+                .collect()
+        };
+        let mapped = map_channels(&samples, source_channels, target_channels_usize);
+        let mut resampled = resampler.process(&mapped, target_channels_usize);
+        if let Some(limit) = remaining_frames.as_mut() {
+            if *limit == 0 {
+                break;
+            }
+            let frames_ready = resampled.len() / target_channels_usize;
+            let take = (*limit as usize).min(frames_ready);
+            resampled.truncate(take.saturating_mul(target_channels_usize));
+            *limit -= take as u64;
+        }
+        push_samples(&resampled, max_samples, shared, stop);
+        if remaining_frames == Some(0) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn wavpack_sample_scale(bits_per_sample: u32) -> f32 {
+    match bits_per_sample {
+        8 => 128.0,
+        16 => 32_768.0,
+        24 => 8_388_608.0,
+        32 => 2_147_483_648.0,
+        other => 2_f32.powi(other.saturating_sub(1).min(31) as i32),
+    }
+}
+
+fn decode_musepack_into_shared(
+    path: &Path,
+    start_ms: u64,
+    play_duration_ms: Option<u64>,
+    target_rate: u32,
+    target_channels: u16,
+    max_buffered_frames: usize,
+    shared: &SharedOutput,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let bytes = fs::read(path).map_err(|err| {
+        EngineError::Decode(format!("failed to read '{}': {err}", path.display()))
+    })?;
+    let decoded = oxideav_musepack::mpc_decode::decode_mpc_stream_tagged(&bytes)
+        .map_err(|err| EngineError::Decode(format!("failed to decode Musepack audio: {err}")))?;
+    let source_rate = decoded
+        .sample_rate_hz()
+        .filter(|rate| *rate > 0)
+        .ok_or_else(|| EngineError::Decode("Musepack stream has no sample rate".into()))?;
+    let source_channels = usize::from(decoded.channels()).max(1);
+    let pcm = decoded.pcm();
+    let total_frames = pcm.len() / source_channels;
+    let start_frame = (start_ms.saturating_mul(u64::from(source_rate)) / 1000)
+        .min(total_frames as u64) as usize;
+    let end_frame = play_duration_ms
+        .map(|duration| {
+            let frames = duration.saturating_mul(u64::from(source_rate)) / 1000;
+            start_frame
+                .saturating_add(frames as usize)
+                .min(total_frames)
+        })
+        .unwrap_or(total_frames);
+
+    let target_channels_usize = usize::from(target_channels.max(1));
+    let max_samples = max_buffered_frames
+        .max(1)
+        .saturating_mul(target_channels_usize);
+    let mut resampler = LinearResampler::new(source_rate, target_rate);
+    let mut remaining_frames = play_duration_ms
+        .map(|duration| duration.saturating_mul(u64::from(target_rate)) / 1000);
+    let mut cursor = start_frame;
+
+    while cursor < end_frame {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let frames = 8192.min(end_frame - cursor);
+        let slice = &pcm[cursor * source_channels..(cursor + frames) * source_channels];
+        let samples: Vec<f32> = slice
+            .iter()
+            .map(|sample| (*sample / 32_768.0) as f32)
+            .collect();
+        let mapped = map_channels(&samples, source_channels, target_channels_usize);
+        let mut resampled = resampler.process(&mapped, target_channels_usize);
+        if let Some(limit) = remaining_frames.as_mut() {
+            if *limit == 0 {
+                break;
+            }
+            let frames_ready = resampled.len() / target_channels_usize;
+            let take = (*limit as usize).min(frames_ready);
+            resampled.truncate(take.saturating_mul(target_channels_usize));
+            *limit -= take as u64;
+        }
+        push_samples(&resampled, max_samples, shared, stop);
+        cursor += frames;
         if remaining_frames == Some(0) {
             break;
         }
@@ -332,22 +616,31 @@ fn ape_pcm_bytes_to_f32(bytes: &[u8], bits_per_sample: u16) -> Result<Vec<f32>> 
     Ok(samples)
 }
 
-// `ProbeResult.format` is a boxed trait object; a helper keeps borrow scopes simple.
-fn probe_format_mut(format: &mut Box<dyn FormatReader>) -> &mut dyn FormatReader {
-    format.as_mut()
+fn opus_pre_skip_48k(params: &AudioCodecParameters) -> u64 {
+    let Some(extra_data) = params.extra_data.as_deref() else {
+        return 0;
+    };
+    if extra_data.len() < 12 || &extra_data[..8] != b"OpusHead" {
+        return 0;
+    }
+    u64::from(u16::from_le_bytes([extra_data[10], extra_data[11]]))
 }
 
 fn seek_target_frames(
     format: &mut dyn FormatReader,
     start_ms: u64,
     track_id: u32,
-    codec_params: &CodecParameters,
+    time_base: Option<TimeBase>,
     source_rate: u32,
 ) -> Result<u64> {
     if start_ms == 0 {
         return Ok(0);
     }
-    let requested = Time::new(start_ms / 1000, (start_ms % 1000) as f64 / 1000.0);
+    let requested = Time::try_new(
+        (start_ms / 1000).min(i64::MAX as u64) as i64,
+        ((start_ms % 1000) * 1_000_000) as u32,
+    )
+    .ok_or_else(|| EngineError::Decode("invalid seek position".into()))?;
     let seeked = format
         .seek(
             SeekMode::Accurate,
@@ -357,14 +650,13 @@ fn seek_target_frames(
             },
         )
         .map_err(|err| EngineError::Decode(format!("seek failed: {err}")))?;
-    let Some(time_base) = codec_params.time_base else {
+    let Some(time_base) = time_base else {
         return Ok(0);
     };
-    let actual = time_base.calc_time(seeked.actual_ts);
-    let actual_ms = actual
-        .seconds
-        .saturating_mul(1000)
-        .saturating_add((actual.frac * 1000.0).round() as u64);
+    let actual_ms = time_base
+        .calc_time(seeked.actual_ts)
+        .map(media_probe::time_to_ms)
+        .unwrap_or(0);
     Ok(start_ms
         .saturating_sub(actual_ms)
         .saturating_mul(u64::from(source_rate))
