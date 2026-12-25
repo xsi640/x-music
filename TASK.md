@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-25（Asia/Shanghai）
 >
-> 当前状态：**已完成可用性/去演示/图标修复，并新增 CUE+APE、主题静默切换、网络播放持久缓存、社区多源在线音源、最近播放点击不重排与设置按钮开关；本轮已完成并提交第一轮多格式音频支持（Opus、WavPack、Musepack、Matroska/MKA/MKV/WebM、MP1/MP2，提交 `fa19839`），代码已编译且既有 172 个测试通过，但新格式尚无真实音频/集成测试验收，处于“实现未验证”状态**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**172 个测试**：app 73、core 42、engine 47、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。最近代码提交 `fa19839 feat: add Opus, WavPack, Musepack and Matroska audio support`（前序 `f84442d feat: complete playback reliability and community sources`）；本轮仅本交接文档更新未提交。已修复扫描失败误删歌单、隐藏曲目索引错位、随机/循环队列脱节、重启队列索引错位、crossfade 回调锯齿、损坏 LRC 溢出、只读状态保护、退出落盘、Toast 遮挡、扫描取消按钮重复 a11y ID 启动崩溃等问题；引擎生成的 WAV 经真实输出流播放到结束的单测已通过；Windows 任务栏/标题栏与托盘已改用嵌入的 X-MUSIC 图标资源。**完整 GUI 点击/拖放/IME/视觉/听音/在线缓存重启/托盘菜单/媒体键人工验收仍未完成；社区 Provider 引擎探针已实测四平台搜索/取流/歌词/封面/下载；CUA 尝试激活当前窗口做应用内搜索失败（failed to activate captured window）。**
+> 当前状态：**已完成可用性/去演示/图标修复，并新增 CUE+APE、主题静默切换、网络播放持久缓存、社区多源在线音源、最近播放点击不重排与设置按钮开关；本轮已完成并提交第一轮多格式音频支持（Opus、WavPack、Musepack、Matroska/MKA/MKV/WebM、MP1/MP2，代码提交 `fa19839`），代码已编译且既有 172 个测试通过，但新格式尚无真实音频/集成测试验收，处于“实现未验证”状态**。`cargo check --workspace` 与 `cargo test --workspace` 全绿（**172 个测试**：app 73、core 42、engine 47、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。最近代码提交 `fa19839 feat: add Opus, WavPack, Musepack and Matroska audio support`（前序 `f84442d feat: complete playback reliability and community sources`）；本交接文档已同步提交推送，当前工作区干净。已修复扫描失败误删歌单、隐藏曲目索引错位、随机/循环队列脱节、重启队列索引错位、crossfade 回调锯齿、损坏 LRC 溢出、只读状态保护、退出落盘、Toast 遮挡、扫描取消按钮重复 a11y ID 启动崩溃等问题；引擎生成的 WAV 经真实输出流播放到结束的单测已通过；Windows 任务栏/标题栏与托盘已改用嵌入的 X-MUSIC 图标资源。**完整 GUI 点击/拖放/IME/视觉/听音/在线缓存重启/托盘菜单/媒体键人工验收仍未完成；社区 Provider 引擎探针已实测四平台搜索/取流/歌词/封面/下载；CUA 尝试激活当前窗口做应用内搜索失败（failed to activate captured window）。**
 
 ## 1. 当前任务目标
 
@@ -17,10 +17,11 @@
 
 ## 2. Git 快照与工作区
 
-核对时间：2026-12-25。分支 `main`，跟踪 `origin/main`，HEAD `fa19839`。
+核对时间：2026-12-25。分支 `main`，跟踪 `origin/main`，最新提交见下方（代码提交 `fa19839`，交接文档提交 `df248c1` 及后续文档更新）。
 
 ```text
 最近提交：
+  df248c1 docs: update handoff for multi-format audio support
   fa19839 feat: add Opus, WavPack, Musepack and Matroska audio support
   f84442d feat: complete playback reliability and community sources
   6601b5e feat: complete feature pass and add online provider
@@ -30,7 +31,7 @@
   b1ae44a feat: finish visual review cleanup and dense layouts
   ef62a7c feat: add persistence, accessibility and handoff docs
 
-工作区：历史可用性修复 + CUE/缓存/最近播放/设置开关已包含在 f84442d，多格式支持已提交于 fa19839；当前仅本交接文档更新（随后单独提交）
+工作区：干净；历史可用性修复 + CUE/缓存/最近播放/设置开关在 f84442d，多格式支持在 fa19839，本交接文档在 df248c1 及后续文档提交
 ```
 
 除非用户明确要求，不要 commit/push。提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
@@ -212,7 +213,7 @@
 - **本地库风险**：扫描失败保护已有核心单测，但真实离线盘/无权限目录/锁文件与原生文件夹选择尚未人工验证；大型扁平目录歌词侧车查找仍有 O(N²) 优化空间；封面缓存坏文件/删除/重建跨进程恢复未人工验证。
 - **音频/crossfade**：`plays_generated_wav_through_output_stream_to_completion` 在真实输出流上通过；Windows 实际设备切换/独占/无声卡/九格式播放/听感与 crossfade 仍未人工确认；输出流错误后重建路径已修复并有编译/静态覆盖，仍需实机确认。
 - **持久化/退出**：已新增 `Drop for XMusicApp` flush 和 ReadFailed/UnsupportedVersion 只读保护，并有 storage 单测；正常关窗跨进程恢复、异常退出 `.tmp`、只读 ACL、真实锁文件仍需人工验证。
-- **工作区风险**：多格式首轮代码已提交于 `fa19839`（随后交接文档单独提交）；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
+- **工作区风险**：多格式首轮代码已提交于 `fa19839`，交接文档已提交；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
 
 ## 8. 下一步（按优先级）
 
@@ -231,7 +232,7 @@
 ## 9. 继续工作时需要注意的上下文
 
 - **用户预期**：高审美标准、世界级现代桌面音乐播放器；拒绝模板感与“能编译就算完成”；四主题第一等公民，Editorial Mono 不得照搬暗色玻璃；默认 1120×720、最小 960×640，禁止缩放糊弄。
-- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，HEAD `fa19839`（交接文档随后单独提交）；历史可用性修复/社区源在 `f84442d`，多格式在 `fa19839`；见 `git status`。
+- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，最新提交见 `git log`；历史可用性修复/社区源在 `f84442d`，多格式在 `fa19839`，交接文档在 `df248c1` 及后续文档提交；见 `git status`。
 - **权威顺序**：用户最新指令 > 更深层目录 `AGENTS.md`（当前无）> 根 `AGENTS.md` > `TASK.md` 快照 > 历史文档/设计稿。
 - **常用数据路径**：`app.state.library.tracks`、`app.state.library.playlists`、`app.state.library.track(id)`、`app.state.library.local_sources`、`app.state.library.local_roots`、`app.state.library.settings.provider_preferences`；度量类型 `LayoutMetrics`，统一用 `app.metrics()`；不要写不存在的 `app.state.tracks`/`app.track(id)`。
 - **重点保护**：`main.rs` 透明标题栏与 `WindowControlArea`；`text_input.rs` UTF-16/IME/选区安全；`app.rs` 引擎/扫描线程/托盘/持久化/模态焦点/快捷键守卫；`player_dock.rs` seek/volume 焦点与 `volume_dragging`；`components/mod.rs` 的 `AccessibleControl` 与共享辅助签名；`system.rs` 的 Win32 清理顺序。
@@ -256,4 +257,4 @@
 
 ## 11. 本次复核记录
 
-复核时间 2026-12-25：分支 `main` / HEAD `fa19839`（前序 `f84442d` 包含可用性/去演示/图标/CUE/缓存/最近播放/设置开关/社区源修复；`fa19839` 包含 Opus/WavPack/Musepack/Matroska/MP1/MP2 多格式接入）；`cargo test --workspace --quiet` 通过 **172** 个测试（app 73、core 42、engine 47、i18n 10）；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；此前已验证 `cargo build -p x-music-app` 成功、真实 WAV 经输出流播放与真实 APE（`CDImage.ape` 3980）区间播放通过、`E:\music\alan` CUE 展开 14 首、`E:\music` 297 首、社区多源 Provider 临时探针搜索/取流/歌词/封面/下载通过、应用 AX 树 CUE 曲目与主题切换无 Toast、exe 图标可提取；CUA 激活窗口失败，完整 GUI/听音/在线缓存重启/托盘/媒体键未人工验收。**多格式首轮代码仅完成编译与旧单测回归，未新增新格式集成测试或真实音频验收，未重新执行 GUI 启动 smoke；未全仓格式化。**
+复核时间 2026-12-25：分支 `main` / 代码提交 `fa19839`（前序 `f84442d` 包含可用性/去演示/图标/CUE/缓存/最近播放/设置开关/社区源修复；`fa19839` 包含 Opus/WavPack/Musepack/Matroska/MP1/MP2 多格式接入；交接文档提交 `df248c1` 及后续文档更新）；`cargo test --workspace --quiet` 通过 **172** 个测试（app 73、core 42、engine 47、i18n 10）；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；此前已验证 `cargo build -p x-music-app` 成功、真实 WAV 经输出流播放与真实 APE（`CDImage.ape` 3980）区间播放通过、`E:\music\alan` CUE 展开 14 首、`E:\music` 297 首、社区多源 Provider 临时探针搜索/取流/歌词/封面/下载通过、应用 AX 树 CUE 曲目与主题切换无 Toast、exe 图标可提取；CUA 激活窗口失败，完整 GUI/听音/在线缓存重启/托盘/媒体键未人工验收。**多格式首轮代码仅完成编译与旧单测回归，未新增新格式集成测试或真实音频验收，未重新执行 GUI 启动 smoke；未全仓格式化。**
