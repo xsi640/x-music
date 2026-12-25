@@ -222,6 +222,8 @@ message_keys! {
     SearchOnlineDisabled => "search.online_disabled",
     SearchOnlineRetry => "search.online_retry",
     SearchOnlinePlay => "search.online_play",
+    DiscoverEmptyTitle => "discover.empty_title",
+    DiscoverEmptyBody => "discover.empty_body",
     PlaylistEditorialPick => "playlist.editorial_pick",
     PlaylistPinned => "playlist.pinned",
     PlaylistCuratedBy => "playlist.curated_by",
@@ -232,6 +234,7 @@ message_keys! {
     PlaylistMore => "playlist.more",
     PlaylistUpdatedToday => "playlist.updated_today",
     PlaylistUpdatedDays => "playlist.updated_days",
+    PlaylistUpdatedWeek => "playlist.updated_week",
     PlaylistUpdatedWeeks => "playlist.updated_weeks",
     PlaylistUpdatedPrefix => "playlist.updated_prefix",
     PlaylistDescriptionFallback => "playlist.description_fallback",
@@ -244,6 +247,7 @@ message_keys! {
     LibraryImportFolder => "library.import_folder",
     LibraryAllTracks => "library.all_tracks",
     LibraryLocalReady => "library.local_ready",
+    LibraryEmptyBadge => "library.empty_badge",
     LibraryFilterAll => "library.filter_all",
     LibraryFilterDownloaded => "library.filter_downloaded",
     LibraryFilterHiRes => "library.filter_hires",
@@ -356,9 +360,9 @@ message_keys! {
     ToastUnliked => "toast.unliked",
     ToastLanguageChanged => "toast.language_changed",
     ToastThemeChanged => "toast.theme_changed",
-    ToastDemoNotice => "toast.demo_notice",
     ToastStateReset => "toast.state_reset",
     ToastStateUnreadable => "toast.state_unreadable",
+    ToastStateUnsupported => "toast.state_unsupported",
     ToastAutosaveFailed => "toast.autosave_failed",
     ToastScanStarted => "toast.scan_started",
     ToastScanComplete => "toast.scan_complete",
@@ -367,6 +371,7 @@ message_keys! {
     ToastScanCancelled => "toast.scan_cancelled",
     ToastPlaybackError => "toast.playback_error",
     ToastPlaybackMissingFile => "toast.playback_missing_file",
+    ToastPlaybackNoSource => "toast.playback_no_source",
     ToastAudioUnavailable => "toast.audio_unavailable",
     ToastAudioReady => "toast.audio_ready",
     ToastProviderEnabled => "toast.provider_enabled",
@@ -388,7 +393,6 @@ message_keys! {
     CommonCurated => "common.curated",
     CommonOriginal => "common.original",
     CommonTranslation => "common.translation",
-    CommonDemoMode => "common.demo_mode",
     CommonViewAll => "common.view_all",
     CommonClose => "common.close",
     CommonEdit => "common.edit",
@@ -490,7 +494,7 @@ impl MessageKey {
             Self::DiscoverTrackInfo => ("歌曲信息", "Track info"),
             Self::DiscoverSimilar => ("相似歌曲", "Similar tracks"),
             Self::DiscoverImmersive => ("沉浸模式", "Immersive mode"),
-            Self::DiscoverLyricsSource => ("内嵌 LRC", "Embedded LRC"),
+            Self::DiscoverLyricsSource => ("歌词来源", "Lyrics source"),
             Self::DiscoverLyricsOffset => ("校准 {value}", "Offset {value}"),
             Self::DiscoverLyricsTranslation => ("翻译", "Translation"),
             Self::DiscoverTranslationOn => ("翻译开", "Translation on"),
@@ -542,6 +546,11 @@ impl MessageKey {
             ),
             Self::SearchOnlineRetry => ("重试", "Retry"),
             Self::SearchOnlinePlay => ("播放在线歌曲 {title}", "Play online track {title}"),
+            Self::DiscoverEmptyTitle => ("从你的音乐开始", "Start with your music"),
+            Self::DiscoverEmptyBody => (
+                "选择一个本地音乐文件夹开始播放，或直接在顶部搜索在线歌曲。",
+                "Choose a local music folder to start playing, or search online from the top bar.",
+            ),
             Self::PlaylistEditorialPick => ("编辑精选", "Editorial pick"),
             Self::PlaylistPinned => ("你的置顶歌单", "Your pinned playlist"),
             Self::PlaylistCuratedBy => ("{name} 策展", "Curated by {name}"),
@@ -552,6 +561,7 @@ impl MessageKey {
             Self::PlaylistMore => ("更多操作", "More actions"),
             Self::PlaylistUpdatedToday => ("今天更新", "Updated today"),
             Self::PlaylistUpdatedDays => ("{count} 天前更新", "Updated {count} days ago"),
+            Self::PlaylistUpdatedWeek => ("1 周前更新", "Updated 1 week ago"),
             Self::PlaylistUpdatedWeeks => ("{count} 周前更新", "Updated {count} weeks ago"),
             Self::PlaylistUpdatedPrefix => ("更新于 {value}", "Updated {value}"),
             Self::PlaylistDescriptionFallback => ("还没有描述。给这个歌单加一句话，让它更容易被记住。", "No description yet. Add a line that makes this playlist easy to remember."),
@@ -564,6 +574,7 @@ impl MessageKey {
             Self::LibraryImportFolder => ("导入文件夹", "Import folder"),
             Self::LibraryAllTracks => ("全部歌曲", "All tracks"),
             Self::LibraryLocalReady => ("本地曲库已就绪", "Local library ready"),
+            Self::LibraryEmptyBadge => ("空曲库", "Empty library"),
             Self::LibraryFilterAll => ("全部", "All"),
             Self::LibraryFilterDownloaded => ("已下载", "Downloaded"),
             Self::LibraryFilterHiRes => ("高解析", "Hi-res"),
@@ -691,9 +702,9 @@ impl MessageKey {
             Self::ToastUnliked => ("已取消收藏", "Removed from favorites"),
             Self::ToastLanguageChanged => ("界面语言已切换为简体中文", "Interface language changed to English"),
             Self::ToastThemeChanged => ("主题已切换为「{name}」", "Theme changed to “{name}”"),
-            Self::ToastDemoNotice => ("当前为演示曲库与本地模拟播放", "Demo library and simulated playback"),
-            Self::ToastStateReset => ("本地数据格式异常，已备份并恢复默认内容", "Local data was invalid; a backup was kept and defaults restored"),
-            Self::ToastStateUnreadable => ("无法读取本地数据，更改可能无法保存", "Couldn't read local data; changes may not be saved"),
+            Self::ToastStateReset => ("本地数据格式异常，已备份并以空库启动", "Local data was invalid; a backup was kept and the library started empty"),
+            Self::ToastStateUnreadable => ("无法读取本地数据，已以只读方式打开且不会覆盖原文件", "Couldn't read local data; opened read-only without overwriting it"),
+            Self::ToastStateUnsupported => ("本地数据版本较新，已以只读方式打开且未覆盖原文件", "Local data uses a newer version; opened read-only without overwriting it"),
             Self::ToastAutosaveFailed => ("自动保存失败，将稍后重试", "Autosave failed; retrying shortly"),
             Self::ToastScanStarted => ("正在扫描文件夹…", "Scanning folders…"),
             Self::ToastScanComplete => (
@@ -705,6 +716,7 @@ impl MessageKey {
             Self::ToastScanCancelled => ("已取消扫描，曲库保持不变", "Scan cancelled; library unchanged"),
             Self::ToastPlaybackError => ("无法播放：{message}", "Couldn't play: {message}"),
             Self::ToastPlaybackMissingFile => ("无法播放：文件已移动或删除", "Couldn't play: file moved or deleted"),
+            Self::ToastPlaybackNoSource => ("无法播放：未找到音频来源", "Couldn't play: no audio source"),
             Self::ToastAudioUnavailable => ("音频输出不可用，请检查音频设备后重试", "Audio output unavailable; check your audio device and retry"),
             Self::ToastAudioReady => ("音频输出已恢复", "Audio output restored"),
             Self::ToastProviderEnabled => ("已启用「{name}」", "Enabled “{name}”"),
@@ -729,7 +741,6 @@ impl MessageKey {
             Self::CommonCurated => ("策展", "Curated"),
             Self::CommonOriginal => ("原文", "Original"),
             Self::CommonTranslation => ("翻译", "Translation"),
-            Self::CommonDemoMode => ("演示数据", "Demo data"),
             Self::CommonViewAll => ("查看全部", "View all"),
             Self::CommonClose => ("关闭", "Close"),
             Self::CommonEdit => ("编辑", "Edit"),
@@ -947,10 +958,15 @@ pub fn format_relative_days(
             &[("count", &format_number(region, days as u64))],
         )
     } else {
+        let weeks = (days / 7) as u64;
         trf(
             locale,
-            MessageKey::PlaylistUpdatedWeeks,
-            &[("count", &format_number(region, (days / 7) as u64))],
+            if weeks == 1 {
+                MessageKey::PlaylistUpdatedWeek
+            } else {
+                MessageKey::PlaylistUpdatedWeeks
+            },
+            &[("count", &format_number(region, weeks))],
         )
     }
 }
@@ -1199,6 +1215,8 @@ mod tests {
     fn relative_days_follow_interface_locale_but_keep_content() {
         assert_eq!(format_relative_days(Locale::ZhHansCn, Region::ZhCn, 0), "今天更新");
         assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 3), "Updated 3 days ago");
+        assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 7), "Updated 1 week ago");
+        assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 13), "Updated 1 week ago");
         assert_eq!(format_relative_days(Locale::EnUs, Region::EnUs, 14), "Updated 2 weeks ago");
     }
 

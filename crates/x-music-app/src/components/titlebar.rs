@@ -27,10 +27,16 @@ pub fn render(
 
     let title_button = |id: &'static str,
                         icon_data: &'static [u8],
-                        label: String|
+                        label: String,
+                        enabled: bool|
      -> Stateful<Div> {
         let hover_bg = theme.panel_hover;
         let active_bg = theme.panel_active;
+        let icon_color = if enabled {
+            theme.text_muted
+        } else {
+            theme.text_faint
+        };
         div()
             .id(id)
             .flex()
@@ -39,11 +45,14 @@ pub fn render(
             .justify_center()
             .size(px(32.0))
             .rounded(px(theme.radius_sm))
-            .cursor_pointer()
             .aria_label(label)
-            .hover(move |style| style.bg(hover_bg))
-            .active(move |style| style.bg(active_bg))
-            .child(icons::icon(icon_data, 16.5, theme.text_muted))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg))
+                    .active(move |style| style.bg(active_bg))
+            })
+            .when(!enabled, |el| el.opacity(0.42))
+            .child(icons::icon(icon_data, 16.5, icon_color))
     };
 
     let brand = div()
@@ -99,6 +108,7 @@ pub fn render(
         "title-back",
         icons::CHEV_LEFT,
         tr(locale, MessageKey::TitleBack).to_string(),
+        can_back,
     );
     if can_back {
         back = back
@@ -111,13 +121,12 @@ pub fn render(
                 A11yState::None,
             )
             .a11y_activate(cx, |app, _, cx| app.back(cx));
-    } else {
-        back = back.opacity(0.34);
     }
     let mut forward = title_button(
         "title-forward",
         icons::CHEV_RIGHT,
         tr(locale, MessageKey::TitleForward).to_string(),
+        can_forward,
     );
     if can_forward {
         forward = forward
@@ -130,8 +139,6 @@ pub fn render(
                 A11yState::None,
             )
             .a11y_activate(cx, |app, _, cx| app.forward(cx));
-    } else {
-        forward = forward.opacity(0.34);
     }
 
     let nav = div()
@@ -244,45 +251,6 @@ pub fn render(
             )
         });
 
-    let locale_hover = theme.panel_hover;
-    let locale_active = theme.panel_active;
-    let locale_native = locale.native_name();
-    let locale_a11y_label = trf(
-        locale,
-        MessageKey::A11yCurrentLanguage,
-        &[("name", locale_native)],
-    );
-    let locale_button = div()
-        .id("title-locale")
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(32.0))
-        .px(px(if compact { 8.0 } else { 10.0 }))
-        .rounded(px(theme.radius_sm))
-        .cursor_pointer()
-        .hover(move |style| style.bg(locale_hover))
-        .active(move |style| style.bg(locale_active))
-        .a11y(
-            app,
-            cx,
-            FocusKey::named("title.locale"),
-            Role::Button,
-            locale_a11y_label,
-            A11yState::None,
-        )
-        .a11y_activate(cx, |app, _, cx| app.cycle_locale(cx))
-        .child(icons::icon(icons::TRANSLATE, 15.0, theme.text_muted))
-        .child(
-            div()
-                .text_size(px(11.5))
-                .font(theme.ui_font(500.0))
-                .text_color(theme.text_muted)
-                .whitespace_nowrap()
-                .child(locale_native),
-        );
-
     let settings_hover = theme.panel_hover;
     let settings_active_bg = theme.panel_active;
     let settings_button = div()
@@ -305,7 +273,7 @@ pub fn render(
             tr(locale, MessageKey::NavSettings),
             A11yState::Selected(settings_active),
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx))
+        .a11y_activate(cx, |app, _, cx| app.toggle_settings(cx))
         .child(icons::icon(
             icons::SETTINGS,
             16.0,
@@ -322,7 +290,6 @@ pub fn render(
         .items_center()
         .gap(px(4.0))
         .child(theme_button)
-        .child(locale_button)
         .child(settings_button);
 
     let window_button = |id: &'static str,

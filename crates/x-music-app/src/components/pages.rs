@@ -146,6 +146,9 @@ pub(crate) fn content_width(app: &XMusicApp) -> f32 {
 pub(crate) fn playlist_cover_ids(app: &XMusicApp, playlist: &Playlist) -> Vec<CoverId> {
     let mut covers = Vec::with_capacity(4);
     for track_id in &playlist.track_ids {
+        if !app.state.library.is_track_visible(*track_id) {
+            continue;
+        }
         if let Some(cover) = app.state.library.track(*track_id).map(|track| track.cover)
             && !covers.contains(&cover)
         {
@@ -165,6 +168,9 @@ pub(crate) fn playlist_cover_paths(
     let mut covers = Vec::with_capacity(4);
     let mut paths = Vec::with_capacity(4);
     for track_id in &playlist.track_ids {
+        if !app.state.library.is_track_visible(*track_id) {
+            continue;
+        }
         if let Some(track) = app.state.library.track(*track_id)
             && !covers.contains(&track.cover)
         {
@@ -1232,7 +1238,7 @@ pub(crate) fn track_table(
                     match &play_context {
                         TrackPlayContext::Standalone => app.play_track(track_id, cx),
                         TrackPlayContext::Playlist(playlist_id) => {
-                            app.play_playlist(playlist_id.clone(), index, cx)
+                            app.play_playlist_track(playlist_id.clone(), track_id, cx)
                         }
                     }
                 }
@@ -1635,16 +1641,16 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         )
     } else {
         pill_badge(
-            tr(locale, MessageKey::CommonDemoMode),
+            tr(locale, MessageKey::LibraryEmptyBadge),
             false,
             None,
             &theme,
         )
     };
     let primary_action = if scanning_local {
-        cancel_scan_button(app, cx, "library-scan-cancel")
+        None
     } else {
-        secondary_button(
+        Some(secondary_button(
             "library-import-folder",
             tr(locale, MessageKey::LibraryImportFolder),
             Some(icons::FOLDER),
@@ -1660,7 +1666,7 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         )
         .a11y_activate(cx, |app, window, cx| {
             app.choose_local_folder(window, cx)
-        })
+        }))
     };
     let rescan_action = if has_local_sources && !scanning_local {
         Some(rescan_button(app, cx, "library-rescan"))
@@ -1673,8 +1679,10 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .items_center()
         .gap(px(8.0))
         .flex_wrap()
-        .child(badge)
-        .child(primary_action);
+        .child(badge);
+    if let Some(action) = primary_action {
+        header_actions = header_actions.child(action);
+    }
     if let Some(action) = rescan_action {
         header_actions = header_actions.child(action);
     }
@@ -1752,7 +1760,7 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .child(header);
     for banner in [
         audio_unavailable_banner(app, cx),
-        scan_status_banner(app, cx, "library-scan-banner"),
+        scan_status_banner(app, cx, "library"),
         local_missing_banner(app, cx),
     ]
     .into_iter()
@@ -2249,15 +2257,13 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                         )
                     } else {
                         pill_badge(
-                            tr(locale, MessageKey::CommonDemoMode),
+                            tr(locale, MessageKey::LibraryEmptyBadge),
                             false,
                             None,
                             &theme,
                         )
                     });
-                if scanning_local {
-                    actions = actions.child(cancel_scan_button(app, cx, "local-scan-cancel"));
-                } else {
+                if !scanning_local {
                     actions = actions.child(
                         secondary_button(
                             "local-scan-folder",
@@ -2411,7 +2417,7 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                     )
                 } else {
                     pill_badge(
-                        tr(locale, MessageKey::CommonDemoMode),
+                        tr(locale, MessageKey::LibraryEmptyBadge),
                         false,
                         None,
                         &theme,

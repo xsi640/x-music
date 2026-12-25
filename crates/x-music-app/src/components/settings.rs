@@ -2021,7 +2021,7 @@ fn playback_card(
 fn data_card(app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -> Div {
     let brand = "X-MUSIC";
     let version = env!("CARGO_PKG_VERSION");
-    let demo_label = tr(locale, MessageKey::CommonDemoMode).to_owned();
+    let empty_label = tr(locale, MessageKey::LibraryEmptyBadge).to_owned();
     let synced_label = tr(locale, MessageKey::LocalSyncedBadge).to_owned();
     let audio_unavailable_label = tr(locale, MessageKey::AudioOutputUnavailable).to_owned();
     let has_local_sources = !app.state.library.local_sources.is_empty();
@@ -2035,7 +2035,7 @@ fn data_card(app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -
             if has_local_sources {
                 synced_label
             } else {
-                demo_label
+                empty_label
             },
             has_local_sources,
             None,

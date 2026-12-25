@@ -223,8 +223,8 @@ where
             let position = base_frames
                 .saturating_add(already_played)
                 .saturating_add(consumed);
-            if consumed < fade_frames && position < fade_frames {
-                let t = consumed as f32 / fade_frames as f32;
+            if position < fade_frames {
+                let t = position as f32 / fade_frames as f32;
                 gain *= t * t * (3.0 - 2.0 * t);
             }
             if duration_frames > 0 {
@@ -326,5 +326,26 @@ mod tests {
         fill_output(&mut data, 1, &shared);
         assert!(data[0] > 0.0 && data[0] < 1.0);
         assert!(data[1] < data[0]);
+    }
+
+    #[test]
+    fn fade_in_continues_across_audio_callbacks() {
+        let shared = SharedOutput::new(1.0);
+        shared.active.store(true, Ordering::Release);
+        shared.configure_timing(0, 100, 10);
+        shared.buffer.lock().unwrap().extend([1.0_f32; 4]);
+
+        let mut first = [0.0_f32; 2];
+        fill_output(&mut first, 1, &shared);
+        let mut second = [0.0_f32; 2];
+        fill_output(&mut second, 1, &shared);
+
+        assert!(first[0].abs() < 1e-6);
+        assert!(first[1] > first[0]);
+        assert!(
+            second[0] > first[1],
+            "fade-in must not reset at the next callback: {first:?} -> {second:?}"
+        );
+        assert!(second[1] > second[0]);
     }
 }

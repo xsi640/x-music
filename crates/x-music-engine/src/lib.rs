@@ -14,7 +14,7 @@ pub mod library;
 pub mod lyrics;
 pub mod playback;
 pub mod provider;
-pub mod provider_gd;
+pub mod provider_community;
 
 pub use error::{EngineError, Result};
 pub use library::{
@@ -27,6 +27,7 @@ pub use playback::{
 pub use provider::{
     CancellationToken, MusicProvider, ProviderCapabilities, ProviderError, ProviderErrorCode,
     ProviderId, ProviderRegistry, ProviderResult, ProviderSearchOutcome, ProviderSearchPage,
-    ProviderLyrics, ProviderSearchRequest, ProviderStream, ProviderTrack, download_url_to_file,
+    ProviderLyrics, ProviderSearchRequest, ProviderStream, ProviderTrack, ProviderTrackInfo,
+    download_url_to_file,
 };
-pub use provider_gd::GdStudioProvider;
+pub use provider_community::CommunityProvider;

@@ -258,11 +258,18 @@ pub fn render(
     let control_button = |id: &'static str,
                           data: &'static [u8],
                           active: bool,
-                          box_size: f32|
+                          box_size: f32,
+                          enabled: bool|
      -> Stateful<Div> {
         let hover_bg = theme.panel_hover;
         let active_bg = theme.panel_active;
-        let color = if active { theme.accent } else { theme.text_muted };
+        let color = if !enabled {
+            theme.text_faint
+        } else if active {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
         div()
             .id(id)
             .flex()
@@ -271,10 +278,13 @@ pub fn render(
             .justify_center()
             .size(px(box_size))
             .rounded(px(theme.radius_sm))
-            .when(active, |el| el.bg(theme.accent_soft))
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover_bg))
-            .active(move |style| style.bg(active_bg))
+            .when(active && enabled, |el| el.bg(theme.accent_soft))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |style| style.bg(hover_bg))
+                    .active(move |style| style.bg(active_bg))
+            })
+            .when(!enabled, |el| el.opacity(0.42))
             .child(icons::icon(data, 16.0, color))
     };
 
@@ -405,7 +415,7 @@ pub fn render(
         .min_w(px(0.0))
         .child(track_info);
 
-    let shuffle_button = control_button("dock-shuffle", icons::SHUFFLE, shuffle, 32.0)
+    let shuffle_button = control_button("dock-shuffle", icons::SHUFFLE, shuffle, 32.0, true)
         .tooltip(text_tooltip(tr(locale, MessageKey::PlayerShuffle), &theme))
         .a11y(
             app,
@@ -416,22 +426,23 @@ pub fn render(
             A11yState::Toggled(shuffle),
         )
         .a11y_activate(cx, |app, _, cx| app.toggle_shuffle(cx));
-    let previous_button = control_button("dock-previous", icons::PREV, false, 32.0)
-        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerPrevious), &theme))
-        .a11y(
+    let previous_button = control_button("dock-previous", icons::PREV, false, 32.0, has_track)
+        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerPrevious), &theme));
+    let previous_button = if has_track {
+        previous_button
+            .a11y(
             app,
             cx,
             FocusKey::named("player.previous"),
             Role::Button,
             tr(locale, MessageKey::PlayerPrevious),
             A11yState::None,
-        )
-        .a11y_activate(cx, |app, _, cx| {
-            if app.current_track().is_some() {
-                app.previous_track(cx);
-            }
-        });
-    let play_button = div()
+            )
+            .a11y_activate(cx, |app, _, cx| app.previous_track(cx))
+    } else {
+        previous_button
+    };
+    let play_base = div()
         .id("dock-play")
         .flex()
         .flex_none()
@@ -440,12 +451,25 @@ pub fn render(
         .size(px(38.0))
         .rounded_full()
         .bg(theme.accent_gradient())
-        .cursor_pointer()
         .opacity(if has_track { 1.0 } else { 0.45 })
-        .hover(move |style| style.opacity(if has_track { 0.9 } else { 0.45 }))
-        .active(move |style| style.opacity(if has_track { 0.8 } else { 0.45 }))
+        .when(has_track, |el| {
+            el.cursor_pointer()
+                .hover(move |style| style.opacity(0.9))
+                .active(move |style| style.opacity(0.8))
+        })
         .tooltip(text_tooltip(play_tooltip_label, &theme))
-        .a11y(
+        .child(icons::icon(
+            if is_playing {
+                icons::PAUSE
+            } else {
+                icons::PLAY
+            },
+            16.0,
+            theme.accent_ink,
+        ));
+    let play_button = if has_track {
+        play_base
+            .a11y(
             app,
             cx,
             FocusKey::named("player.play"),
@@ -459,36 +483,27 @@ pub fn render(
                 },
             ),
             A11yState::Toggled(is_playing),
-        )
-        .a11y_activate(cx, |app, _, cx| {
-            if app.current_track().is_some() {
-                app.toggle_playback(cx);
-            }
-        })
-        .child(icons::icon(
-            if is_playing {
-                icons::PAUSE
-            } else {
-                icons::PLAY
-            },
-            16.0,
-            theme.accent_ink,
-        ));
-    let next_button = control_button("dock-next", icons::NEXT, false, 32.0)
-        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerNext), &theme))
-        .a11y(
+            )
+            .a11y_activate(cx, |app, _, cx| app.toggle_playback(cx))
+    } else {
+        play_base
+    };
+    let next_button = control_button("dock-next", icons::NEXT, false, 32.0, has_track)
+        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerNext), &theme));
+    let next_button = if has_track {
+        next_button
+            .a11y(
             app,
             cx,
             FocusKey::named("player.next"),
             Role::Button,
             tr(locale, MessageKey::PlayerNext),
             A11yState::None,
-        )
-        .a11y_activate(cx, |app, _, cx| {
-            if app.current_track().is_some() {
-                app.next_track(cx);
-            }
-        });
+            )
+            .a11y_activate(cx, |app, _, cx| app.next_track(cx))
+    } else {
+        next_button
+    };
     let repeat_enabled = app.state.playback.repeat != x_music_core::RepeatMode::Off;
     let repeat_aria = tr(locale, app.repeat_label_key());
     let mut repeat_button = control_button(
@@ -496,6 +511,7 @@ pub fn render(
         icons::REPEAT,
         repeat_enabled,
         32.0,
+        true,
     )
     .tooltip(text_tooltip(repeat_aria, &theme))
     .a11y(
@@ -888,6 +904,7 @@ pub fn render(
             icons::MIC,
             lyrics_open,
             geometry.dock_button_size,
+            true,
         )
         .tooltip(text_tooltip(tr(locale, MessageKey::PlayerLyrics), &theme))
         .a11y(
@@ -909,6 +926,7 @@ pub fn render(
         icons::QUEUE,
         queue_open,
         geometry.dock_button_size,
+        true,
     )
     .tooltip(text_tooltip(tr(locale, MessageKey::PlayerQueue), &theme))
     .a11y(

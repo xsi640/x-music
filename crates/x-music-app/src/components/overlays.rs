@@ -1028,6 +1028,7 @@ fn toast_card(
     locale: Locale,
     cx: &mut Context<XMusicApp>,
     right: f32,
+    raised: bool,
 ) -> Stateful<Div> {
     let (icon, tone, tone_soft, tone_border) = match kind {
         ToastKind::Info => (
@@ -1066,11 +1067,14 @@ fn toast_card(
         );
     }
 
+    let bottom = PLAYER_DOCK_HEIGHT
+        + 14.0
+        + if raised { 112.0 } else { 0.0 };
     div()
         .id("xmusic-toast")
         .absolute()
         .right(px(right))
-        .bottom(px(PLAYER_DOCK_HEIGHT + 14.0))
+        .bottom(px(bottom))
         .occlude()
         .flex()
         .items_center()
@@ -1539,14 +1543,7 @@ pub fn render(
                         if app.is_track_active(track_id) {
                             app.toggle_playback(cx);
                         } else if let Some(playlist_id) = menu_playlist_id.clone() {
-                            let index = app.state.playlist(&playlist_id).and_then(|playlist| {
-                                playlist.track_ids.iter().position(|id| *id == track_id)
-                            });
-                            if let Some(index) = index {
-                                app.play_playlist(playlist_id, index, cx);
-                            } else {
-                                app.play_track(track_id, cx);
-                            }
+                            app.play_playlist_track(playlist_id, track_id, cx);
                         } else {
                             app.play_track(track_id, cx);
                         }
@@ -1643,6 +1640,7 @@ pub fn render(
             locale,
             cx,
             queue_offset,
+            show_selection,
         ));
     }
 

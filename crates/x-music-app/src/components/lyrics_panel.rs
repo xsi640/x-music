@@ -66,16 +66,13 @@ fn lyric_quality_spans(track: &Track, locale: Locale, region: Region) -> Vec<Str
             &[("depth", depth_label.as_str())],
         ));
     }
-    match track.sample_rate_khz {
-        Some(rate) => {
-            let rate_label = format_number(region, rate as u64);
-            spans.push(trf(
-                locale,
-                MessageKey::UnitKilohertz,
-                &[("value", rate_label.as_str())],
-            ));
-        }
-        None => spans.push(tr(locale, MessageKey::CommonDemoMode).to_owned()),
+    if let Some(rate) = track.sample_rate_khz {
+        let rate_label = format_number(region, rate as u64);
+        spans.push(trf(
+            locale,
+            MessageKey::UnitKilohertz,
+            &[("value", rate_label.as_str())],
+        ));
     }
     spans
 }
@@ -272,7 +269,7 @@ pub fn render(
         None => vec![div()
             .px(px(12.0))
             .py(px(16.0))
-            .child(empty_state(&theme, tr(locale, MessageKey::CommonDemoMode)))
+            .child(empty_state(&theme, tr(locale, MessageKey::LyricsEmptyTitle)))
             .into_any_element()],
         Some(track) if track.lyrics.is_empty() => vec![div()
             .px(px(12.0))
@@ -559,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn lyric_quality_spans_format_rate_by_region_and_fall_back_without_rate() {
+    fn lyric_quality_spans_format_rate_by_region_and_omit_missing_rate() {
         let mut track = Track::default();
         track.format = AudioFormat::Alac;
         track.bit_depth = Some(16);
@@ -578,10 +575,7 @@ mod tests {
         track.sample_rate_khz = None;
         assert_eq!(
             lyric_quality_spans(&track, Locale::EnUs, Region::EnUs),
-            vec![
-                "ALAC".to_owned(),
-                tr(Locale::EnUs, MessageKey::CommonDemoMode).to_owned(),
-            ]
+            vec!["ALAC".to_owned()]
         );
     }
 

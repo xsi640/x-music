@@ -106,7 +106,7 @@ pub fn parse_lyrics_text(text: &str) -> ParsedLyrics {
         }
 
         for ms in timestamps {
-            let shifted = (ms + offset_ms).max(0);
+            let shifted = ms.saturating_add(offset_ms).max(0);
             raw.push((shifted, order, lyric.clone()));
             order += 1;
         }
@@ -159,6 +159,7 @@ pub fn merge_translations(original: &mut [LyricLine], translation: &[LyricLine])
     if original.is_empty() || translation.is_empty() {
         return;
     }
+    let mut consumed = vec![false; translation.len()];
     let mut j = 0usize;
     for line in original.iter_mut() {
         if line.translation.is_some() {
@@ -170,12 +171,17 @@ pub fn merge_translations(original: &mut [LyricLine], translation: &[LyricLine])
         }
         // Try exact timestamp from slightly earlier position too.
         let start = j.saturating_sub(1);
-        for candidate in translation[start..]
+        for (index, candidate) in translation
             .iter()
+            .enumerate()
+            .skip(start)
             .take(3)
-            .filter(|candidate| (candidate.at_ms as i64 - target).abs() <= 120)
         {
-            if !candidate.original.trim().is_empty() {
+            if !consumed[index]
+                && (candidate.at_ms as i64 - target).abs() <= 120
+                && !candidate.original.trim().is_empty()
+            {
+                consumed[index] = true;
                 line.translation = Some(candidate.original.clone());
                 break;
             }
@@ -231,7 +237,12 @@ fn parse_timestamp_token(token: &str) -> Option<i64> {
         [minutes, seconds] => {
             let minutes = parse_u64(minutes)?;
             let (seconds_whole, frac_ms) = parse_seconds_fraction(seconds)?;
-            Some(((minutes * 60 + seconds_whole) * 1000 + frac_ms) as i64)
+            let total_seconds = minutes.checked_mul(60)?.checked_add(seconds_whole)?;
+            let total_ms = total_seconds
+                .checked_mul(1000)?
+                .checked_add(frac_ms)?;
+            let total_ms = i64::try_from(total_ms).ok()?;
+            Some(total_ms)
         }
         [minutes, seconds, hundredths] => {
             // Legacy `[mm:ss:xx]` form. Reject if the last component is too long.
@@ -241,7 +252,12 @@ fn parse_timestamp_token(token: &str) -> Option<i64> {
             let minutes = parse_u64(minutes)?;
             let seconds = parse_u64(seconds)?;
             let frac_ms = frac_to_ms(hundredths)?;
-            Some(((minutes * 60 + seconds) * 1000 + frac_ms) as i64)
+            let total_seconds = minutes.checked_mul(60)?.checked_add(seconds)?;
+            let total_ms = total_seconds
+                .checked_mul(1000)?
+                .checked_add(frac_ms)?;
+            let total_ms = i64::try_from(total_ms).ok()?;
+            Some(total_ms)
         }
         _ => None,
     }
@@ -478,6 +494,29 @@ mod tests {
         assert_eq!(original[0].translation.as_deref(), Some("一"));
         assert_eq!(original[1].translation.as_deref(), Some("二"));
         assert_eq!(original[2].translation.as_deref(), Some("十"));
+    }
+
+    #[test]
+    fn consumes_each_translation_line_at_most_once() {
+        let mut original = parse_lyrics_text("[00:01.00]One\n[00:01.10]Two\n").synced;
+        let translation = parse_lyrics_text("[00:01.00]一\n").synced;
+        merge_translations(&mut original, &translation);
+        assert_eq!(original[0].translation.as_deref(), Some("一"));
+        assert!(original[1].translation.is_none());
+    }
+
+    #[test]
+    fn extreme_timestamps_and_offsets_never_overflow() {
+        let huge = parse_lyrics_text(
+            "[offset:9223372036854775807]\n[100000000000:00]Huge\n[00:01.00]Line\n",
+        );
+        assert_eq!(huge.synced.len(), 1);
+        assert_eq!(huge.synced[0].at_ms, u32::MAX);
+
+        let negative = parse_lyrics_text(
+            "[offset:-9223372036854775808]\n[100000000000:00]Low\n",
+        );
+        assert_eq!(negative.synced[0].at_ms, 0);
     }
 
     #[test]

@@ -86,17 +86,24 @@ pub fn download_url_to_file(url: &str, dest: &Path) -> ProviderResult<PathBuf> {
     })?;
     drop(file);
     let mut last_error: Option<std::io::Error> = None;
-    for attempt in 0..4 {
-        if std::fs::rename(&temp_path, dest).is_ok() {
-            return Ok(dest.to_path_buf());
+    const MAX_REPLACE_ATTEMPTS: u8 = 12;
+    for attempt in 0..MAX_REPLACE_ATTEMPTS {
+        match std::fs::rename(&temp_path, dest) {
+            Ok(()) => return Ok(dest.to_path_buf()),
+            Err(error) => last_error = Some(error),
         }
         if dest.exists() {
-            let _ = std::fs::remove_file(dest);
-            continue;
+            // On Windows rename cannot replace an existing file. Remove the
+            // previous cache entry, but never spin without backoff: a lock on
+            // the old cache must leave both the old file and the complete
+            // temporary download intact until it clears.
+            match std::fs::remove_file(dest) {
+                Ok(()) => continue,
+                Err(error) => last_error = Some(error),
+            }
         }
-        last_error = std::fs::rename(&temp_path, dest).err();
-        if attempt < 3 {
-            std::thread::sleep(Duration::from_millis(80 * (attempt + 1)));
+        if attempt + 1 < MAX_REPLACE_ATTEMPTS {
+            std::thread::sleep(Duration::from_millis(80 * u64::from(attempt + 1)));
         }
     }
     let message = last_error
@@ -305,6 +312,30 @@ pub struct ProviderTrack {
     pub explicit: bool,
 }
 
+/// Metadata that accompanies a provider track while resolving a stream,
+/// lyrics, or cover art. Providers may use this for name-based fallback
+/// sources when the platform track id alone is not enough.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderTrackInfo {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: u64,
+    pub cover_url: Option<String>,
+}
+
+impl From<&ProviderTrack> for ProviderTrackInfo {
+    fn from(track: &ProviderTrack) -> Self {
+        Self {
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            album: track.album.clone(),
+            duration_ms: track.duration_ms,
+            cover_url: track.cover_url.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ProviderSearchRequest {
     pub query: String,
@@ -374,12 +405,38 @@ pub trait MusicProvider: Send + Sync {
         Err(ProviderError::not_supported("stream"))
     }
 
+    fn resolve_stream_with_info(
+        &self,
+        track_id: &str,
+        _info: &ProviderTrackInfo,
+        quality: Option<&str>,
+    ) -> ProviderResult<ProviderStream> {
+        self.resolve_stream(track_id, quality)
+    }
+
     fn fetch_lyrics(&self, _track_id: &str) -> ProviderResult<ProviderLyrics> {
         Err(ProviderError::not_supported("lyrics"))
     }
 
+    fn fetch_lyrics_with_info(
+        &self,
+        track_id: &str,
+        _info: &ProviderTrackInfo,
+    ) -> ProviderResult<ProviderLyrics> {
+        self.fetch_lyrics(track_id)
+    }
+
     fn fetch_cover(&self, _track_id: &str, _size: u32) -> ProviderResult<Vec<u8>> {
         Err(ProviderError::not_supported("cover"))
+    }
+
+    fn fetch_cover_with_info(
+        &self,
+        track_id: &str,
+        _info: &ProviderTrackInfo,
+        size: u32,
+    ) -> ProviderResult<Vec<u8>> {
+        self.fetch_cover(track_id, size)
     }
 }
 

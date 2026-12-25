@@ -9,8 +9,8 @@ use x_music_i18n::{MessageKey, format_number, format_track_count, tr, trf};
 use crate::{
     a11y::FocusKey,
     app::XMusicApp,
-    components::{A11yState, AccessibleControl},
-    covers, icons,
+    components::{A11yState, AccessibleControl, pages},
+    icons,
 };
 
 const NAV_FOCUS_KEYS: [&str; 6] = [
@@ -389,10 +389,11 @@ pub fn render(
                         .map(|path| path.to_path_buf()),
                 );
             }
-            let collage = covers::playlist_collage(
+            let collage = pages::themed_collage(
+                &theme,
                 &cover_ids,
                 &cover_paths,
-                if compact { 32.0 } else { 32.0 },
+                32.0,
                 7.0,
                 1.0,
             );
@@ -725,7 +726,7 @@ pub fn render(
                         settings_label,
                         A11yState::Selected(settings_active),
                     )
-                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx))
+                    .a11y_activate(cx, |app, _, cx| app.toggle_settings(cx))
                     .child(icons::icon(
                         icons::SETTINGS,
                         17.0,
@@ -865,7 +866,7 @@ pub fn render(
                         settings_label,
                         A11yState::Selected(settings_active),
                     )
-                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx))
+                    .a11y_activate(cx, |app, _, cx| app.toggle_settings(cx))
                     .child(icons::icon(
                         icons::SETTINGS,
                         16.0,

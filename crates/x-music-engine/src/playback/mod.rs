@@ -31,6 +31,7 @@ pub enum PlaybackState {
 pub struct PlayerSnapshot {
     pub state: PlaybackState,
     pub current_path: Option<PathBuf>,
+    pub range_start_ms: u64,
     pub queue: Vec<PathBuf>,
     pub current_index: Option<usize>,
     pub position_ms: u64,
@@ -53,6 +54,7 @@ impl PlayerSnapshot {
         Self {
             state: PlaybackState::Stopped,
             current_path: None,
+            range_start_ms: 0,
             queue: Vec::new(),
             current_index: None,
             position_ms: 0,
@@ -72,6 +74,11 @@ pub enum PlayerCommand {
         autoplay: bool,
     },
     PlayPath(PathBuf),
+    PlayPathRange {
+        path: PathBuf,
+        start_ms: u64,
+        duration_ms: Option<u64>,
+    },
     Enqueue(Vec<PathBuf>),
     Pause,
     Resume,
@@ -151,6 +158,19 @@ impl PlaybackEngine {
 
     pub fn play_path(&self, path: impl Into<PathBuf>) {
         self.send(PlayerCommand::PlayPath(path.into()));
+    }
+
+    pub fn play_path_range(
+        &self,
+        path: impl Into<PathBuf>,
+        start_ms: u64,
+        duration_ms: Option<u64>,
+    ) {
+        self.send(PlayerCommand::PlayPathRange {
+            path: path.into(),
+            start_ms,
+            duration_ms,
+        });
     }
 
     pub fn play_queue(&self, paths: Vec<PathBuf>, start_index: usize, autoplay: bool) {
@@ -267,6 +287,7 @@ struct PlaybackManager {
     crossfade_ms: u32,
     output: Option<OutputDevice>,
     worker: Option<WorkerHandle>,
+    clip_start_ms: u64,
     current_duration_ms: u64,
     base_ms: u64,
 }
@@ -283,6 +304,7 @@ impl PlaybackManager {
             crossfade_ms: 0,
             output: None,
             worker: None,
+            clip_start_ms: 0,
             current_duration_ms: 0,
             base_ms: 0,
         }
@@ -317,6 +339,11 @@ impl PlaybackManager {
                 autoplay,
             } => self.set_queue(paths, start_index, autoplay),
             PlayerCommand::PlayPath(path) => self.play_path(path),
+            PlayerCommand::PlayPathRange {
+                path,
+                start_ms,
+                duration_ms,
+            } => self.play_path_range(path, start_ms, duration_ms),
             PlayerCommand::Enqueue(paths) => self.enqueue(paths),
             PlayerCommand::Pause => self.pause(),
             PlayerCommand::Resume => self.resume(),
@@ -351,6 +378,13 @@ impl PlaybackManager {
         self.halt_transport();
         self.queue.set_items(paths, start_index);
         self.current_duration_ms = 0;
+        self.clip_start_ms = 0;
+        self.base_ms = 0;
+        if let Some(path) = self.queue.current_path().cloned()
+            && let Ok(info) = probe_audio_info(&path)
+        {
+            self.current_duration_ms = info.duration_ms;
+        }
         self.emit(PlayerEvent::QueueChanged {
             len: self.queue.items().len(),
         });
@@ -370,9 +404,18 @@ impl PlaybackManager {
     fn play_path(&mut self, path: PathBuf) {
         self.halt_transport();
         self.queue.set_items(vec![path], 0);
+        self.clip_start_ms = 0;
         self.current_duration_ms = 0;
         self.emit(PlayerEvent::QueueChanged { len: 1 });
         self.play_index(0, 0);
+    }
+
+    fn play_path_range(&mut self, path: PathBuf, start_ms: u64, duration_ms: Option<u64>) {
+        self.halt_transport();
+        self.queue.set_items(vec![path], 0);
+        self.current_duration_ms = 0;
+        self.emit(PlayerEvent::QueueChanged { len: 1 });
+        self.play_index_range(0, start_ms, start_ms, duration_ms);
     }
 
     fn enqueue(&mut self, paths: Vec<PathBuf>) {
@@ -390,6 +433,7 @@ impl PlaybackManager {
         let previous = self.state;
         self.halt_transport();
         self.queue.clear();
+        self.clip_start_ms = 0;
         self.current_duration_ms = 0;
         self.state = PlaybackState::Stopped;
         self.emit(PlayerEvent::QueueChanged { len: 0 });
@@ -423,7 +467,18 @@ impl PlaybackManager {
                     (!self.queue.items().is_empty()).then_some(0)
                 });
                 if let Some(index) = index {
-                    self.play_index(index, 0);
+                    let relative = self
+                        .base_ms
+                        .saturating_sub(self.clip_start_ms)
+                        .min(self.current_duration_ms);
+                    let duration =
+                        (self.current_duration_ms > 0).then_some(self.current_duration_ms);
+                    self.play_index_range(
+                        index,
+                        self.clip_start_ms.saturating_add(relative),
+                        self.clip_start_ms,
+                        duration,
+                    );
                 }
             }
         }
@@ -491,15 +546,18 @@ impl PlaybackManager {
 
     fn seek(&mut self, requested_ms: u64) {
         let max = self.current_duration_ms;
-        let target = if max > 0 {
+        let relative = if max > 0 {
             requested_ms.min(max)
         } else {
             requested_ms
         };
+        let target = self.clip_start_ms.saturating_add(relative);
         match self.state {
             PlaybackState::Stopped => {
                 self.base_ms = target;
-                self.emit(PlayerEvent::Seeked { position_ms: target });
+                self.emit(PlayerEvent::Seeked {
+                    position_ms: relative,
+                });
                 self.publish();
             }
             PlaybackState::Playing | PlaybackState::Paused => {
@@ -516,8 +574,12 @@ impl PlaybackManager {
                     self.publish();
                     return;
                 }
-                self.configure_fade(target, self.current_duration_ms);
-                if let Err(err) = self.spawn_worker(&path, target) {
+                self.configure_fade(relative, self.current_duration_ms);
+                if let Err(err) = self.spawn_worker(
+                    &path,
+                    target,
+                    Some(self.current_duration_ms.saturating_sub(relative)),
+                ) {
                     self.state = PlaybackState::Stopped;
                     self.emit_error(err.to_string());
                     self.emit(PlayerEvent::StateChanged(self.state));
@@ -527,7 +589,9 @@ impl PlaybackManager {
                 self.shared.paused.store(state == PlaybackState::Paused, Ordering::Release);
                 self.shared.active.store(true, Ordering::Release);
                 self.state = state;
-                self.emit(PlayerEvent::Seeked { position_ms: target });
+                self.emit(PlayerEvent::Seeked {
+                    position_ms: relative,
+                });
                 self.publish();
             }
         }
@@ -547,7 +611,10 @@ impl PlaybackManager {
 
     fn set_crossfade_ms(&mut self, milliseconds: u32) {
         self.crossfade_ms = milliseconds.min(10_000);
-        self.configure_fade(self.base_ms, self.current_duration_ms);
+        self.configure_fade(
+            self.base_ms.saturating_sub(self.clip_start_ms),
+            self.current_duration_ms,
+        );
     }
 
     fn configure_fade(&self, base_ms: u64, duration_ms: u64) {
@@ -563,6 +630,16 @@ impl PlaybackManager {
     }
 
     fn play_index(&mut self, index: usize, start_ms: u64) {
+        self.play_index_range(index, start_ms, 0, None);
+    }
+
+    fn play_index_range(
+        &mut self,
+        index: usize,
+        start_ms: u64,
+        clip_start_ms: u64,
+        play_duration_ms: Option<u64>,
+    ) {
         if index >= self.queue.items().len() {
             return;
         }
@@ -594,17 +671,23 @@ impl PlaybackManager {
             self.publish();
             return;
         }
-        let target = if info.duration_ms > 0 {
-            start_ms.min(info.duration_ms)
-        } else {
-            start_ms
-        };
-        self.current_duration_ms = info.duration_ms;
+        let clip_start = clip_start_ms.min(info.duration_ms);
+        let track_duration = play_duration_ms
+            .map(|duration| duration.min(info.duration_ms.saturating_sub(clip_start)))
+            .unwrap_or_else(|| info.duration_ms.saturating_sub(clip_start));
+        let target = start_ms.min(clip_start.saturating_add(track_duration));
+        self.clip_start_ms = clip_start;
+        self.current_duration_ms = track_duration;
         self.base_ms = target;
-        self.configure_fade(target, info.duration_ms);
+        let relative = target.saturating_sub(clip_start);
+        self.configure_fade(relative, track_duration);
         self.shared.paused.store(false, Ordering::Release);
         self.state = PlaybackState::Playing;
-        if let Err(err) = self.spawn_worker(&path, target) {
+        if let Err(err) = self.spawn_worker(
+            &path,
+            target,
+            Some(track_duration.saturating_sub(relative)),
+        ) {
             self.state = PlaybackState::Stopped;
             self.shared.active.store(false, Ordering::Release);
             self.emit_error(err.to_string());
@@ -618,7 +701,7 @@ impl PlaybackManager {
         self.emit(PlayerEvent::TrackChanged {
             path,
             index,
-            duration_ms: info.duration_ms,
+            duration_ms: track_duration,
         });
         if previous_state != PlaybackState::Playing {
             self.emit(PlayerEvent::StateChanged(PlaybackState::Playing));
@@ -632,6 +715,9 @@ impl PlaybackManager {
                 let previous = self.state;
                 self.emit_error(message);
                 self.halt_transport();
+                // A stream error usually means the device disappeared or the
+                // endpoint changed. Do not keep the dead cpal stream cached.
+                self.output = None;
                 self.state = PlaybackState::Stopped;
                 if previous != PlaybackState::Stopped {
                     self.emit(PlayerEvent::StateChanged(self.state));
@@ -670,11 +756,19 @@ impl PlaybackManager {
         }
         let device = build_output_stream(self.shared.clone())?;
         self.output = Some(device);
-        self.configure_fade(self.base_ms, self.current_duration_ms);
+        self.configure_fade(
+            self.base_ms.saturating_sub(self.clip_start_ms),
+            self.current_duration_ms,
+        );
         Ok(())
     }
 
-    fn spawn_worker(&mut self, path: &Path, start_ms: u64) -> Result<()> {
+    fn spawn_worker(
+        &mut self,
+        path: &Path,
+        start_ms: u64,
+        play_duration_ms: Option<u64>,
+    ) -> Result<()> {
         let info: OutputInfo = self
             .output
             .as_ref()
@@ -685,6 +779,7 @@ impl PlaybackManager {
         let join = decoder::spawn_decoder(
             path.to_path_buf(),
             start_ms,
+            play_duration_ms,
             info.sample_rate,
             info.channels,
             max_frames,
@@ -723,7 +818,10 @@ impl PlaybackManager {
         let rate = u64::from(device.info.sample_rate).max(1);
         let frames = self.shared.played_frames.load(Ordering::Relaxed);
         let elapsed = frames.saturating_mul(1000) / rate;
-        let position = self.base_ms.saturating_add(elapsed);
+        let position = self
+            .base_ms
+            .saturating_add(elapsed)
+            .saturating_sub(self.clip_start_ms);
         if self.current_duration_ms > 0 {
             position.min(self.current_duration_ms)
         } else {
@@ -744,6 +842,7 @@ impl PlaybackManager {
         let snapshot = PlayerSnapshot {
             state: self.state,
             current_path: self.queue.current_path().cloned(),
+            range_start_ms: self.clip_start_ms,
             queue: self.queue.items().to_vec(),
             current_index: self.queue.current_index(),
             position_ms: self.position_ms(),
@@ -912,5 +1011,64 @@ mod tests {
         assert!(saw_track, "playback never started");
         assert!(saw_position, "playback position never advanced");
         assert!(completed, "playback never completed");
+    }
+
+    #[test]
+    fn plays_clipped_range_with_cue_relative_timing() {
+        let dir = std::env::temp_dir().join(format!(
+            "x-music-engine-range-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("range.wav");
+        write_short_wav(&path, 0.6, 8_000, 1);
+
+        let mut engine = PlaybackEngine::new().unwrap();
+        engine.set_volume(0.0);
+        engine.play_path_range(path.clone(), 200, Some(150));
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        let mut saw_range_track = false;
+        let mut saw_position = false;
+        let mut completed = false;
+        let mut device_unavailable = false;
+        while std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(15));
+            for event in engine.drain_events() {
+                match event {
+                    PlayerEvent::TrackChanged { duration_ms, .. } => {
+                        assert_eq!(duration_ms, 150);
+                        saw_range_track = true;
+                    }
+                    PlayerEvent::TrackEnded { .. } => completed = true,
+                    PlayerEvent::Error { message, .. } if message.contains("audio output") => {
+                        device_unavailable = true;
+                    }
+                    PlayerEvent::Error { message, .. } => {
+                        panic!("unexpected playback error: {message}");
+                    }
+                    _ => {}
+                }
+            }
+            let snapshot = engine.snapshot();
+            if saw_range_track {
+                assert_eq!(snapshot.range_start_ms, 200);
+            }
+            if snapshot.position_ms > 0 {
+                assert!(snapshot.position_ms <= 150);
+                saw_position = true;
+            }
+            if device_unavailable || completed {
+                break;
+            }
+        }
+        engine.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+        if device_unavailable {
+            eprintln!("skipping range playback assertion: audio output unavailable");
+            return;
+        }
+        assert!(saw_range_track, "range playback never started");
+        assert!(saw_position, "range playback position never advanced");
+        assert!(completed, "range playback never completed");
     }
 }

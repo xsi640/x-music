@@ -17,8 +17,14 @@ rust-version = "1.100"
 serde = { version = "1.0", features = ["derive"] }
 sys-locale = "0.3"
 
+[patch.crates-io]
+ape-decoder = { path = "vendor/ape-decoder" }
+
 [profile.dev]
 debug = 1
+
+[profile.dev.package.ape-decoder]
+opt-level = 2
 
 [profile.release]
 lto = "thin"

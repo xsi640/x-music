@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,6 +25,7 @@ pub const LIBRARY_SCHEMA_VERSION: u32 = 1;
 pub enum MediaFormat {
     Flac,
     Mp3,
+    Ape,
     Wav,
     Ogg,
     Aac,
@@ -36,6 +39,7 @@ impl MediaFormat {
         match extension.trim_start_matches('.').to_ascii_lowercase().as_str() {
             "flac" => Some(Self::Flac),
             "mp3" => Some(Self::Mp3),
+            "ape" => Some(Self::Ape),
             "wav" | "wave" => Some(Self::Wav),
             "ogg" | "oga" => Some(Self::Ogg),
             "aac" => Some(Self::Aac),
@@ -56,6 +60,7 @@ impl MediaFormat {
         match self {
             Self::Flac => "flac",
             Self::Mp3 => "mp3",
+            Self::Ape => "ape",
             Self::Wav => "wav",
             Self::Ogg => "ogg",
             Self::Aac => "aac",
@@ -132,6 +137,9 @@ pub struct LibraryTrack {
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     pub duration_ms: u64,
+    /// Offset of this logical track inside `path` (CUE sheet splits).
+    #[serde(default)]
+    pub source_start_ms: u64,
     pub format: MediaFormat,
     pub bit_depth: Option<u16>,
     pub sample_rate_hz: Option<u32>,
@@ -432,6 +440,10 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
         .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as u64);
 
+    if format == MediaFormat::Ape {
+        return inspect_ape_file(path, options, file_size, file_modified_ms);
+    }
+
     let tagged = Probe::open(path)
         .and_then(|probe| probe.read())
         .map_err(|error| EngineError::Metadata(format!("{}: {error}", path.display())))?;
@@ -490,6 +502,7 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
         track_number,
         disc_number,
         duration_ms,
+        source_start_ms: 0,
         format,
         bit_depth,
         sample_rate_hz,
@@ -502,6 +515,331 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
         file_size,
         file_modified_ms,
     })
+}
+
+fn inspect_ape_file(
+    path: &Path,
+    options: &ScanOptions,
+    file_size: u64,
+    file_modified_ms: Option<u64>,
+) -> Result<LibraryTrack> {
+    let file = File::open(path)?;
+    let mut decoder = ape_decoder::ApeDecoder::new(BufReader::new(file))
+        .map_err(|error| EngineError::Metadata(format!("{}: {error}", path.display())))?;
+    let info = decoder.info().clone();
+    let tag = decoder.read_tag().ok().flatten();
+
+    let (fallback_artist, fallback_title) = filename_fallback(path);
+    let title = tag
+        .as_ref()
+        .and_then(|tag| tag.title())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(str::to_owned)
+        .unwrap_or(fallback_title);
+    let artist = tag
+        .as_ref()
+        .and_then(|tag| tag.artist())
+        .map(str::trim)
+        .filter(|artist| !artist.is_empty())
+        .map(str::to_owned)
+        .or(fallback_artist)
+        .unwrap_or_default();
+    let album = tag
+        .as_ref()
+        .and_then(|tag| tag.album())
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_owned();
+    let genre = tag
+        .as_ref()
+        .and_then(|tag| tag.genre())
+        .map(str::trim)
+        .filter(|genre| !genre.is_empty())
+        .map(str::to_owned);
+    let year = tag
+        .as_ref()
+        .and_then(|tag| tag.year())
+        .and_then(parse_year);
+    let track_number = tag
+        .as_ref()
+        .and_then(|tag| tag.track())
+        .and_then(parse_index);
+    let lyrics = if options.read_lyrics {
+        load_track_lyrics(path, &[])
+    } else {
+        TrackLyrics::default()
+    };
+    let normalized = normalized_path(path);
+    let id = stable_track_id(&normalized);
+
+    Ok(LibraryTrack {
+        id,
+        path: normalized,
+        title,
+        artist,
+        album,
+        album_artist: None,
+        track_number,
+        disc_number: None,
+        duration_ms: info.duration_ms,
+        source_start_ms: 0,
+        format: MediaFormat::Ape,
+        bit_depth: Some(info.bits_per_sample),
+        sample_rate_hz: Some(info.sample_rate),
+        bitrate_kbps: Some(info.average_bitrate_kbps),
+        channels: Some(info.channels),
+        year,
+        genre,
+        cover: None,
+        lyrics,
+        file_size,
+        file_modified_ms,
+    })
+}
+
+#[derive(Clone, Debug)]
+struct CueTrackSpec {
+    number: u32,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    start_ms: u64,
+    file: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct CueSheet {
+    title: Option<String>,
+    performer: Option<String>,
+    tracks: Vec<CueTrackSpec>,
+}
+
+/// Inspect an audio file and expand sibling CUE tracks when the file is a
+/// whole-disc image referenced by a `.cue` sheet.
+pub fn inspect_scanned_audio_file(path: &Path, options: &ScanOptions) -> Result<Vec<LibraryTrack>> {
+    let base = inspect_audio_file(path, options)?;
+    let cue_tracks = find_cue_tracks_for_audio(path);
+    if cue_tracks.is_empty() {
+        return Ok(vec![base]);
+    }
+
+    let mut expanded = Vec::with_capacity(cue_tracks.len());
+    for (index, cue) in cue_tracks.iter().enumerate() {
+        let start_ms = cue.start_ms.min(base.duration_ms);
+        let end_ms = cue_tracks
+            .get(index + 1)
+            .map(|next| next.start_ms)
+            .unwrap_or(base.duration_ms)
+            .min(base.duration_ms);
+        if end_ms <= start_ms {
+            continue;
+        }
+        let mut track = base.clone();
+        track.id = format!("{}:{start_ms}", base.id);
+        track.title = cue
+            .title
+            .clone()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| {
+                if base.title.trim().is_empty() {
+                    format!("Track {:02}", cue.number)
+                } else {
+                    format!("{} {:02}", base.title.trim(), cue.number)
+                }
+            });
+        track.artist = cue
+            .artist
+            .clone()
+            .or_else(|| {
+                (!base.artist.trim().is_empty()).then(|| base.artist.trim().to_owned())
+            })
+            .unwrap_or_default();
+        track.album = cue
+            .album
+            .clone()
+            .or_else(|| (!base.album.trim().is_empty()).then(|| base.album.trim().to_owned()))
+            .unwrap_or_default();
+        track.track_number = (cue.number > 0).then_some(cue.number);
+        track.duration_ms = end_ms - start_ms;
+        track.source_start_ms = start_ms;
+        track.lyrics = TrackLyrics::default();
+        expanded.push(track);
+    }
+
+    if expanded.is_empty() {
+        Ok(vec![base])
+    } else {
+        Ok(expanded)
+    }
+}
+
+fn find_cue_tracks_for_audio(path: &Path) -> Vec<CueTrackSpec> {
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    let Some(audio_name) = path.file_name().and_then(|name| name.to_str()) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut cue_paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|candidate| {
+            candidate
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("cue"))
+        })
+        .collect();
+    cue_paths.sort();
+
+    for cue_path in cue_paths {
+        let Ok(bytes) = fs::read(&cue_path) else {
+            continue;
+        };
+        let text = lyrics::decode_lyrics_bytes(&bytes);
+        let Some(sheet) = parse_cue_sheet(&text) else {
+            continue;
+        };
+        let mut tracks = Vec::new();
+        for mut track in sheet.tracks {
+            let matches_audio = track
+                .file
+                .as_deref()
+                .map(|file| {
+                    Path::new(file)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.eq_ignore_ascii_case(audio_name))
+                })
+                .unwrap_or(true);
+            if !matches_audio {
+                continue;
+            }
+            if track.artist.is_none() {
+                track.artist = sheet.performer.clone();
+            }
+            if track.album.is_none() {
+                track.album = sheet.title.clone();
+            }
+            tracks.push(track);
+        }
+        if !tracks.is_empty() {
+            tracks.sort_by_key(|track| track.start_ms);
+            return tracks;
+        }
+    }
+    Vec::new()
+}
+
+fn parse_cue_sheet(text: &str) -> Option<CueSheet> {
+    let mut title: Option<String> = None;
+    let mut performer: Option<String> = None;
+    let mut current_file: Option<String> = None;
+    let mut tracks: Vec<CueTrackSpec> = Vec::new();
+    let mut current_track: Option<CueTrackSpec> = None;
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.to_ascii_uppercase().starts_with("REM ") {
+            continue;
+        }
+        let mut parts = line.splitn(2, char::is_whitespace);
+        let Some(key) = parts.next() else {
+            continue;
+        };
+        let value = parts.next().unwrap_or("").trim();
+        match key.to_ascii_uppercase().as_str() {
+            "FILE" => {
+                current_file = parse_cue_quoted(value);
+            }
+            "TRACK" => {
+                if let Some(track) = current_track.take() {
+                    tracks.push(track);
+                }
+                let number = value
+                    .split_whitespace()
+                    .next()
+                    .and_then(|number| number.parse::<u32>().ok())
+                    .unwrap_or(0);
+                current_track = Some(CueTrackSpec {
+                    number,
+                    title: None,
+                    artist: None,
+                    album: None,
+                    start_ms: 0,
+                    file: current_file.clone(),
+                });
+            }
+            "TITLE" => {
+                let Some(value) = parse_cue_quoted(value) else {
+                    continue;
+                };
+                if let Some(track) = current_track.as_mut() {
+                    track.title = Some(value);
+                } else {
+                    title = Some(value);
+                }
+            }
+            "PERFORMER" => {
+                let Some(value) = parse_cue_quoted(value) else {
+                    continue;
+                };
+                if let Some(track) = current_track.as_mut() {
+                    track.artist = Some(value);
+                } else {
+                    performer = Some(value);
+                }
+            }
+            "INDEX" => {
+                let mut tokens = value.split_whitespace();
+                let index = tokens.next().unwrap_or("");
+                if index != "01" {
+                    continue;
+                }
+                if let Some(track) = current_track.as_mut()
+                    && let Some(ms) = tokens.next().and_then(parse_cue_timestamp)
+                {
+                    track.start_ms = ms;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(track) = current_track.take() {
+        tracks.push(track);
+    }
+    tracks.retain(|track| track.file.is_some() || track.start_ms > 0 || track.title.is_some());
+    (!tracks.is_empty()).then_some(CueSheet {
+        title,
+        performer,
+        tracks,
+    })
+}
+
+fn parse_cue_quoted(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let text = rest[..end].trim();
+        return (!text.is_empty()).then(|| text.to_owned());
+    }
+    let token = trimmed.split_whitespace().next()?.trim();
+    (!token.is_empty()).then(|| token.to_owned())
+}
+
+fn parse_cue_timestamp(value: &str) -> Option<u64> {
+    let mut parts = value.trim().split(':');
+    let minutes = parts.next()?.parse::<u64>().ok()?;
+    let seconds = parts.next()?.parse::<u64>().ok()?;
+    let frames = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    if seconds >= 60 || frames >= 75 || parts.next().is_some() {
+        return None;
+    }
+    Some((minutes * 60 + seconds) * 1000 + frames * 1000 / 75)
 }
 
 /// Scan multiple roots. Missing roots and unreadable files are reported as
@@ -587,10 +925,12 @@ fn scan_paths_with(
             }
             scanned_files += 1;
             emit_progress(scanned_files, skipped_files, false);
-            match inspect_audio_file(&normalized, options) {
-                Ok(track) => {
-                    if seen_ids.insert(track.id.clone()) {
-                        tracks.push(track);
+            match inspect_scanned_audio_file(&normalized, options) {
+                Ok(scanned_tracks) => {
+                    for track in scanned_tracks {
+                        if seen_ids.insert(track.id.clone()) {
+                            tracks.push(track);
+                        }
                     }
                 }
                 Err(error) => issues.push(ScanIssue {
@@ -646,10 +986,12 @@ fn scan_paths_with(
             }
             scanned_files += 1;
             emit_progress(scanned_files, skipped_files, false);
-            match inspect_audio_file(&normalized, options) {
-                Ok(track) => {
-                    if seen_ids.insert(track.id.clone()) {
-                        tracks.push(track);
+            match inspect_scanned_audio_file(&normalized, options) {
+                Ok(scanned_tracks) => {
+                    for track in scanned_tracks {
+                        if seen_ids.insert(track.id.clone()) {
+                            tracks.push(track);
+                        }
                     }
                 }
                 Err(error) => issues.push(ScanIssue {
@@ -1048,5 +1390,119 @@ mod tests {
         assert_eq!(MediaFormat::from_extension("FLAC"), Some(MediaFormat::Flac));
         assert_eq!(MediaFormat::from_path(Path::new("a/b.M4A")), Some(MediaFormat::M4a));
         assert_eq!(MediaFormat::from_extension("opus"), None);
+        assert_eq!(MediaFormat::from_extension("ape"), Some(MediaFormat::Ape));
+    }
+
+    #[test]
+    fn cue_sheet_expands_audio_image_into_individual_tracks() {
+        let dir = unique_temp_dir("cue-expand");
+        let image = dir.join("CDImage.wav");
+        write_test_wav(&image, 1.0, 8_000, 1);
+        fs::write(
+            dir.join("CDImage.cue"),
+            "PERFORMER \"Album Artist\"\r\n\
+             TITLE \"Album Title\"\r\n\
+             FILE \"CDImage.wav\" WAVE\r\n\
+               TRACK 01 AUDIO\r\n\
+                 TITLE \"First Song\"\r\n\
+                 PERFORMER \"Singer A\"\r\n\
+                 INDEX 01 00:00:00\r\n\
+               TRACK 02 AUDIO\r\n\
+                 TITLE \"Second Song\"\r\n\
+                 INDEX 01 00:00:37\r\n",
+        )
+        .unwrap();
+
+        let report = scan_roots(&[dir.clone()], &ScanOptions::default());
+        assert!(report.issues.is_empty(), "issues: {:?}", report.issues);
+        assert_eq!(report.tracks.len(), 2);
+        let first = report
+            .tracks
+            .iter()
+            .find(|track| track.title == "First Song")
+            .expect("first cue track");
+        let second = report
+            .tracks
+            .iter()
+            .find(|track| track.title == "Second Song")
+            .expect("second cue track");
+        assert_eq!(first.title, "First Song");
+        assert_eq!(first.artist, "Singer A");
+        assert_eq!(first.album, "Album Title");
+        assert_eq!(first.source_start_ms, 0);
+        assert!(first.duration_ms.abs_diff(493) <= 2);
+        assert_eq!(second.title, "Second Song");
+        assert_eq!(second.artist, "Album Artist");
+        assert_eq!(second.album, "Album Title");
+        assert_eq!(second.track_number, Some(2));
+        assert_eq!(second.source_start_ms, 493);
+        assert!(second.duration_ms.abs_diff(507) <= 2);
+        assert_eq!(first.path, second.path);
+        assert_ne!(first.id, second.id);
+
+        let rescan = scan_roots(&[dir.clone()], &ScanOptions::default());
+        assert_eq!(
+            rescan
+                .tracks
+                .iter()
+                .find(|track| track.title == "First Song")
+                .map(|track| track.id.as_str()),
+            Some(first.id.as_str())
+        );
+        assert_eq!(
+            rescan
+                .tracks
+                .iter()
+                .find(|track| track.title == "Second Song")
+                .map(|track| track.id.as_str()),
+            Some(second.id.as_str())
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cue_sheet_supports_gb18030_and_multiple_files() {
+        let dir = unique_temp_dir("cue-gb18030");
+        write_test_wav(&dir.join("Disc1.wav"), 0.5, 8_000, 1);
+        write_test_wav(&dir.join("Disc2.wav"), 0.5, 8_000, 1);
+        let cue = "PERFORMER \"歌手\"\r\n\
+                   FILE \"Disc1.wav\" WAVE\r\n\
+                     TRACK 01 AUDIO\r\n\
+                       TITLE \"第一首\"\r\n\
+                       INDEX 01 00:00:00\r\n\
+                   FILE \"Disc2.wav\" WAVE\r\n\
+                     TRACK 02 AUDIO\r\n\
+                       TITLE \"第二首\"\r\n\
+                       INDEX 01 00:00:00\r\n";
+        let (encoded, _, _) = encoding_rs::GB18030.encode(cue);
+        fs::write(dir.join("album.cue"), encoded.as_ref()).unwrap();
+
+        let report = scan_roots(&[dir.clone()], &ScanOptions::default());
+        assert!(report.issues.is_empty(), "issues: {:?}", report.issues);
+        assert_eq!(report.tracks.len(), 2);
+        let first = report
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("Disc1.wav"))
+            .expect("Disc1 track");
+        let second = report
+            .tracks
+            .iter()
+            .find(|track| track.path.ends_with("Disc2.wav"))
+            .expect("Disc2 track");
+        assert_eq!(first.title, "第一首");
+        assert_eq!(first.artist, "歌手");
+        assert_eq!(second.title, "第二首");
+        assert_eq!(second.artist, "歌手");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cue_timestamp_parses_frames_and_rejects_invalid_values() {
+        assert_eq!(parse_cue_timestamp("00:00:00"), Some(0));
+        assert_eq!(parse_cue_timestamp("01:02:37"), Some(62_493));
+        assert_eq!(parse_cue_timestamp("00:00:75"), None);
+        assert_eq!(parse_cue_timestamp("00:60:00"), None);
+        assert_eq!(parse_cue_timestamp("bad"), None);
     }
 }

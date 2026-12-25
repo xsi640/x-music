@@ -69,7 +69,7 @@ mod platform {
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HWND_MESSAGE,
+                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, HWND_MESSAGE,
                 IDI_APPLICATION, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
                 PostQuitMessage, RegisterClassExW, SetForegroundWindow, TPM_BOTTOMALIGN,
                 TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
@@ -175,6 +175,18 @@ mod platform {
 
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn load_app_icon() -> HICON {
+        unsafe {
+            let module = GetModuleHandleW(null());
+            let icon = LoadIconW(module, 1 as *const u16);
+            if icon.is_null() {
+                LoadIconW(null_mut(), IDI_APPLICATION)
+            } else {
+                icon
+            }
+        }
     }
 
     fn send_command(context: &TrayContext, command: SystemCommand) {
@@ -326,7 +338,7 @@ mod platform {
                 0
             }
             WM_DESTROY => {
-                let icon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
+                let icon = load_app_icon();
                 let data = notify_data(hwnd, icon, "");
                 unsafe {
                     Shell_NotifyIconW(NIM_DELETE, &data);
@@ -385,7 +397,7 @@ mod platform {
             }
             context.hwnd.store(hwnd as isize, Ordering::SeqCst);
 
-            let icon = LoadIconW(null_mut(), IDI_APPLICATION);
+            let icon = load_app_icon();
             RegisterHotKey(
                 hwnd,
                 HOTKEY_PLAY_PAUSE,

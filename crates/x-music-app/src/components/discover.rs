@@ -149,7 +149,7 @@ fn section_bar(
 /// listening shortcuts drawn from real library state.
 pub fn render(
     app: &mut XMusicApp,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<XMusicApp>,
 ) -> impl IntoElement {
     let theme = app.theme().clone();
@@ -625,6 +625,61 @@ pub fn render(
     .a11y_activate(cx, |app, window, cx| {
         app.open_create_playlist(window, cx);
     });
+    let onboarding: Option<Div> = if total_tracks == 0 {
+        let import_cta = pages::primary_button(
+            "discover-empty-import",
+            tr(locale, MessageKey::LocalScanFolder),
+            Some(icons::FOLDER),
+            &theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("discover.empty.import"),
+            Role::Button,
+            tr(locale, MessageKey::LocalScanFolder),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, window, cx| {
+            app.choose_local_folder(window, cx);
+        });
+        let search_cta = pages::secondary_button(
+            "discover-empty-search",
+            tr(locale, MessageKey::NavSearch),
+            Some(icons::SEARCH),
+            &theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("discover.empty.search"),
+            Role::Button,
+            tr(locale, MessageKey::NavSearch),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, window, cx| {
+            app.focus_search(window, cx);
+        });
+        let actions = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(import_cta)
+            .child(search_cta);
+        Some(
+            pages::empty_panel(
+                &theme,
+                icons::DISC,
+                Some(tr(locale, MessageKey::DiscoverEmptyTitle).to_owned()),
+                tr(locale, MessageKey::DiscoverEmptyBody).to_owned(),
+            )
+            .child(actions),
+        )
+    } else {
+        None
+    };
     let playlists_section = {
         let mut section = div()
             .flex()
@@ -766,16 +821,20 @@ pub fn render(
         .px(px(metrics.horizontal_padding))
         .pt(px(if dense { 18.0 } else { 24.0 }))
         .pb(px(if dense { 28.0 } else { 38.0 }));
+    if let Some(onboarding) = onboarding {
+        root = root.child(onboarding);
+    }
     if let Some(hero) = hero {
         root = root.child(hero);
     }
-    root = root.child(playlists_section);
+    if !playlists.is_empty() || total_tracks > 0 {
+        root = root.child(playlists_section);
+    }
     if let Some(section) = recent_section {
         root = root.child(section);
     }
     if let Some(section) = favorites_section {
         root = root.child(section);
     }
-    let _ = window;
     root
 }

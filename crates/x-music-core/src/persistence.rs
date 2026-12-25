@@ -8,6 +8,15 @@ use crate::{AppState, Library, PlaybackSession, Route, Settings, ThemeId, TrackI
 pub const PERSISTED_STATE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_CROSSFADE_MS: u16 = 3_000;
 
+const LEGACY_DEMO_PLAYLIST_IDS: [&str; 6] = [
+    "late-night",
+    "night-drive",
+    "2am-road",
+    "rain-study",
+    "neon-walk",
+    "deep-focus",
+];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistedState {
@@ -30,11 +39,41 @@ impl PersistedState {
     pub fn from_state(state: &AppState) -> Self {
         let mut state = state.clone();
         let track_ids: HashSet<TrackId> = state.library.tracks.iter().map(|track| track.id).collect();
+        let visible_track_ids: HashSet<TrackId> = state
+            .library
+            .tracks
+            .iter()
+            .filter(|track| state.library.is_track_visible(track.id))
+            .map(|track| track.id)
+            .collect();
         for playlist in &mut state.library.playlists {
             playlist.track_ids.retain(|id| track_ids.contains(id));
         }
         state.library.recent_ids.retain(|id| track_ids.contains(id));
-        state.playback.queue.retain(|id| track_ids.contains(id));
+        let original_index = state.playback.queue_index;
+        let original_queue = std::mem::take(&mut state.playback.queue);
+        let original_len = original_queue.len();
+        let mut retained_current = None;
+        for (index, id) in original_queue.into_iter().enumerate() {
+            if visible_track_ids.contains(&id) {
+                if index == original_index {
+                    retained_current = Some(state.playback.queue.len());
+                }
+                state.playback.queue.push(id);
+            }
+        }
+        if state.playback.queue.is_empty() {
+            state.playback.queue_index = 0;
+            state.playback.position_ms = 0;
+        } else if let Some(index) = retained_current {
+            state.playback.queue_index = index;
+        } else {
+            state.playback.queue_index = original_index.min(state.playback.queue.len() - 1);
+            state.playback.position_ms = 0;
+        }
+        if state.playback.queue.len() != original_len {
+            state.playback.shuffle_history.clear();
+        }
         Self {
             schema_version: Self::SCHEMA_VERSION,
             state,
@@ -192,17 +231,6 @@ fn sanitize_library(library: &mut Library) {
         track_ids.insert(track.id)
     });
 
-    let mut playlist_ids = HashSet::new();
-    library.playlists.retain_mut(|playlist| {
-        sanitize_playlist(playlist, &track_ids);
-        !playlist.id.0.is_empty() && playlist_ids.insert(playlist.id.clone())
-    });
-
-    let mut recent_ids = HashSet::new();
-    library
-        .recent_ids
-        .retain(|id| track_ids.contains(id) && recent_ids.insert(*id));
-
     library.local_roots.retain_mut(|root| {
         trim_in_place(root);
         !root.is_empty()
@@ -215,6 +243,14 @@ fn sanitize_library(library: &mut Library) {
     let mut source_ids = HashSet::new();
     library.local_sources.retain_mut(|source| {
         trim_in_place(&mut source.path);
+        trim_in_place(&mut source.provider_id);
+        trim_in_place(&mut source.remote_id);
+        if let Some(cover_path) = source.cover_path.as_mut() {
+            trim_in_place(cover_path);
+            if cover_path.is_empty() {
+                source.cover_path = None;
+            }
+        }
         track_ids.contains(&source.track_id)
             && !source.path.is_empty()
             && source_ids.insert(source.track_id)
@@ -224,6 +260,28 @@ fn sanitize_library(library: &mut Library) {
             track.local = true;
         }
     }
+
+    // Only tracks backed by a persisted local source can be local tracks.
+    // This also migrates away the former bundled demo rows, which were saved
+    // as `local: true` without any source entry.
+    library
+        .tracks
+        .retain(|track| !track.local || source_ids.contains(&track.id));
+    track_ids = library.tracks.iter().map(|track| track.id).collect();
+
+    library
+        .playlists
+        .retain(|playlist| !LEGACY_DEMO_PLAYLIST_IDS.contains(&playlist.id.0.as_str()));
+    let mut playlist_ids = HashSet::new();
+    library.playlists.retain_mut(|playlist| {
+        sanitize_playlist(playlist, &track_ids);
+        !playlist.id.0.is_empty() && playlist_ids.insert(playlist.id.clone())
+    });
+
+    let mut recent_ids = HashSet::new();
+    library
+        .recent_ids
+        .retain(|id| track_ids.contains(id) && recent_ids.insert(*id));
 }
 
 fn sanitize_track(track: &mut crate::Track) {
@@ -307,12 +365,13 @@ fn canonical_locale(value: &str) -> Option<&'static str> {
 
 fn sanitize_playback(playback: &mut PlaybackSession, library: &Library) {
     let original_queue = std::mem::take(&mut playback.queue);
+    let original_len = original_queue.len();
     let original_index = playback.queue_index;
     let mut filtered_queue = Vec::with_capacity(original_queue.len());
     let mut retained_current_index = None;
 
     for (index, id) in original_queue.into_iter().enumerate() {
-        if library.track(id).is_some() {
+        if library.track(id).is_some() && library.is_track_visible(id) {
             if index == original_index {
                 retained_current_index = Some(filtered_queue.len());
             }
@@ -321,11 +380,19 @@ fn sanitize_playback(playback: &mut PlaybackSession, library: &Library) {
     }
 
     playback.queue = filtered_queue;
+    if playback.queue.len() != original_len {
+        playback.shuffle_history.clear();
+    } else {
+        playback
+            .shuffle_history
+            .retain(|index| (*index as usize) < playback.queue.len());
+    }
     playback.is_playing = false;
 
     if playback.queue.is_empty() {
         playback.queue_index = 0;
         playback.position_ms = 0;
+        playback.context_playlist = None;
     } else if let Some(index) = retained_current_index {
         playback.queue_index = index;
         if let Some(track) = playback.current_id().and_then(|id| library.track(id)) {
@@ -388,11 +455,25 @@ mod tests {
         state
     }
 
+    fn state_with_playlist() -> AppState {
+        let mut state = state_with_tracks(vec![track(1, 1_000), track(2, 2_000), track(3, 3_000)]);
+        state.library.playlists = vec![playlist("mix-drive", vec![TrackId(2), TrackId(1)])];
+        state.library.recent_ids = vec![TrackId(2), TrackId(1)];
+        state.playback.set_queue(
+            vec![TrackId(1), TrackId(2)],
+            0,
+            Some(PlaylistId("mix-drive".to_owned())),
+        );
+        state.playback.is_playing = true;
+        state.playback.position_ms = 500;
+        state
+    }
+
     #[test]
-    fn demo_state_roundtrips_and_starts_paused() {
-        let state = AppState::demo();
+    fn state_roundtrips_and_starts_paused() {
+        let state = state_with_playlist();
         let persisted = PersistedState::from_state(&state);
-        let json = persisted.to_json().expect("demo state should serialize");
+        let json = persisted.to_json().expect("fixture state should serialize");
         assert!(json.contains("\"schema_version\":1"));
 
         let decoded = PersistedState::from_json(&json).expect("valid JSON should load");
@@ -644,6 +725,7 @@ mod tests {
             shuffle: true,
             repeat: RepeatMode::All,
             context_playlist: Some(PlaylistId("mix".to_owned())),
+            ..PlaybackSession::default()
         };
 
         let sanitized = sanitize_state(state);
@@ -677,6 +759,7 @@ mod tests {
             shuffle: true,
             repeat: RepeatMode::One,
             context_playlist: Some(PlaylistId("missing".to_owned())),
+            ..PlaybackSession::default()
         };
         let sanitized = sanitize_state(state.clone());
         assert_eq!(sanitized.playback.volume, 0.0);
@@ -734,6 +817,7 @@ mod tests {
             shuffle: true,
             repeat: RepeatMode::All,
             context_playlist: Some(PlaylistId("missing".to_owned())),
+            ..PlaybackSession::default()
         };
         let sanitized = sanitize_state(no_tracks_left);
         assert!(sanitized.playback.queue.is_empty());
@@ -761,6 +845,24 @@ mod tests {
         assert_eq!(sanitized.playback.queue_index, 0);
         assert_eq!(sanitized.playback.position_ms, 0);
         assert_eq!(sanitized.playback.volume, 0.3);
+    }
+
+    #[test]
+    fn snapshot_remaps_queue_index_when_invalid_entries_are_removed() {
+        let mut state = state_with_tracks(vec![track(1, 1_000), track(2, 2_000)]);
+        state.playback = PlaybackSession {
+            queue: vec![TrackId(99), TrackId(1), TrackId(2)],
+            queue_index: 1,
+            position_ms: 500,
+            ..PlaybackSession::default()
+        };
+        let persisted = PersistedState::from_state(&state);
+        assert_eq!(persisted.state.playback.queue, vec![TrackId(1), TrackId(2)]);
+        assert_eq!(persisted.state.playback.queue_index, 0);
+        let restored = persisted.restore().expect("restore snapshot");
+        assert_eq!(restored.playback.queue_index, 0);
+        assert_eq!(restored.playback.current_id(), Some(TrackId(1)));
+        assert_eq!(restored.playback.position_ms, 500);
     }
 
     #[test]
@@ -848,14 +950,20 @@ mod tests {
             LocalSource {
                 track_id: TrackId(1),
                 path: " C:/Music/a.flac ".to_owned(),
+                start_ms: 0,
+                ..LocalSource::default()
             },
             LocalSource {
                 track_id: TrackId(99),
                 path: "C:/Music/missing.flac".to_owned(),
+                start_ms: 0,
+                ..LocalSource::default()
             },
             LocalSource {
                 track_id: TrackId(2),
                 path: "   ".to_owned(),
+                start_ms: 0,
+                ..LocalSource::default()
             },
         ];
         let json = PersistedState::from_state(&state)
@@ -869,6 +977,8 @@ mod tests {
             LocalSource {
                 track_id: TrackId(1),
                 path: "C:/Music/a.flac".to_owned(),
+                start_ms: 0,
+                ..LocalSource::default()
             }
         );
         assert!(restored.library.track(TrackId(1)).unwrap().local);
@@ -876,10 +986,43 @@ mod tests {
     }
 
     #[test]
+    fn cached_online_sources_roundtrip_and_keep_metadata() {
+        let mut state = state_with_tracks(vec![track(7, 180_000)]);
+        state.library.local_sources = vec![LocalSource {
+            track_id: TrackId(7),
+            path: " C:/AppData/X-MUSIC/online/online-1234.mp3 ".to_owned(),
+            start_ms: 0,
+            cached: true,
+            provider_id: " gd-studio ".to_owned(),
+            remote_id: " remote-7 ".to_owned(),
+            cover_path: Some(" C:/AppData/X-MUSIC/covers/cover-1.jpg ".to_owned()),
+        }];
+        let json = PersistedState::from_state(&state)
+            .to_json()
+            .expect("cached track should serialize");
+        let restored = restore_state(&json).expect("cached track should restore");
+        let source = restored
+            .library
+            .cached_online_source("gd-studio", "remote-7")
+            .expect("cached source restored");
+        assert_eq!(source.track_id, TrackId(7));
+        assert_eq!(
+            source.path,
+            "C:/AppData/X-MUSIC/online/online-1234.mp3"
+        );
+        assert_eq!(
+            source.cover_path.as_deref(),
+            Some("C:/AppData/X-MUSIC/covers/cover-1.jpg")
+        );
+        assert!(restored.library.track(TrackId(7)).unwrap().local);
+        assert!(restored.library.is_track_visible(TrackId(7)));
+    }
+
+    #[test]
     fn navigation_history_is_cleared_and_selection_is_validated() {
-        let mut state = AppState::demo();
+        let mut state = state_with_playlist();
         state.navigate(Route::Library);
-        state.open_playlist(PlaylistId("night-drive".to_owned()));
+        state.open_playlist(PlaylistId("mix-drive".to_owned()));
         state.back();
         assert!(!state.history.is_empty());
         assert!(!state.forward_history.is_empty());
@@ -891,8 +1034,8 @@ mod tests {
         assert!(sanitized.history_selection.is_empty());
         assert!(sanitized.forward_selection.is_empty());
 
-        let mut state = AppState::demo();
-        state.open_playlist(PlaylistId("night-drive".to_owned()));
+        let mut state = state_with_playlist();
+        state.open_playlist(PlaylistId("mix-drive".to_owned()));
         let selected = state.selected_playlist.clone();
         let sanitized = sanitize_state(state);
         assert_eq!(sanitized.route, Route::Playlist);
@@ -909,11 +1052,32 @@ mod tests {
         assert_eq!(sanitized.route, Route::Playlist);
         assert_eq!(sanitized.selected_playlist, None);
 
-        let mut non_playlist_route = AppState::demo();
+        let mut non_playlist_route = state_with_playlist();
         non_playlist_route.route = Route::Library;
-        non_playlist_route.selected_playlist = Some(PlaylistId("night-drive".to_owned()));
+        non_playlist_route.selected_playlist = Some(PlaylistId("mix-drive".to_owned()));
         let sanitized = sanitize_state(non_playlist_route);
         assert_eq!(sanitized.route, Route::Library);
         assert_eq!(sanitized.selected_playlist, None);
+    }
+
+    #[test]
+    fn legacy_demo_rows_are_removed_on_restore() {
+        let mut state = state_with_playlist();
+        state.library.tracks.push(Track {
+            id: TrackId(9),
+            title: "Legacy demo".to_owned(),
+            local: true,
+            ..Track::default()
+        });
+        state.library.playlists.push(playlist("late-night", vec![TrackId(9)]));
+        state.playback.queue = vec![TrackId(9), TrackId(1)];
+        state.playback.queue_index = 0;
+
+        let restored = PersistedState::from_state(&state)
+            .restore()
+            .expect("restore state");
+        assert!(restored.library.track(TrackId(9)).is_none());
+        assert!(restored.library.playlists.iter().all(|item| item.id.0 != "late-night"));
+        assert!(!restored.playback.queue.contains(&TrackId(9)));
     }
 }

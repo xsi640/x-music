@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -29,6 +30,21 @@ pub(crate) struct AudioInfo {
 
 /// Read duration and basic stream properties without decoding audio.
 pub(crate) fn probe_audio_info(path: &Path) -> Result<AudioInfo> {
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ape"))
+    {
+        let file = File::open(path)?;
+        let decoder = ape_decoder::ApeDecoder::new(BufReader::new(file))
+            .map_err(|err| EngineError::Metadata(format!("failed to read '{}': {err}", path.display())))?;
+        let info = decoder.info();
+        return Ok(AudioInfo {
+            sample_rate: info.sample_rate,
+            channels: info.channels,
+            duration_ms: info.duration_ms,
+        });
+    }
     let tagged = lofty::probe::Probe::open(path)
         .map_err(|err| EngineError::Metadata(format!("failed to open '{}': {err}", path.display())))?
         .read()
@@ -44,6 +60,7 @@ pub(crate) fn probe_audio_info(path: &Path) -> Result<AudioInfo> {
 pub(crate) fn spawn_decoder(
     path: std::path::PathBuf,
     start_ms: u64,
+    play_duration_ms: Option<u64>,
     target_rate: u32,
     target_channels: u16,
     max_buffered_frames: usize,
@@ -56,6 +73,7 @@ pub(crate) fn spawn_decoder(
             let result = decode_into_shared(
                 &path,
                 start_ms,
+                play_duration_ms,
                 target_rate,
                 target_channels,
                 max_buffered_frames,
@@ -75,12 +93,29 @@ pub(crate) fn spawn_decoder(
 fn decode_into_shared(
     path: &Path,
     start_ms: u64,
+    play_duration_ms: Option<u64>,
     target_rate: u32,
     target_channels: u16,
     max_buffered_frames: usize,
     shared: &SharedOutput,
     stop: &AtomicBool,
 ) -> Result<()> {
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ape"))
+    {
+        return decode_ape_into_shared(
+            path,
+            start_ms,
+            play_duration_ms,
+            target_rate,
+            target_channels,
+            max_buffered_frames,
+            shared,
+            stop,
+        );
+    }
     let file = File::open(path)
         .map_err(|err| EngineError::Decode(format!("failed to open '{}': {err}", path.display())))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
@@ -119,6 +154,8 @@ fn decode_into_shared(
         .saturating_mul(target_channels_usize);
     let mut resampler = LinearResampler::new(source_rate, target_rate);
     let mut frames_to_skip = frames_to_skip;
+    let mut remaining_frames = play_duration_ms
+        .map(|duration| duration.saturating_mul(u64::from(target_rate)) / 1000);
 
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -164,10 +201,135 @@ fn decode_into_shared(
         if start_sample >= mapped.len() {
             continue;
         }
-        let resampled = resampler.process(&mapped[start_sample..], target_channels_usize);
+        let mut resampled = resampler.process(&mapped[start_sample..], target_channels_usize);
+        if let Some(limit) = remaining_frames.as_mut() {
+            if *limit == 0 {
+                break;
+            }
+            let frames_ready = resampled.len() / target_channels_usize;
+            let take = (*limit as usize).min(frames_ready);
+            resampled.truncate(take.saturating_mul(target_channels_usize));
+            *limit -= take as u64;
+        }
         push_samples(&resampled, max_samples, shared, stop);
+        if remaining_frames == Some(0) {
+            break;
+        }
     }
     Ok(())
+}
+
+fn decode_ape_into_shared(
+    path: &Path,
+    start_ms: u64,
+    play_duration_ms: Option<u64>,
+    target_rate: u32,
+    target_channels: u16,
+    max_buffered_frames: usize,
+    shared: &SharedOutput,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let file = File::open(path)
+        .map_err(|err| EngineError::Decode(format!("failed to open '{}': {err}", path.display())))?;
+    let mut decoder = ape_decoder::ApeDecoder::new(BufReader::new(file))
+        .map_err(|err| EngineError::Decode(format!("failed to probe APE audio: {err}")))?;
+    let info = decoder.info().clone();
+    let source_rate = info.sample_rate.max(1);
+    let source_channels = usize::from(info.channels.max(1));
+    let block_align = usize::from(info.block_align).max(1);
+    let start_sample = start_ms.saturating_mul(u64::from(source_rate)) / 1000;
+    let pos = decoder
+        .seek(start_sample)
+        .map_err(|err| EngineError::Decode(format!("failed to seek APE audio: {err}")))?;
+    let target_channels_usize = usize::from(target_channels.max(1));
+    let max_samples = max_buffered_frames
+        .max(1)
+        .saturating_mul(target_channels_usize);
+    let mut resampler = LinearResampler::new(source_rate, target_rate);
+    let mut remaining_frames = play_duration_ms
+        .map(|duration| duration.saturating_mul(u64::from(target_rate)) / 1000);
+
+    for frame_index in pos.frame_index..info.total_frames {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let frame = decoder
+            .decode_frame(frame_index)
+            .map_err(|err| EngineError::Decode(format!("failed to decode APE frame: {err}")))?;
+        let skip_samples = if frame_index == pos.frame_index {
+            pos.skip_samples as usize
+        } else {
+            0
+        };
+        let skip_bytes = skip_samples.saturating_mul(block_align);
+        if skip_bytes >= frame.len() {
+            continue;
+        }
+        let samples = ape_pcm_bytes_to_f32(
+            &frame[skip_bytes..],
+            info.bits_per_sample,
+        )?;
+        let mapped = map_channels(&samples, source_channels, target_channels_usize);
+        let mut resampled = resampler.process(&mapped, target_channels_usize);
+        if let Some(limit) = remaining_frames.as_mut() {
+            if *limit == 0 {
+                break;
+            }
+            let frames_ready = resampled.len() / target_channels_usize;
+            let take = (*limit as usize).min(frames_ready);
+            resampled.truncate(take.saturating_mul(target_channels_usize));
+            *limit -= take as u64;
+        }
+        push_samples(&resampled, max_samples, shared, stop);
+        if remaining_frames == Some(0) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn ape_pcm_bytes_to_f32(bytes: &[u8], bits_per_sample: u16) -> Result<Vec<f32>> {
+    let sample_bytes = usize::from(bits_per_sample.max(8) / 8);
+    if sample_bytes == 0 {
+        return Ok(Vec::new());
+    }
+    let mut samples = Vec::with_capacity(bytes.len() / sample_bytes);
+    match bits_per_sample {
+        8 => {
+            samples.extend(bytes.iter().map(|value| (f32::from(*value) - 128.0) / 128.0));
+        }
+        16 => {
+            for chunk in bytes.chunks_exact(2) {
+                let value = i16::from_le_bytes([chunk[0], chunk[1]]);
+                samples.push(f32::from(value) / 32_768.0);
+            }
+        }
+        24 => {
+            for chunk in bytes.chunks_exact(3) {
+                let raw = i32::from(chunk[0])
+                    | (i32::from(chunk[1]) << 8)
+                    | (i32::from(chunk[2]) << 16);
+                let value = if raw & 0x0080_0000 != 0 {
+                    raw | !0x00ff_ffff
+                } else {
+                    raw
+                };
+                samples.push(value as f32 / 8_388_608.0);
+            }
+        }
+        32 => {
+            for chunk in bytes.chunks_exact(4) {
+                let value = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                samples.push(value as f32 / 2_147_483_648.0);
+            }
+        }
+        other => {
+            return Err(EngineError::Decode(format!(
+                "unsupported APE bit depth: {other}"
+            )));
+        }
+    }
+    Ok(samples)
 }
 
 // `ProbeResult.format` is a boxed trait object; a helper keeps borrow scopes simple.
@@ -253,8 +415,33 @@ pub(crate) fn map_channels(input: &[f32], source_channels: usize, target_channel
                 output.push(sum / source_channels as f32);
             }
             2 => {
-                let left = frame[0];
-                let right = if source_channels > 1 { frame[1] } else { left };
+                let (left, right) = if source_channels == 1 {
+                    (frame[0], frame[0])
+                } else if source_channels == 2 {
+                    (frame[0], frame[1])
+                } else if source_channels == 3 {
+                    let center = frame[2] * std::f32::consts::FRAC_1_SQRT_2;
+                    ((frame[0] + center) * 0.707, (frame[1] + center) * 0.707)
+                } else if source_channels == 4 {
+                    (
+                        (frame[0] + frame[2]) * 0.707,
+                        (frame[1] + frame[3]) * 0.707,
+                    )
+                } else if source_channels == 5 {
+                    let center = frame[2] * 0.707;
+                    (
+                        (frame[0] + center + frame[3] * 0.707) * 0.6,
+                        (frame[1] + center + frame[4] * 0.707) * 0.6,
+                    )
+                } else {
+                    // Common 5.1 layout: L, R, C, LFE, SL, SR.
+                    let center = frame[2] * 0.707;
+                    let lfe = frame[3] * 0.5;
+                    (
+                        (frame[0] + center + lfe + frame[4] * 0.707) * 0.5,
+                        (frame[1] + center + lfe + frame[5] * 0.707) * 0.5,
+                    )
+                };
                 output.push(left);
                 output.push(right);
             }
@@ -360,10 +547,17 @@ mod tests {
     fn channel_mapping_handles_mono_stereo_and_extra_channels() {
         assert_eq!(map_channels(&[0.5, -0.5], 1, 2), vec![0.5, 0.5, -0.5, -0.5]);
         assert_eq!(map_channels(&[0.5, -0.5], 2, 1), vec![0.0]);
-        assert_eq!(
-            map_channels(&[0.5, 0.5, 0.5, 0.25, 0.25, 0.25], 3, 2),
-            vec![0.5, 0.5, 0.25, 0.25]
-        );
+        let stereo = map_channels(&[0.5, 0.5, 0.5, 0.25, 0.25, 0.25], 3, 2);
+        assert_eq!(stereo.len(), 4);
+        assert!((stereo[0] - 0.603_462_3).abs() < 1e-6);
+        assert!((stereo[1] - 0.603_462_3).abs() < 1e-6);
+        assert!((stereo[2] - 0.301_731_14).abs() < 1e-6);
+        assert!((stereo[3] - 0.301_731_14).abs() < 1e-6);
+
+        // A center-only 5.1 signal must still be audible after downmix instead
+        // of dropping channels 2..5.
+        let center_only = map_channels(&[0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 6, 2);
+        assert!(center_only[0] > 0.3 && center_only[1] > 0.3);
     }
 
     #[test]
@@ -419,6 +613,7 @@ mod tests {
         let handle = spawn_decoder(
             path.clone(),
             0,
+            None,
             48_000,
             2,
             48_000 * 4,
@@ -439,5 +634,29 @@ mod tests {
         assert!(samples.len() > 22_000 && samples.len() <= 24_100, "len={}", samples.len());
         assert!(samples.iter().any(|sample| sample.abs() > 0.01));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ape_pcm_conversion_handles_supported_bit_depths() {
+        let eight = ape_pcm_bytes_to_f32(&[0, 128, 255], 8).unwrap();
+        assert_eq!(eight.len(), 3);
+        assert!((eight[0] + 1.0).abs() < 1e-6);
+        assert!(eight[1].abs() < 1e-6);
+        assert!((eight[2] - 127.0 / 128.0).abs() < 1e-6);
+
+        let sixteen = ape_pcm_bytes_to_f32(&[0x00, 0x80, 0x00, 0x00, 0xff, 0x7f], 16).unwrap();
+        assert_eq!(sixteen[0], -1.0);
+        assert_eq!(sixteen[1], 0.0);
+        assert!((sixteen[2] - 32_767.0 / 32_768.0).abs() < 1e-6);
+
+        let twenty_four = ape_pcm_bytes_to_f32(&[0xff, 0xff, 0xff, 0x00, 0x00, 0x80], 24).unwrap();
+        assert_eq!(twenty_four[0], -1.0 / 8_388_608.0);
+        assert_eq!(twenty_four[1], -1.0);
+
+        let thirty_two = ape_pcm_bytes_to_f32(&[0, 0, 0, 0x80, 0xff, 0xff, 0xff, 0x7f], 32).unwrap();
+        assert_eq!(thirty_two[0], -1.0);
+        assert!((thirty_two[1] - (2_147_483_647.0 / 2_147_483_648.0)).abs() < 1e-6);
+
+        assert!(ape_pcm_bytes_to_f32(&[0; 2], 12).is_err());
     }
 }
