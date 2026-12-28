@@ -41,9 +41,6 @@ pub(crate) fn probe_audio_info(path: &Path) -> Result<AudioInfo> {
             });
         }
         Some(MediaFormat::WavPack) => {
-            if let Ok(info) = probe_with_lofty(path) {
-                return Ok(info);
-            }
             return probe_wavpack_info(path);
         }
         _ => {}
@@ -101,10 +98,43 @@ fn probe_wavpack_info(path: &Path) -> Result<AudioInfo> {
     } else {
         0
     };
+    let channels = u16::try_from(index.channels()).unwrap_or(0);
+    let channels = if channels > 0 {
+        channels
+    } else {
+        oxideav_wavpack::stream_channel_geometry(&bytes)
+            .ok()
+            .flatten()
+            .map(|geometry| geometry.channels)
+            .or_else(|| {
+                oxideav_wavpack::stream_channel_info(&bytes)
+                    .ok()
+                    .flatten()
+                    .map(|info| u16::from(info.count))
+            })
+            .unwrap_or(0)
+    };
     Ok(AudioInfo {
         sample_rate,
-        channels: u16::try_from(index.channels()).unwrap_or(0),
+        channels,
         duration_ms,
+    })
+}
+
+/// Read stream properties from Symphonia without modifying the file, for
+/// containers whose tags do not carry complete audio parameters.
+pub(crate) fn probe_symphonia_info(path: &Path) -> Result<AudioInfo> {
+    let format = media_probe::open_symphonia_format(path)?;
+    let track = media_probe::inspect_symphonia_track(format.as_ref())?;
+    Ok(AudioInfo {
+        sample_rate: track.codec_params.sample_rate.unwrap_or(0),
+        channels: track
+            .codec_params
+            .channels
+            .as_ref()
+            .map(|channels| channels.count().min(usize::from(u16::MAX)) as u16)
+            .unwrap_or(0),
+        duration_ms: track.duration_ms.unwrap_or(0),
     })
 }
 

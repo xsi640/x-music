@@ -415,17 +415,6 @@ pub fn render(
         .min_w(px(0.0))
         .child(track_info);
 
-    let shuffle_button = control_button("dock-shuffle", icons::SHUFFLE, shuffle, 32.0, true)
-        .tooltip(text_tooltip(tr(locale, MessageKey::PlayerShuffle), &theme))
-        .a11y(
-            app,
-            cx,
-            FocusKey::named("player.shuffle"),
-            Role::Button,
-            tr(locale, MessageKey::PlayerShuffle),
-            A11yState::Toggled(shuffle),
-        )
-        .a11y_activate(cx, |app, _, cx| app.toggle_shuffle(cx));
     let previous_button = control_button("dock-previous", icons::PREV, false, 32.0, has_track)
         .tooltip(text_tooltip(tr(locale, MessageKey::PlayerPrevious), &theme));
     let previous_button = if has_track {
@@ -504,11 +493,12 @@ pub fn render(
     } else {
         next_button
     };
-    let repeat_enabled = app.state.playback.repeat != x_music_core::RepeatMode::Off;
+    let repeat_enabled =
+        app.state.playback.repeat != x_music_core::RepeatMode::Off || shuffle;
     let repeat_aria = tr(locale, app.repeat_label_key());
     let mut repeat_button = control_button(
         "dock-repeat",
-        icons::REPEAT,
+        if shuffle { icons::SHUFFLE } else { icons::REPEAT },
         repeat_enabled,
         32.0,
         true,
@@ -542,7 +532,6 @@ pub fn render(
         .items_center()
         .justify_center()
         .gap(px(8.0))
-        .child(shuffle_button)
         .child(previous_button)
         .child(play_button)
         .child(next_button)

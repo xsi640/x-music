@@ -3,6 +3,7 @@ mod a11y;
 mod components;
 mod covers;
 mod icons;
+mod operations;
 mod responsive;
 mod storage;
 mod system;

@@ -15,7 +15,7 @@ use crate::{
     app::{LibraryFilter, XMusicApp},
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, discover, playlist_page,
-        search_page, settings, text_tooltip,
+        row_play_requested, search_page, settings, text_tooltip,
     },
     covers, icons,
     theme::Theme,
@@ -1122,6 +1122,7 @@ pub(crate) fn track_table(
         let like_id = format!("{row_id}-like");
         let add_id = format!("{row_id}-add");
         let play_key = FocusKey::scoped("page-track-play", format!("{list_id}:{}", track.id.0));
+        let play_focus_key = play_key.clone();
         let like_key = FocusKey::scoped("page-track-like", format!("{list_id}:{}", track.id.0));
         let add_key = FocusKey::scoped("page-track-add", format!("{list_id}:{}", track.id.0));
         let play_label = trf(
@@ -1223,7 +1224,11 @@ pub(crate) fn track_table(
                 el.tooltip(text_tooltip(missing_tooltip.clone(), &theme))
             })
             .a11y(app, cx, play_key, Role::Button, play_label, A11yState::None)
-            .a11y_activate_with_modifiers(cx, move |app, _, cx, modifiers| {
+            .a11y_activate_row(cx, move |app, window, cx, modifiers, click_count| {
+                if click_count == Some(1) {
+                    let handle = app.focus_handle(play_focus_key.clone(), cx);
+                    window.focus(&handle, cx);
+                }
                 if modifiers.shift {
                     app.select_track_range(&ordered_for_play, track_id, cx);
                     return;
@@ -1232,8 +1237,13 @@ pub(crate) fn track_table(
                     app.toggle_track_selection(track_id, cx);
                     return;
                 }
+                if !row_play_requested(click_count) {
+                    return;
+                }
                 if app.is_track_active(track_id) {
-                    app.toggle_playback(cx);
+                    if click_count.is_none() || !app.is_playing() {
+                        app.toggle_playback(cx);
+                    }
                 } else {
                     match &play_context {
                         TrackPlayContext::Standalone => app.play_track(track_id, cx),
@@ -1854,7 +1864,7 @@ fn render_collection(
     let metrics = app.metrics();
     let content_w = content_width(app);
     let tracks: Vec<Track> = match collection {
-        Collection::Recent => app.visible_recent_tracks(),
+        Collection::Recent => app.recent_page_tracks(),
         Collection::Favorites => app.visible_favorites(),
     }
     .into_iter()
@@ -2343,18 +2353,6 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         return root.child(panel);
     }
 
-    let storage_icon = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(44.0))
-        .rounded(px(theme.radius_md))
-        .border_1()
-        .border_color(theme.accent_border)
-        .bg(theme.accent_soft)
-        .child(icons::icon(icons::FOLDER, 19.0, theme.accent));
-
     let storage_header = div()
         .flex()
         .items_center()
@@ -2367,31 +2365,13 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 .flex_1()
                 .min_w(px(210.0))
                 .items_center()
-                .gap(px(12.0))
-                .child(storage_icon)
                 .child(
                     div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .line_height(px(15.0))
-                                .font(theme.ui_font(600.0))
-                                .text_color(theme.text_muted)
-                                .child(tr(locale, MessageKey::LocalStorage)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(21.0))
-                                .line_height(px(27.0))
-                                .font(theme.display_font(650.0))
-                                .text_color(theme.text)
-                                .child(tr(locale, MessageKey::LibraryLocalReady)),
-                        ),
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .font(theme.ui_font(600.0))
+                        .text_color(theme.text_muted)
+                        .child(tr(locale, MessageKey::LocalStorage)),
                 ),
         )
         .child(
@@ -2513,8 +2493,8 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         .overflow_hidden()
         .flex()
         .flex_col()
-        .gap(px(16.0))
-        .p(px(20.0))
+        .gap(px(12.0))
+        .p(px(16.0))
         .rounded(px(theme.radius_lg))
         .border_1()
         .border_color(theme.border)

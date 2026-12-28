@@ -765,6 +765,25 @@ impl AppState {
         self.playback.set_shuffle(enabled);
     }
 
+    pub fn cycle_playback_mode(&mut self) {
+        match (self.playback.repeat, self.playback.shuffle) {
+            (RepeatMode::Off, _) => {
+                self.playback.repeat = RepeatMode::All;
+            }
+            (RepeatMode::All, false) => {
+                self.playback.set_shuffle(true);
+            }
+            (RepeatMode::All, true) => {
+                self.playback.set_shuffle(false);
+                self.playback.repeat = RepeatMode::One;
+            }
+            (RepeatMode::One, _) => {
+                self.playback.set_shuffle(false);
+                self.playback.repeat = RepeatMode::Off;
+            }
+        }
+    }
+
     pub fn tick(&mut self, delta_ms: u32) {
         let before = self.playback.current_id();
         self.playback.advance(delta_ms, &self.library.tracks);
@@ -1079,11 +1098,6 @@ impl AppState {
     }
 
     fn record_recent(&mut self, id: TrackId) {
-        // Keep the visible order stable while the user is clicking around on
-        // the Recent page; recency is refreshed again from other routes.
-        if self.route == Route::Recent {
-            return;
-        }
         self.library.recent_ids.retain(|existing| *existing != id);
         self.library.recent_ids.insert(0, id);
         self.library.recent_ids.truncate(40);
@@ -1590,23 +1604,40 @@ mod tests {
     }
 
     #[test]
-    fn clicking_tracks_on_the_recent_page_does_not_reorder_the_list() {
+    fn playing_on_the_recent_page_updates_history_for_the_next_reload() {
         let mut state = test_state();
-        let before = state.library.recent_ids.clone();
-        assert_eq!(before, vec![TrackId(2), TrackId(1), TrackId(3)]);
+        assert_eq!(
+            state.library.recent_ids,
+            vec![TrackId(2), TrackId(1), TrackId(3)]
+        );
 
         state.navigate(Route::Recent);
         assert!(state.play_track(TrackId(3)));
-        assert_eq!(state.library.recent_ids, before);
+        assert_eq!(
+            state.library.recent_ids,
+            vec![TrackId(3), TrackId(2), TrackId(1)]
+        );
         assert_eq!(state.playback.current_id(), Some(TrackId(3)));
 
         state.toggle_current_playback();
+        assert_eq!(state.library.recent_ids[0], TrackId(3));
         state.toggle_current_playback();
-        assert_eq!(state.library.recent_ids, before);
+        assert_eq!(state.library.recent_ids[0], TrackId(3));
         state.next_track();
+        assert_eq!(
+            Some(state.library.recent_ids[0]),
+            state.playback.current_id()
+        );
         state.next_track_automatic();
+        assert_eq!(
+            Some(state.library.recent_ids[0]),
+            state.playback.current_id()
+        );
         state.previous_track();
-        assert_eq!(state.library.recent_ids, before);
+        assert_eq!(
+            Some(state.library.recent_ids[0]),
+            state.playback.current_id()
+        );
     }
 
     #[test]
@@ -1618,6 +1649,26 @@ mod tests {
             state.library.recent_ids,
             vec![TrackId(3), TrackId(2), TrackId(1)]
         );
+    }
+
+    #[test]
+    fn playback_mode_cycle_combines_shuffle_and_repeat() {
+        let mut state = test_state();
+        state.cycle_playback_mode();
+        assert_eq!(state.playback.repeat, RepeatMode::All);
+        assert!(!state.playback.shuffle);
+
+        state.cycle_playback_mode();
+        assert_eq!(state.playback.repeat, RepeatMode::All);
+        assert!(state.playback.shuffle);
+
+        state.cycle_playback_mode();
+        assert_eq!(state.playback.repeat, RepeatMode::One);
+        assert!(!state.playback.shuffle);
+
+        state.cycle_playback_mode();
+        assert_eq!(state.playback.repeat, RepeatMode::Off);
+        assert!(!state.playback.shuffle);
     }
 
     #[test]

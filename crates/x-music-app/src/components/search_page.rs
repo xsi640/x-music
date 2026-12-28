@@ -12,7 +12,7 @@ use crate::{
     a11y::FocusKey,
     app::{OnlineSearchStatus, XMusicApp},
     components::{
-        A11yState, AccessibleControl,
+        A11yState, AccessibleControl, row_play_requested,
         pages::{self, TrackPlayContext},
     },
     icons,
@@ -962,6 +962,7 @@ fn render_online_results_section(
                     None
                 };
                 let focus_key = FocusKey::scoped("search.online.result", index.to_string());
+                let focus_key_for_click = focus_key.clone();
                 let element_id = format!("search-online-row-{index}");
                 let mut row = div()
                     .id(element_id)
@@ -986,7 +987,21 @@ fn render_online_results_section(
                         play_label,
                         A11yState::None,
                     )
-                    .a11y_activate(cx, move |app, _, cx| {
+                    .a11y_activate_row(cx, move |app, window, cx, _modifiers, click_count| {
+                        if click_count == Some(1) {
+                            let handle = app.focus_handle(focus_key_for_click.clone(), cx);
+                            window.focus(&handle, cx);
+                            return;
+                        }
+                        if !row_play_requested(click_count) {
+                            return;
+                        }
+                        if click_count.is_some()
+                            && app.online_result_active(index)
+                            && app.is_playing()
+                        {
+                            return;
+                        }
                         app.play_online_result(index, cx);
                     })
                     .child(

@@ -39,6 +39,13 @@ pub(crate) fn accessibility_id_for_key(key: &FocusKey) -> SharedString {
     .into()
 }
 
+pub(crate) fn row_play_requested(click_count: Option<usize>) -> bool {
+    match click_count {
+        None => true,
+        Some(count) => count >= 2,
+    }
+}
+
 /// Theme-aware text tooltip used for truncation and icon-only controls.
 struct TextTooltip {
     label: SharedString,
@@ -106,6 +113,18 @@ pub(crate) trait AccessibleControl: Sized {
         self,
         cx: &mut Context<XMusicApp>,
         action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>, Modifiers) + 'static,
+    ) -> Stateful<Div>;
+
+    fn a11y_activate_row(
+        self,
+        cx: &mut Context<XMusicApp>,
+        action: impl Fn(
+                &mut XMusicApp,
+                &mut Window,
+                &mut Context<XMusicApp>,
+                Modifiers,
+                Option<usize>,
+            ) + 'static,
     ) -> Stateful<Div>;
 }
 
@@ -194,6 +213,48 @@ impl AccessibleControl for Stateful<Div> {
             window.prevent_default();
             cx.stop_propagation();
             key_action(app, window, cx, Modifiers::default());
+        }))
+    }
+
+    fn a11y_activate_row(
+        self,
+        cx: &mut Context<XMusicApp>,
+        action: impl Fn(
+                &mut XMusicApp,
+                &mut Window,
+                &mut Context<XMusicApp>,
+                Modifiers,
+                Option<usize>,
+            ) + 'static,
+    ) -> Stateful<Div> {
+        let action: Rc<
+            dyn Fn(
+                &mut XMusicApp,
+                &mut Window,
+                &mut Context<XMusicApp>,
+                Modifiers,
+                Option<usize>,
+            ),
+        > = Rc::new(action);
+        let click_action = action.clone();
+        let key_action = action;
+        self.on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            click_action(
+                app,
+                window,
+                cx,
+                event.modifiers(),
+                Some(event.click_count()),
+            );
+        }))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            key_action(app, window, cx, Modifiers::default(), None);
         }))
     }
 }
@@ -315,5 +376,13 @@ mod tests {
         assert_eq!(A11yState::Selected(true), A11yState::Selected(true));
         assert_ne!(A11yState::Selected(true), A11yState::Toggled(true));
         assert_ne!(A11yState::Toggled(true), A11yState::Toggled(false));
+    }
+
+    #[test]
+    fn track_rows_play_on_double_click_or_keyboard_only() {
+        assert!(row_play_requested(None));
+        assert!(!row_play_requested(Some(1)));
+        assert!(row_play_requested(Some(2)));
+        assert!(row_play_requested(Some(3)));
     }
 }

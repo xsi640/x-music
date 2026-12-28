@@ -231,7 +231,6 @@ pub fn render(
     let inline_lyrics = !metrics.lyrics_as_drawer && app.lyrics_open;
     let is_active_playlist = app.state.playback.context_playlist.as_ref() == Some(&playlist_id);
     let playing_this = is_active_playlist && app.is_playing();
-    let shuffle_on = app.state.playback.shuffle;
 
     let count_text = format_track_count(locale, tracks.len());
     let duration_text = app.format_playlist_duration(&playlist);
@@ -474,21 +473,6 @@ pub fn render(
                         app.play_playlist(play_id.clone(), 0, cx);
                     }
                 }),
-            )
-            .child(
-                toggle_action(
-                    "playlist-shuffle",
-                    FocusKey::scoped("playlist.shuffle", playlist_id.0.clone()),
-                    tr(locale, MessageKey::PlayerShuffle),
-                    tr(locale, MessageKey::PlayerShuffle),
-                    icons::SHUFFLE,
-                    shuffle_on,
-                    dense,
-                    &theme,
-                    app,
-                    cx,
-                )
-                .a11y_activate(cx, |app, _, cx| app.toggle_shuffle(cx)),
             );
     }
     let like_id = playlist_id.clone();

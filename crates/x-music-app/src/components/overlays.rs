@@ -10,13 +10,14 @@ use x_music_i18n::{Locale, MessageKey, Region, format_number, format_track_count
 use crate::{
     a11y::{FocusKey, is_activation_key},
     app::{
-        ModalFocusKey, TOAST_DURATION_MS, ToastKind, XMusicApp, list_focus_move_for_key,
-        list_focus_target,
+        ModalFocusKey, ToastKind, XMusicApp, list_focus_move_for_key, list_focus_target,
     },
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, icon_button, pages,
+        row_play_requested,
     },
     covers, icons,
+    operations::{OperationActivity, OperationKind, operation_segments},
     text_input::TextInput,
     theme::Theme,
 };
@@ -42,14 +43,6 @@ fn activate_queue_row(
 
 fn queue_row_focus_key(track_id: TrackId, index: usize) -> FocusKey {
     FocusKey::scoped("queue.row", format!("{}-{}", track_id.0, index))
-}
-
-fn toast_active_segments(remaining_ms: u16, segment_count: usize) -> usize {
-    if segment_count == 0 {
-        return 0;
-    }
-    let progress = (remaining_ms as f32 / TOAST_DURATION_MS as f32).clamp(0.1, 1.0);
-    ((progress * segment_count as f32).ceil() as usize).min(segment_count)
 }
 
 fn spinner_el(theme: &Theme, icon_data: &'static [u8], size: f32, active: bool) -> Div {
@@ -80,6 +73,147 @@ fn spinner_el(theme: &Theme, icon_data: &'static [u8], size: f32, active: bool) 
                 theme.text_muted
             },
         ))
+}
+
+fn operation_label_key(kind: OperationKind, scanning_cancelling: bool) -> MessageKey {
+    match kind {
+        OperationKind::Scan if scanning_cancelling => MessageKey::LocalScanCancelling,
+        OperationKind::Scan => MessageKey::LocalScanning,
+        OperationKind::OnlineSearch => MessageKey::SearchOnlineLoading,
+        OperationKind::OnlineAudio(_) => MessageKey::PlayerOnlinePreparing,
+        OperationKind::Favorite => MessageKey::OperationFavorite,
+        OperationKind::Playlist => MessageKey::OperationPlaylistUpdate,
+    }
+}
+
+fn operation_icon(kind: OperationKind) -> &'static [u8] {
+    match kind {
+        OperationKind::Scan => icons::FOLDER,
+        OperationKind::OnlineSearch => icons::SEARCH,
+        OperationKind::OnlineAudio(_) => icons::DISC,
+        OperationKind::Favorite => icons::HEART,
+        OperationKind::Playlist => icons::DISC,
+    }
+}
+
+fn operations_card(
+    theme: &Theme,
+    locale: Locale,
+    region: Region,
+    activities: &[OperationActivity],
+    clock_ms: u64,
+    right: f32,
+    raised: bool,
+    toast_offset: f32,
+    scanning_cancelling: bool,
+) -> Stateful<Div> {
+    let mut rows = Vec::with_capacity(activities.len().min(4));
+    for (index, activity) in activities.iter().take(4).enumerate() {
+        let label = tr(locale, operation_label_key(activity.kind, scanning_cancelling));
+        let detail = if activity.kind == OperationKind::Scan {
+            activity.processed.map(|count| {
+                let count = format_number(region, count as u64);
+                trf(locale, MessageKey::LocalScanProgress, &[("count", &count)])
+            })
+        } else {
+            None
+        };
+        let elapsed = u64::from(activity.elapsed_ms(clock_ms));
+        let segment_count = 18;
+        let segment_states = operation_segments(activity.progress, elapsed, segment_count);
+        let segments = segment_states.into_iter().map(|active| {
+            div()
+                .flex_1()
+                .h(px(2.0))
+                .rounded_full()
+                .bg(if active { theme.accent } else { theme.divider })
+        });
+        let row = div()
+            .flex()
+            .flex_col()
+            .gap(px(7.0))
+            .when(index > 0, |el| {
+                el.pt(px(9.0)).border_t_1().border_color(theme.divider)
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .size(px(28.0))
+                            .rounded(px(theme.radius_md))
+                            .border_1()
+                            .border_color(theme.accent_border)
+                            .bg(theme.accent_soft)
+                            .child(icons::icon(operation_icon(activity.kind), 14.0, theme.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.0))
+                                    .line_height(px(17.0))
+                                    .font(theme.ui_font(600.0))
+                                    .text_color(theme.text)
+                                    .child(label),
+                            )
+                            .when_some(detail, |el, detail| {
+                                el.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.0))
+                                        .line_height(px(15.0))
+                                        .font(theme.mono_font(500.0))
+                                        .text_color(theme.text_tertiary)
+                                        .child(detail),
+                                )
+                            }),
+                    ),
+            )
+            .child(div().w_full().flex().gap(px(2.0)).children(segments));
+        rows.push(row);
+    }
+    let first_label = activities
+        .first()
+        .map(|activity| tr(locale, operation_label_key(activity.kind, scanning_cancelling)))
+        .unwrap_or_default();
+    let bottom = PLAYER_DOCK_HEIGHT
+        + 14.0
+        + toast_offset
+        + if raised { 112.0 } else { 0.0 };
+    div()
+        .id("xmusic-operation-progress")
+        .absolute()
+        .right(px(right))
+        .bottom(px(bottom))
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap(px(9.0))
+        .min_w(px(256.0))
+        .max_w(px(360.0))
+        .p(px(12.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.accent_border)
+        .bg(theme.panel_solid)
+        .shadow(theme.soft_shadow())
+        .role(Role::Status)
+        .accessibility_id("xmusic-operation-progress")
+        .aria_label(first_label)
+        .children(rows)
 }
 
 fn compact_empty_state(
@@ -177,6 +311,8 @@ fn queue_drawer(
                 &[("title", title.as_str())],
             )
         };
+        let row_focus_key = queue_row_focus_key(track_id, index);
+        let row_focus_key_for_click = row_focus_key.clone();
         let row_hover = theme.panel_hover;
         let active_bg = theme.active_row_bg();
         let indicator = if active {
@@ -232,7 +368,7 @@ fn queue_drawer(
             .a11y(
                 app,
                 cx,
-                queue_row_focus_key(track_id, index),
+                row_focus_key,
                 Role::ListBoxOption,
                 row_label,
                 A11yState::Selected(active),
@@ -240,7 +376,18 @@ fn queue_drawer(
             .aria_description(artist.clone())
             .hover(move |style| style.bg(row_hover))
             .when(active, |el| el.bg(active_bg))
-            .a11y_activate(cx, move |app, _window, cx| {
+            .a11y_activate_row(cx, move |app, window, cx, _modifiers, click_count| {
+                if click_count == Some(1) {
+                    let handle = app.focus_handle(row_focus_key_for_click.clone(), cx);
+                    window.focus(&handle, cx);
+                    return;
+                }
+                if !row_play_requested(click_count) {
+                    return;
+                }
+                if click_count.is_some() && active && is_playing {
+                    return;
+                }
                 activate_queue_row(app, track_id, track_index, cx);
             })
             .on_key_down(cx.listener(
@@ -1022,7 +1169,6 @@ fn add_to_playlist_modal(
 fn toast_card(
     app: &mut XMusicApp,
     app_text: String,
-    remaining_ms: u16,
     kind: ToastKind,
     theme: &Theme,
     locale: Locale,
@@ -1050,23 +1196,6 @@ fn toast_card(
             theme.danger.opacity(0.45),
         ),
     };
-    let segment_count = 32usize;
-    let active_segments = toast_active_segments(remaining_ms, segment_count);
-    let mut segments = Vec::with_capacity(segment_count);
-    for index in 0..segment_count {
-        segments.push(
-            div()
-                .flex_1()
-                .h(px(2.0))
-                .rounded_full()
-                .bg(if index < active_segments {
-                    tone
-                } else {
-                    theme.divider
-                }),
-        );
-    }
-
     let bottom = PLAYER_DOCK_HEIGHT
         + 14.0
         + if raised { 112.0 } else { 0.0 };
@@ -1084,8 +1213,7 @@ fn toast_card(
         .min_h(px(48.0))
         .pl(px(12.0))
         .pr(px(8.0))
-        .pt(px(9.0))
-        .pb(px(13.0))
+        .py(px(9.0))
         .rounded(px(theme.radius_lg))
         .border_1()
         .border_color(tone_border)
@@ -1104,16 +1232,6 @@ fn toast_card(
         .accessibility_id("xmusic-toast")
         .aria_description(tr(locale, MessageKey::A11yDismissToast))
         .a11y_activate(cx, |app, _window, cx| app.dismiss_toast(cx))
-        .child(
-            div()
-                .absolute()
-                .left(px(11.0))
-                .right(px(9.0))
-                .bottom(px(4.0))
-                .flex()
-                .gap(px(2.0))
-                .children(segments),
-        )
         .child(
             div()
                 .flex()
@@ -1276,12 +1394,24 @@ pub fn render(
     let toast = if !create_open && !add_open {
         app.toast
             .as_ref()
-            .map(|toast| (toast.text.clone(), toast.remaining_ms, toast.kind))
+            .map(|toast| (toast.text.clone(), toast.kind))
     } else {
         None
     };
+    let show_operations = !create_open && !add_open && app.operations.has_visible();
+    let visible_operations: Vec<OperationActivity> = if show_operations {
+        app.operations.visible_activities().cloned().collect()
+    } else {
+        Vec::new()
+    };
 
-    if !show_queue && !show_add && !show_selection && !show_context_menu && toast.is_none() {
+    if !show_queue
+        && !show_add
+        && !show_selection
+        && !show_context_menu
+        && toast.is_none()
+        && visible_operations.is_empty()
+    {
         return div().into_any_element();
     }
 
@@ -1625,22 +1755,36 @@ pub fn render(
         }
     }
 
-    if let Some((text, remaining_ms, kind)) = toast {
-        let queue_offset = if show_queue {
-            (drawer_width + 24.0).min((app.width - 300.0).max(18.0))
-        } else {
-            18.0
-        };
+    let queue_offset = if show_queue {
+        (drawer_width + 24.0).min((app.width - 300.0).max(18.0))
+    } else {
+        18.0
+    };
+    let has_toast = toast.is_some();
+    if let Some((text, kind)) = toast {
         layer = layer.child(toast_card(
             app,
             text,
-            remaining_ms,
             kind,
             &theme,
             locale,
             cx,
             queue_offset,
             show_selection,
+        ));
+    }
+    if !visible_operations.is_empty() {
+        let toast_offset = if has_toast { 68.0 } else { 0.0 };
+        layer = layer.child(operations_card(
+            &theme,
+            locale,
+            region,
+            &visible_operations,
+            app.operations.clock_ms(),
+            queue_offset,
+            show_selection,
+            toast_offset,
+            app.scan_cancelling,
         ));
     }
 
@@ -1653,14 +1797,19 @@ mod tests {
     use crate::app::ListFocusMove;
 
     #[test]
-    fn toast_active_segments_scales_and_clamps() {
-        assert_eq!(toast_active_segments(0, 0), 0);
-        assert_eq!(toast_active_segments(TOAST_DURATION_MS, 0), 0);
-        assert_eq!(toast_active_segments(TOAST_DURATION_MS, 32), 32);
-        assert_eq!(toast_active_segments(TOAST_DURATION_MS / 2, 32), 16);
-        assert_eq!(toast_active_segments(TOAST_DURATION_MS / 3, 32), 11);
-        assert_eq!(toast_active_segments(0, 32), 4);
-        assert_eq!(toast_active_segments(u16::MAX, 32), 32);
+    fn operation_labels_track_kind_and_scan_cancellation() {
+        assert_eq!(
+            operation_label_key(OperationKind::Scan, false),
+            MessageKey::LocalScanning
+        );
+        assert_eq!(
+            operation_label_key(OperationKind::Scan, true),
+            MessageKey::LocalScanCancelling
+        );
+        assert_eq!(
+            operation_label_key(OperationKind::Favorite, false),
+            MessageKey::OperationFavorite
+        );
     }
 
     #[test]

@@ -467,18 +467,98 @@ pub fn inspect_audio_file(path: &Path, options: &ScanOptions) -> Result<LibraryT
         return inspect_matroska_file(path, options, file_size, file_modified_ms);
     }
 
-    let tagged = Probe::open(path)
-        .and_then(|probe| probe.read())
-        .map_err(|error| EngineError::Metadata(format!("{}: {error}", path.display())))?;
+    let fallback_container = matches!(format, MediaFormat::Opus | MediaFormat::Caf | MediaFormat::M4a);
+    let tagged = match Probe::open(path).and_then(|probe| probe.read()) {
+        Ok(tagged) => tagged,
+        Err(error) if fallback_container => {
+            let info = crate::playback::probe_symphonia_info(path).map_err(|probe_error| {
+                EngineError::Metadata(format!(
+                    "{}: {error}; fallback probe failed: {probe_error}",
+                    path.display()
+                ))
+            })?;
+            let (fallback_artist, fallback_title) = filename_fallback(path);
+            let lyrics = if options.read_lyrics {
+                match lyrics::load_sidecar_lyrics(path) {
+                    Ok(Some(parsed)) if !parsed.is_empty() => {
+                        TrackLyrics::from_parsed(parsed, LyricsSource::SidecarLrc)
+                    }
+                    _ => TrackLyrics::default(),
+                }
+            } else {
+                TrackLyrics::default()
+            };
+            let normalized = normalized_path(path);
+            let id = stable_track_id(&normalized);
+            return Ok(LibraryTrack {
+                id,
+                path: normalized,
+                title: fallback_title,
+                artist: fallback_artist.unwrap_or_default(),
+                album: String::new(),
+                album_artist: None,
+                track_number: None,
+                disc_number: None,
+                duration_ms: info.duration_ms,
+                source_start_ms: 0,
+                format,
+                bit_depth: None,
+                sample_rate_hz: (info.sample_rate > 0).then_some(info.sample_rate),
+                bitrate_kbps: None,
+                channels: (info.channels > 0).then_some(info.channels),
+                year: None,
+                genre: None,
+                cover: None,
+                lyrics,
+                file_size,
+                file_modified_ms,
+            });
+        }
+        Err(error) => {
+            return Err(EngineError::Metadata(format!(
+                "{}: {error}",
+                path.display()
+            )));
+        }
+    };
 
     let properties = tagged.properties();
-    let duration_ms = properties.duration().as_millis() as u64;
-    let sample_rate_hz = properties.sample_rate();
+    let mut duration_ms = properties.duration().as_millis() as u64;
+    let mut sample_rate_hz = properties.sample_rate();
     let bit_depth = properties.bit_depth().map(u16::from);
     let bitrate_kbps = properties
         .audio_bitrate()
         .or_else(|| properties.overall_bitrate());
-    let channels = properties.channels().map(u16::from);
+    let mut channels = properties.channels().map(u16::from);
+
+    if format == MediaFormat::WavPack {
+        if let Ok(info) = crate::playback::probe_audio_stream_info(path) {
+            if info.duration_ms > 0 {
+                duration_ms = info.duration_ms;
+            }
+            if info.sample_rate > 0 {
+                sample_rate_hz = Some(info.sample_rate);
+            }
+            if info.channels > 0 {
+                channels = Some(info.channels);
+            }
+        }
+    } else if fallback_container
+        && (duration_ms == 0
+            || sample_rate_hz.unwrap_or(0) == 0
+            || channels.unwrap_or(0) == 0)
+        && let Ok(info) = crate::playback::probe_symphonia_info(path)
+    {
+        if duration_ms == 0 && info.duration_ms > 0 {
+            duration_ms = info.duration_ms;
+        }
+        if sample_rate_hz.unwrap_or(0) == 0 && info.sample_rate > 0 {
+            sample_rate_hz = Some(info.sample_rate);
+        }
+        if channels.unwrap_or(0) == 0 && info.channels > 0 {
+            channels = Some(info.channels);
+        }
+    }
 
     let tags = tagged.tags();
     let (fallback_artist, fallback_title) = filename_fallback(path);

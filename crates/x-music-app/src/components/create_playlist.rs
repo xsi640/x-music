@@ -19,6 +19,10 @@ fn char_count_and_over_limit(content: &str, limit: usize) -> (usize, bool) {
     (count, count > limit)
 }
 
+fn show_preview_details(compact: bool, modal_height: f32) -> bool {
+    !compact && modal_height >= 500.0
+}
+
 /// Modal dialog for naming a new playlist and selecting its tracks in order.
 pub fn render(
     app: &mut XMusicApp,
@@ -130,98 +134,108 @@ pub fn render(
         theme.radius_md,
         collage_gap,
     );
-
-    let preview_card = div()
+    let show_preview_details = show_preview_details(compact, modal_height);
+    let cover_frame = div()
         .relative()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(10.0))
-        .px(px(14.0))
-        .pt(px(18.0))
-        .pb(px(13.0))
-        .rounded(px(theme.radius_lg))
+        .p(px(3.0))
+        .rounded(px(theme.radius_md + 3.0))
         .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .top(px(0.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .h(px(3.0))
-                .bg(theme.accent_gradient()),
-        )
-        .child(
-            div()
-                .absolute()
-                .right(px(-22.0))
-                .top(px(-22.0))
-                .size(px(76.0))
-                .rounded_full()
-                .bg(theme.accent_soft),
-        )
-        .child(
-            div()
-                .relative()
-                .p(px(3.0))
-                .rounded(px(theme.radius_md + 3.0))
-                .border_1()
-                .border_color(theme.border_strong.opacity(0.6))
-                .bg(theme.panel_strong.opacity(0.45))
-                .child(collage),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .w_full()
-                        .line_clamp(2)
-                        .text_center()
-                        .text_size(px(if compact { 18.0 } else { 20.0 }))
-                        .line_height(px(if compact { 24.0 } else { 26.0 }))
-                        .font(theme.display_font(700.0))
-                        .text_color(if has_name { theme.text } else { theme.text_tertiary })
-                        .child(preview_title),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .text_center()
-                        .text_size(px(11.5))
-                        .line_height(px(17.0))
-                        .text_color(theme.text_muted)
-                        .child(curator_line),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_wrap()
-                .gap(px(7.0))
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme.accent_border)
-                .bg(theme.accent_soft)
-                .text_size(px(11.5))
-                .font(theme.ui_font(550.0))
-                .text_color(theme.accent)
-                .child(selected_count_text.clone())
-                .child(pages::meta_dot(&theme))
-                .child(total_duration.clone()),
-        );
+        .border_color(theme.border_strong.opacity(0.6))
+        .bg(theme.panel_strong.opacity(0.45))
+        .child(collage);
+
+    let preview_card = if show_preview_details {
+        div()
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(14.0))
+            .pt(px(18.0))
+            .pb(px(13.0))
+            .rounded(px(theme.radius_lg))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel)
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .h(px(3.0))
+                    .bg(theme.accent_gradient()),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(-22.0))
+                    .top(px(-22.0))
+                    .size(px(76.0))
+                    .rounded_full()
+                    .bg(theme.accent_soft),
+            )
+            .child(cover_frame)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .line_clamp(2)
+                            .text_center()
+                            .text_size(px(20.0))
+                            .line_height(px(26.0))
+                            .font(theme.display_font(700.0))
+                            .text_color(if has_name { theme.text } else { theme.text_tertiary })
+                            .child(preview_title),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .text_size(px(11.5))
+                            .line_height(px(17.0))
+                            .text_color(theme.text_muted)
+                            .child(curator_line),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_wrap()
+                    .gap(px(7.0))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.accent_border)
+                    .bg(theme.accent_soft)
+                    .text_size(px(11.5))
+                    .font(theme.ui_font(550.0))
+                    .text_color(theme.accent)
+                    .child(selected_count_text.clone())
+                    .child(pages::meta_dot(&theme))
+                    .child(total_duration.clone()),
+            )
+    } else {
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .px(px(8.0))
+            .py(px(4.0))
+            .child(cover_frame)
+    };
 
     let name_label_row = div()
         .flex()
@@ -816,12 +830,12 @@ pub fn render(
     let header = div()
         .flex()
         .flex_none()
-        .items_start()
+        .items_center()
         .justify_between()
-        .gap(px(14.0))
+        .gap(px(12.0))
         .px(px(body_pad))
-        .pt(px(if compact { 15.0 } else { 18.0 }))
-        .pb(px(if compact { 12.0 } else { 14.0 }))
+        .pt(px(if compact { 10.0 } else { 11.0 }))
+        .pb(px(if compact { 9.0 } else { 10.0 }))
         .border_b_1()
         .border_color(theme.divider)
         .bg(theme.panel.opacity(0.36))
@@ -830,38 +844,51 @@ pub fn render(
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
-                .flex_col()
-                .gap(px(5.0))
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(12.0))
+                .gap_y(px(2.0))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(div().w(px(20.0)).h(px(2.0)).rounded_full().bg(theme.accent))
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font(theme.label_font(650.0))
-                                .text_color(theme.accent)
-                                .child(tr(locale, MessageKey::CreateEyebrow)),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(if compact { 22.0 } else if wide { 27.0 } else { 24.0 }))
-                        .line_height(px(if compact { 29.0 } else if wide { 34.0 } else { 31.0 }))
+                        .flex_none()
+                        .text_size(px(if compact { 21.0 } else if wide { 25.0 } else { 23.0 }))
+                        .line_height(px(if compact { 27.0 } else if wide { 31.0 } else { 29.0 }))
                         .font(theme.display_font(700.0))
                         .text_color(theme.text)
                         .child(tr(locale, MessageKey::CreateTitle)),
                 )
                 .child(
                     div()
-                        .max_w(px(620.0))
-                        .text_size(px(12.0))
-                        .line_height(px(18.5))
+                        .flex_1()
+                        .min_w(px(220.0))
+                        .text_size(px(11.5))
+                        .line_height(px(16.5))
                         .text_color(theme.text_muted)
                         .child(tr(locale, MessageKey::CreateSubtitle)),
-                ),
+                )
+                .when(!compact, |el| {
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w(px(14.0))
+                                    .h(px(2.0))
+                                    .rounded_full()
+                                    .bg(theme.accent),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font(theme.label_font(650.0))
+                                    .text_color(theme.accent)
+                                    .child(tr(locale, MessageKey::CreateEyebrow)),
+                            ),
+                    )
+                }),
         )
         .child(
             icon_button("create-close", icons::CLOSE, 17.0, 34.0, &theme)
@@ -1105,6 +1132,13 @@ mod tests {
             (CREATE_DESC_LIMIT + 1, true)
         );
         assert_eq!(char_count_and_over_limit("🎵é", 1), (2, true));
+    }
+
+    #[test]
+    fn preview_metadata_hides_in_compact_or_short_modals() {
+        assert!(show_preview_details(false, 560.0));
+        assert!(!show_preview_details(false, 499.0));
+        assert!(!show_preview_details(true, 560.0));
     }
 
     #[test]

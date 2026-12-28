@@ -34,6 +34,7 @@ use x_music_i18n::{
 use crate::{
     a11y::{FocusKey, FocusRegistry},
     components,
+    operations::{OperationKind, OperationTracker},
     responsive::{Breakpoint, LayoutMetrics, default_lyrics_open, layout_for_size},
     storage::{self, AutoSaveOutcome, LoadStatus, PersistenceManager},
     system::{SystemCommand, SystemIntegration, TrayState},
@@ -45,6 +46,18 @@ pub const TOAST_DURATION_MS: u16 = 4_000;
 const TICK_INTERVAL_MS: u64 = 250;
 const ONLINE_SEARCH_DEBOUNCE_MS: u16 = 350;
 const ONLINE_SEARCH_LIMIT: usize = 24;
+
+fn sync_recent_view_snapshot(
+    route: Route,
+    recent_ids: &[TrackId],
+    snapshot: &mut Option<Vec<TrackId>>,
+) {
+    if route == Route::Recent {
+        *snapshot = Some(recent_ids.to_vec());
+    } else {
+        *snapshot = None;
+    }
+}
 
 actions!(
     xmusic,
@@ -288,6 +301,8 @@ pub struct XMusicApp {
     pub selection_anchor: Option<TrackId>,
     pub context_menu: Option<TrackContextMenu>,
     pub toast: Option<Toast>,
+    pub(crate) operations: OperationTracker,
+    recent_view_ids: Option<Vec<TrackId>>,
     pub create_error: Option<MessageKey>,
     pub add_playlist_error: Option<MessageKey>,
     pub selected_create_tracks: Vec<TrackId>,
@@ -402,6 +417,13 @@ impl XMusicApp {
             }
         };
         let scan_progress = scanning_local.then(ScanProgress::default);
+        let mut operations = OperationTracker::default();
+        if scanning_local {
+            operations.begin(OperationKind::Scan);
+            operations.set_processed(OperationKind::Scan, Some(0));
+        }
+        let recent_view_ids =
+            (state.route == Route::Recent).then(|| state.library.recent_ids.clone());
         let last_volume = if state.playback.volume > 0.001 {
             state.playback.volume
         } else {
@@ -634,6 +656,8 @@ impl XMusicApp {
             selection_anchor: None,
             context_menu: None,
             toast: startup_toast,
+            operations,
+            recent_view_ids,
             create_error: None,
             add_playlist_error: None,
             selected_create_tracks: Vec::new(),
@@ -875,6 +899,17 @@ impl XMusicApp {
             .collect()
     }
 
+    pub fn recent_page_tracks(&self) -> Vec<&Track> {
+        let ids = self
+            .recent_view_ids
+            .as_deref()
+            .unwrap_or(&self.state.library.recent_ids);
+        ids.iter()
+            .filter_map(|id| self.state.library.track(*id))
+            .filter(|track| self.state.library.is_track_visible(track.id))
+            .collect()
+    }
+
     pub fn visible_favorites(&self) -> Vec<&Track> {
         self.state
             .favorites()
@@ -1028,6 +1063,9 @@ impl XMusicApp {
     }
 
     pub fn repeat_label_key(&self) -> MessageKey {
+        if self.state.playback.shuffle {
+            return MessageKey::PlayerShuffle;
+        }
         match self.state.playback.repeat {
             RepeatMode::Off => MessageKey::PlayerRepeatOff,
             RepeatMode::All => MessageKey::PlayerRepeatAll,
@@ -1038,30 +1076,55 @@ impl XMusicApp {
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.navigate(route);
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
         cx.notify();
     }
 
     pub fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.open_playlist(id);
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
         cx.notify();
     }
 
     pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.toggle_settings();
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
         cx.notify();
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.back();
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
         cx.notify();
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.forward();
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
         cx.notify();
     }
 
@@ -1294,6 +1357,8 @@ impl XMusicApp {
             return;
         };
         self.online_pending_audio.insert(track_id);
+        self.operations
+            .begin(OperationKind::OnlineAudio(track_id));
         let tx = self.online_job_tx.clone();
         let meta = meta.clone();
         let outcome_meta = meta.clone();
@@ -1330,6 +1395,8 @@ impl XMusicApp {
             });
         if spawn_result.is_err() {
             self.online_pending_audio.remove(&track_id);
+            self.operations
+                .finish(OperationKind::OnlineAudio(track_id));
             let locale = self.locale;
             let message = trf(
                 locale,
@@ -1414,6 +1481,8 @@ impl XMusicApp {
                     result,
                 } => {
                     self.online_pending_audio.remove(&track_id);
+                    self.operations
+                        .finish(OperationKind::OnlineAudio(track_id));
                     match result {
                         Ok(path) => {
                             self.promote_online_track_to_cache(track_id, &meta, path);
@@ -1524,6 +1593,8 @@ impl XMusicApp {
         self.online_tracks.remove(&track_id);
         self.online_audio_paths.remove(&track_id);
         self.online_pending_audio.remove(&track_id);
+        self.operations
+            .finish(OperationKind::OnlineAudio(track_id));
         self.missing_tracks.remove(&track_id);
     }
 
@@ -1645,6 +1716,8 @@ impl XMusicApp {
             self.scan_cancelling = false;
             self.scan_progress = Some(ScanProgress::default());
             self.scan_cancel = Some(cancel);
+            self.operations.begin(OperationKind::Scan);
+            self.operations.set_processed(OperationKind::Scan, Some(0));
             self.notify_key(MessageKey::ToastScanStarted, cx);
         } else {
             self.notify_key_kind(MessageKey::ToastScanFailed, ToastKind::Error, cx);
@@ -1918,8 +1991,10 @@ impl XMusicApp {
     }
 
     pub fn toggle_like(&mut self, id: TrackId, cx: &mut Context<Self>) {
+        self.operations.begin(OperationKind::Favorite);
         let was_liked = self.state.library.track(id).map(|track| track.liked);
         self.state.toggle_like(id);
+        self.operations.finish(OperationKind::Favorite);
         if let Some(was_liked) = was_liked {
             let key = if was_liked {
                 MessageKey::ToastUnliked
@@ -1934,7 +2009,9 @@ impl XMusicApp {
     }
 
     pub fn toggle_playlist_like(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+        self.operations.begin(OperationKind::Playlist);
         self.state.toggle_playlist_like(&id);
+        self.operations.finish(OperationKind::Playlist);
         cx.notify();
     }
 
@@ -2039,6 +2116,7 @@ impl XMusicApp {
         if ids.is_empty() {
             return;
         }
+        self.operations.begin(OperationKind::Favorite);
         let all_liked = ids
             .iter()
             .filter_map(|id| self.state.library.track(*id))
@@ -2053,6 +2131,7 @@ impl XMusicApp {
                 }
             }
         }
+        self.operations.finish(OperationKind::Favorite);
         if changed {
             let key = if target_liked {
                 MessageKey::ToastLiked
@@ -2104,9 +2183,11 @@ impl XMusicApp {
         if ids.is_empty() {
             return;
         }
+        self.operations.begin(OperationKind::Playlist);
         let removed = self
             .state
             .remove_tracks_from_playlist(&playlist_id, &ids);
+        self.operations.finish(OperationKind::Playlist);
         self.selected_track_ids.clear();
         self.selection_anchor = None;
         self.context_menu = None;
@@ -2259,6 +2340,7 @@ impl XMusicApp {
         if let Some(cancel) = self.online_search_cancel.take() {
             cancel.cancel();
         }
+        self.operations.finish(OperationKind::OnlineSearch);
         self.online_search_pending_ms = None;
         self.online_search_seq = self.online_search_seq.wrapping_add(1);
         self.online_results.clear();
@@ -2269,6 +2351,7 @@ impl XMusicApp {
         if let Some(cancel) = self.online_search_cancel.take() {
             cancel.cancel();
         }
+        self.operations.finish(OperationKind::OnlineSearch);
         let query = self.query.trim().to_owned();
         self.online_results.clear();
         if query.is_empty() || !self.has_enabled_online_provider() {
@@ -2297,6 +2380,7 @@ impl XMusicApp {
     fn start_online_search(&mut self) {
         let query = self.query.trim().to_owned();
         if query.is_empty() {
+            self.operations.finish(OperationKind::OnlineSearch);
             return;
         }
         let Some(provider) = self
@@ -2308,12 +2392,15 @@ impl XMusicApp {
             })
             .cloned()
         else {
+            self.operations.finish(OperationKind::OnlineSearch);
             self.online_status = OnlineSearchStatus::Idle;
             return;
         };
         if let Some(cancel) = self.online_search_cancel.take() {
             cancel.cancel();
         }
+        self.operations.finish(OperationKind::OnlineSearch);
+        self.operations.begin(OperationKind::OnlineSearch);
         let cancel = CancellationToken::new();
         self.online_search_cancel = Some(cancel.clone());
         self.online_search_seq = self.online_search_seq.wrapping_add(1);
@@ -2335,6 +2422,7 @@ impl XMusicApp {
                 });
             });
         if spawn_result.is_err() {
+            self.operations.finish(OperationKind::OnlineSearch);
             self.online_search_cancel = None;
             self.online_status = OnlineSearchStatus::Failed(
                 provider_error_message(self.locale, ProviderErrorCode::Unavailable),
@@ -2349,6 +2437,7 @@ impl XMusicApp {
             {
                 continue;
             }
+            self.operations.finish(OperationKind::OnlineSearch);
             self.online_search_cancel = None;
             match outcome.result {
                 Ok(page) => {
@@ -2508,14 +2597,8 @@ impl XMusicApp {
         candidate
     }
 
-    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
-        let enabled = !self.state.playback.shuffle;
-        self.state.set_shuffle(enabled);
-        cx.notify();
-    }
-
     pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
-        self.state.playback.repeat = self.state.playback.repeat.next();
+        self.state.cycle_playback_mode();
         cx.notify();
     }
 
@@ -2684,12 +2767,14 @@ impl XMusicApp {
             return false;
         }
 
+        self.operations.begin(OperationKind::Playlist);
         let playlist_id = self.state.create_playlist(
             trimmed_name,
             trimmed_description,
             self.selected_create_tracks.clone(),
         );
         self.state.open_playlist(playlist_id);
+        self.operations.finish(OperationKind::Playlist);
 
         self.create_name_input.update(cx, |input, cx| {
             input.clear(window, cx);
@@ -2783,11 +2868,13 @@ impl XMusicApp {
         };
         let total = targets.len();
         let mut added = 0usize;
+        self.operations.begin(OperationKind::Playlist);
         for track_id in targets {
             if self.state.add_track_to_playlist(&playlist_id, track_id) {
                 added += 1;
             }
         }
+        self.operations.finish(OperationKind::Playlist);
         self.add_to_playlist_for = None;
         self.add_to_playlist_targets.clear();
         self.add_playlist_error = None;
@@ -2847,8 +2934,10 @@ impl XMusicApp {
         }
 
         let track_count = targets.len();
+        self.operations.begin(OperationKind::Playlist);
         self.state
             .create_playlist(trimmed_name, "", targets);
+        self.operations.finish(OperationKind::Playlist);
         self.add_playlist_name_input.update(cx, |input, cx| {
             input.clear(window, cx);
         });
@@ -3066,6 +3155,7 @@ impl XMusicApp {
     }
 
     pub fn tick(&mut self, delta_ms: u32, cx: &mut Context<Self>) {
+        self.operations.tick(delta_ms);
         self.poll_scan_results();
         self.tick_online_search(delta_ms);
         self.poll_online_search();
@@ -3229,7 +3319,12 @@ impl XMusicApp {
     fn poll_scan_results(&mut self) {
         while let Ok(progress) = self.scan_progress_rx.try_recv() {
             if self.scanning_local {
+                let processed = progress
+                    .scanned_files
+                    .saturating_add(progress.skipped_files);
                 self.scan_progress = Some(progress);
+                self.operations
+                    .set_processed(OperationKind::Scan, Some(processed));
             }
         }
         while let Ok(outcome) = self.scan_rx.try_recv() {
@@ -3237,6 +3332,7 @@ impl XMusicApp {
             self.scan_cancelling = false;
             self.scan_progress = None;
             self.scan_cancel = None;
+            self.operations.finish(OperationKind::Scan);
             if outcome.report.cancelled {
                 self.toast = Some(Toast {
                     text: tr(self.locale, MessageKey::ToastScanCancelled).to_owned(),
@@ -4007,16 +4103,36 @@ mod tests {
     use super::{
         ListFocusMove, convert_engine_lyrics, list_focus_move_for_key, list_focus_target,
         next_modal_focus_index, queue_focus_blocked_by_lyrics, save_cover_to_cache,
-        should_restore_queue_focus,
+        should_restore_queue_focus, sync_recent_view_snapshot,
     };
     use gpui::Modifiers;
-    use x_music_core::{LyricLine, TrackId};
+    use x_music_core::{LyricLine, Route, TrackId};
     use x_music_engine::{CoverArt, TrackLyrics};
 
     #[test]
     fn modal_focus_cycle_empty_list_has_no_target() {
         assert_eq!(next_modal_focus_index(None, 0, false), None);
         assert_eq!(next_modal_focus_index(Some(0), 0, true), None);
+    }
+
+    #[test]
+    fn recent_view_snapshot_refreshes_when_the_page_is_loaded_again() {
+        let mut recent_ids = vec![TrackId(2), TrackId(1), TrackId(3)];
+        let mut snapshot = None;
+        sync_recent_view_snapshot(Route::Recent, &recent_ids, &mut snapshot);
+        assert_eq!(snapshot, Some(recent_ids.clone()));
+
+        recent_ids.retain(|id| *id != TrackId(3));
+        recent_ids.insert(0, TrackId(3));
+        assert_eq!(
+            snapshot,
+            Some(vec![TrackId(2), TrackId(1), TrackId(3)])
+        );
+
+        sync_recent_view_snapshot(Route::Library, &recent_ids, &mut snapshot);
+        assert_eq!(snapshot, None);
+        sync_recent_view_snapshot(Route::Recent, &recent_ids, &mut snapshot);
+        assert_eq!(snapshot, Some(recent_ids));
     }
 
     #[test]

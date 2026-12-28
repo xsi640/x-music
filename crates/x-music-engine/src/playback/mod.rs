@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use decoder::probe_audio_info;
+pub(crate) use decoder::{probe_audio_info as probe_audio_stream_info, probe_symphonia_info};
 use output::{build_output_stream, OutputDevice, OutputInfo, SharedOutput};
 use queue::QueueState;
 

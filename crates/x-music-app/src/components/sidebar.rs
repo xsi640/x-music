@@ -645,8 +645,6 @@ pub fn render(
     let local_active = route == Route::Local;
 
     let footer = if compact {
-        let settings_label = tr(locale, MessageKey::NavSettings);
-        let settings_active = route == Route::Settings;
         let local_badge = format_number(region, local_count as u64);
         div()
             .flex()
@@ -706,37 +704,7 @@ pub fn render(
                             .child(local_badge),
                     ),
             )
-            .child(
-                div()
-                    .id("sidebar-compact-settings")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(36.0))
-                    .rounded(px(theme.radius_md))
-                    .cursor_pointer()
-                    .when(settings_active, |el| el.bg(accent_soft))
-                    .hover(move |style| style.bg(hover_bg))
-                    .active(move |style| style.bg(active_press_bg))
-                    .a11y(
-                        app,
-                        cx,
-                        FocusKey::named("sidebar.settings"),
-                        Role::Button,
-                        settings_label,
-                        A11yState::Selected(settings_active),
-                    )
-                    .a11y_activate(cx, |app, _, cx| app.toggle_settings(cx))
-                    .child(icons::icon(
-                        icons::SETTINGS,
-                        17.0,
-                        if settings_active { accent } else { muted },
-                    )),
-            )
     } else {
-        let settings_label = tr(locale, MessageKey::NavSettings);
-        let settings_active = route == Route::Settings;
-        let synced_label = tr(locale, MessageKey::SidebarSynced);
         div()
             .flex()
             .flex_none()
@@ -819,68 +787,6 @@ pub fn render(
                             .rounded_full()
                             .bg(accent)
                             .opacity(if local_active { 1.0 } else { 0.45 }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .h(px(22.0))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(4.0))
-                            .rounded_full()
-                            .bg(accent.opacity(0.7)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .font(theme.ui_font(500.0))
-                            .text_color(faint)
-                            .child(synced_label),
-                    ),
-            )
-            .child(
-                div()
-                    .id("sidebar-settings")
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .w_full()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(theme.radius_md))
-                    .cursor_pointer()
-                    .when(settings_active, |el| el.bg(active_bg))
-                    .hover(move |style| style.bg(hover_bg))
-                    .active(move |style| style.bg(active_press_bg))
-                    .a11y(
-                        app,
-                        cx,
-                        FocusKey::named("sidebar.settings"),
-                        Role::Button,
-                        settings_label,
-                        A11yState::Selected(settings_active),
-                    )
-                    .a11y_activate(cx, |app, _, cx| app.toggle_settings(cx))
-                    .child(icons::icon(
-                        icons::SETTINGS,
-                        16.0,
-                        if settings_active { accent } else { muted },
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_size(px(11.5))
-                            .font(theme.ui_font(if settings_active { 600.0 } else { 500.0 }))
-                            .text_color(if settings_active { accent } else { muted })
-                            .child(settings_label),
                     ),
             )
     };
