@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28（Asia/Shanghai）
 >
-> 当前状态：**已完成 `TASK.md` §4.3 的 7 项界面与交互修改、多格式音频真实集成测试（10 项）与扫描层元数据修复，并已提交推送于 `11ae64c`；2026-12-28 后续修复音乐库/本地音乐虚拟列表滚动偏移符号错误，并新增统一主题化垂直滚动条（主内容/侧栏/队列/歌词/新建歌单/添加到歌单），这些修复尚未提交**。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**192 个测试**：app 82、core 43、engine 57、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。已在本机通过 UIA/Win32 验证：960×640/1120×720 启动、新建歌单封面精简与宽屏预览、合并播放模式循环、本地与队列双击播放、最近页延迟刷新、在线搜索右下角进度卡；修复后已验证音乐库/本地音乐滚动到中段与末尾时虚拟列表持续更新、可见行完整；主内容/队列/新建歌单候选滚动条已实测出现，主内容滚动条轨道点击与滑块拖动可改变列表位置。**完整四主题×双语×三断点视觉、真实听音、CUE 区间应用内播放、在线缓存跨进程重启、托盘菜单/媒体键、IME/读屏与全多格式应用内人工验收仍未完成。**
+> 当前状态：**已完成 `TASK.md` §4.3 的 7 项界面与交互修改、多格式音频真实集成测试（10 项）与扫描层元数据修复，并已提交推送于 `11ae64c`；2026-12-28 后续修复音乐库/本地音乐虚拟列表滚动偏移符号错误，并新增统一主题化垂直滚动条（主内容/侧栏/队列/歌词/新建歌单/添加到歌单），已提交推送于 `e6c5425`，工作区干净**。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**192 个测试**：app 82、core 43、engine 57、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。已在本机通过 UIA/Win32 验证：960×640/1120×720 启动、新建歌单封面精简与宽屏预览、合并播放模式循环、本地与队列双击播放、最近页延迟刷新、在线搜索右下角进度卡；修复后已验证音乐库/本地音乐滚动到中段与末尾时虚拟列表持续更新、可见行完整；主内容/队列/新建歌单候选滚动条已实测出现，主内容滚动条轨道点击与滑块拖动可改变列表位置。**完整四主题×双语×三断点视觉、真实听音、CUE 区间应用内播放、在线缓存跨进程重启、托盘菜单/媒体键、IME/读屏与全多格式应用内人工验收仍未完成。**
 
 ## 1. 当前任务目标
 
@@ -17,10 +17,11 @@
 
 ## 2. Git 快照与工作区
 
-核对时间：2026-12-28。分支 `main`，跟踪 `origin/main`，最近代码提交见下方（`11ae64c`，前序多格式第一轮 `fa19839`）。
+核对时间：2026-12-28。分支 `main`，跟踪 `origin/main`，最近代码提交见下方（`e6c5425`，前序 `11ae64c`、`fa19839`）。
 
 ```text
 最近提交：
+  e6c5425 fix: repair virtual track scrolling and add themed scrollbars
   11ae64c feat: refine playback interactions and validate multi-format audio
   8dcfe93 docs: record multi-format commit state in handoff
   df248c1 docs: update handoff for multi-format audio support
@@ -33,7 +34,7 @@
   b1ae44a feat: finish visual review cleanup and dense layouts
   ef62a7c feat: add persistence, accessibility and handoff docs
 
-工作区：代码提交 `11ae64c` 已推送至 `origin/main`，当前有未提交的虚拟列表滚动修复与统一滚动条（`pages.rs`、`components/scrollbar.rs`、`app.rs`、各滚动组件与本文档）；历史可用性修复 + CUE/缓存/设置开关在 f84442d，多格式第一轮在 fa19839
+工作区：干净，代码提交 `e6c5425` 已推送至 `origin/main`；前序 `11ae64c`（七项交互/多格式集成测试/扫描修复），历史可用性修复 + CUE/缓存/设置开关在 f84442d，多格式第一轮在 fa19839
 ```
 
 除非用户明确要求，不要 commit/push。提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
@@ -145,13 +146,13 @@
 - **扫描层修复**：WavPack 探测改为优先 OxideAV 真实流信息，`probe_wavpack_info()` 对多声道补 `stream_channel_geometry`/`stream_channel_info` 回退，`inspect_audio_file()` 对 WavPack 用探测值覆盖 lofty 的缺失字段；CAF/MP4/Opus 容器 lofty 失败或字段为 0 时，通过 `probe_symphonia_info()` 补齐时长/采样率/声道，CAF/MP4 内的 Opus 现可被扫描并正确标注格式（CAF→`Caf`、MP4→`M4a`）。测试断言已加严到校验 CAF/MP4 扫描与 WavPack 4 声道。
 - **本机 GUI 冒烟（UIA/Win32 + PrintWindow OCR，非完整人工视觉验收）**：实际启动 `cargo run -p x-music-app`；960×640 与 1120×720 窗口可渲染；侧栏底部无“已同步/设置”；新建歌单弹窗在 960 宽度仅显示封面、1120 宽度显示完整预览；播放条仅保留合并后的循环/随机按钮，键盘激活序列为 `随机播放 → 单曲循环 → 循环关闭 → 列表循环`；本地曲库首行、队列行双击后开始播放/暂停，单击不播放；最近页双击播放后当前顺序不变、重新点击“最近播放”后该曲置顶；在线搜索输入后右下角出现“正在搜索在线音乐…”进度卡并在请求结束后消失。
 
-### 3.12 2026-12-28 音乐库/本地音乐虚拟列表滚动修复（未提交）
+### 3.12 2026-12-28 音乐库/本地音乐虚拟列表滚动修复（已提交于 e6c5425）
 
 - **根因**：GPUI `ScrollHandle::offset().y` 向下滚动为负值；`track_table()` 直接把偏移传给 `virtual_row_range()`，后者又做 `max(0.0)`，导致滚动后仍按 `scroll_top = 0` 只渲染前 19 行，后续区域为空白。
 - **修复**：新增 `scroll_top_from_offset(offset_y)` 将 GPUI 负偏移换算成正向滚动距离，`track_table()` 统一使用；该列表同时服务音乐库、本地音乐、歌单、搜索、最近与收藏页。
 - **验证**：`cargo test -p x-music-app --quiet` 80 通过；`cargo check --workspace`、`cargo test --workspace --quiet` 190 通过；真实窗口 UIA 滚动验证音乐库与本地音乐在顶部、中段、底部均连续显示对应歌曲，底部可见到最后一首（“如果明天”）。
 
-### 3.13 2026-12-28 统一主题化垂直滚动条（未提交）
+### 3.13 2026-12-28 统一主题化垂直滚动条（已提交于 e6c5425）
 
 - **问题**：GPUI `overflow_y_scroll()` 只处理滚轮/触摸板滚动，不绘制滚动条；此前所有滚动区域只能靠滚轮操作，没有可视轨道/滑块，也没有拖动或点击轨道跳转。
 - **实现**：新增 `crates/x-music-app/src/components/scrollbar.rs`。`vertical()` 根据 `ScrollHandle` 的 `max_offset`、`bounds` 与负 `offset` 绘制主题化轨道/滑块，返回 `Role::ScrollBar` 语义节点；`thumb_metrics()` 负责最小滑块高度、轨道可用行程与位移换算，并有 2 项单测。`XMusicApp` 新增 `ScrollbarDragState` 与 `begin_scrollbar_drag`/`drag_scrollbar_to`/`end_scrollbar_drag`，根节点统一处理左键拖动与松开（含移出窗口）。接入主内容区（覆盖音乐库/本地音乐/歌单/搜索/最近/收藏/歌单库所有页面）、侧栏歌单列表、队列抽屉、歌词面板、添加到歌单弹窗、新建歌单候选/已选/详情/Compact 弹窗滚动区；新增 `A11yScrollbar` 双语无障碍标签。
@@ -248,7 +249,7 @@
 - **本地库风险**：扫描失败保护已有核心单测，但真实离线盘/无权限目录/锁文件与原生文件夹选择尚未人工验证；大型扁平目录歌词侧车查找仍有 O(N²) 优化空间；封面缓存坏文件/删除/重建跨进程恢复未人工验证。
 - **音频/crossfade**：`plays_generated_wav_through_output_stream_to_completion` 在真实输出流上通过；Windows 实际设备切换/独占/无声卡/九格式播放/听感与 crossfade 仍未人工确认；输出流错误后重建路径已修复并有编译/静态覆盖，仍需实机确认。
 - **持久化/退出**：已新增 `Drop for XMusicApp` flush 和 ReadFailed/UnsupportedVersion 只读保护，并有 storage 单测；正常关窗跨进程恢复、异常退出 `.tmp`、只读 ACL、真实锁文件仍需人工验证。
-- **工作区风险**：当前 HEAD `11ae64c`，工作区有未提交的虚拟列表滚动修复与统一滚动条（`pages.rs`、`components/scrollbar.rs`、`app.rs`、各滚动组件、`TASK.md`、`AGENTS.md`）；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
+- **工作区风险**：代码提交 `e6c5425` 已推送，工作区干净；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
 
 ## 8. 下一步（按优先级）
 
@@ -267,7 +268,7 @@
 ## 9. 继续工作时需要注意的上下文
 
 - **用户预期**：高审美标准、世界级现代桌面音乐播放器；拒绝模板感与“能编译就算完成”；四主题第一等公民，Editorial Mono 不得照搬暗色玻璃；默认 1120×720、最小 960×640，禁止缩放糊弄。
-- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，当前 HEAD `11ae64c` 且有未提交的虚拟列表滚动修复与统一滚动条；历史可用性修复/社区源在 `f84442d`，多格式第一轮在 `fa19839`；见 `git status`。
+- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，当前代码提交 `e6c5425` 且工作区干净；历史可用性修复/社区源在 `f84442d`，多格式第一轮在 `fa19839`；见 `git status`。
 - **权威顺序**：用户最新指令 > 更深层目录 `AGENTS.md`（当前无）> 根 `AGENTS.md` > `TASK.md` 快照 > 历史文档/设计稿。
 - **常用数据路径**：`app.state.library.tracks`、`app.state.library.playlists`、`app.state.library.track(id)`、`app.state.library.local_sources`、`app.state.library.local_roots`、`app.state.library.settings.provider_preferences`；度量类型 `LayoutMetrics`，统一用 `app.metrics()`；不要写不存在的 `app.state.tracks`/`app.track(id)`。
 - **重点保护**：`main.rs` 透明标题栏与 `WindowControlArea`；`text_input.rs` UTF-16/IME/选区安全；`app.rs` 引擎/扫描线程/托盘/持久化/模态焦点/快捷键守卫；`player_dock.rs` seek/volume 焦点与 `volume_dragging`；`components/mod.rs` 的 `AccessibleControl` 与共享辅助签名；`system.rs` 的 Win32 清理顺序。
@@ -292,4 +293,4 @@
 
 ## 11. 本次复核记录
 
-复核时间 2026-12-28：分支 `main` / 代码提交 `11ae64c`（前序 `8dcfe93` 交接文档），当前工作区有未提交的虚拟列表滚动修复与统一滚动条；`cargo test --workspace --quiet` 通过 **192** 个测试（app 82、core 43、engine 57、i18n 10）；`cargo test -p x-music-engine --test multiformat -- --nocapture` 10 项通过、无硬件跳过日志；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍因历史未格式化失败。本轮已在真实窗口中完成 UIA/Win32 冒烟（960×640/1120×720 启动、侧栏入口移除、新建歌单精简/宽屏预览、合并随机循环循环、本地与队列行双击播放、最近页延迟刷新、在线搜索右下角进度卡、音乐库/本地音乐虚拟列表滚动顶部/中段/底部显示完整，以及主内容/队列/新建歌单候选滚动条出现与主内容轨道点击/滑块拖动）。**未完成项：四主题×双语×三断点完整视觉、真实封面/歌词/翻译、CUE 区间应用内播放、多格式应用内人工听音、在线缓存跨进程重启、托盘/媒体键、IME/读屏、持久化 ACL/异常退出、全仓 rustfmt；不得将本记录表述为完整人工验收通过。**
+复核时间 2026-12-28：分支 `main` / 代码提交 `e6c5425`（前序 `11ae64c`、`8dcfe93`），工作区干净并已推送；`cargo test --workspace --quiet` 通过 **192** 个测试（app 82、core 43、engine 57、i18n 10）；`cargo test -p x-music-engine --test multiformat -- --nocapture` 10 项通过、无硬件跳过日志；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍因历史未格式化失败。本轮已在真实窗口中完成 UIA/Win32 冒烟（960×640/1120×720 启动、侧栏入口移除、新建歌单精简/宽屏预览、合并随机循环循环、本地与队列行双击播放、最近页延迟刷新、在线搜索右下角进度卡、音乐库/本地音乐虚拟列表滚动顶部/中段/底部显示完整，以及主内容/队列/新建歌单候选滚动条出现与主内容轨道点击/滑块拖动）。**未完成项：四主题×双语×三断点完整视觉、真实封面/歌词/翻译、CUE 区间应用内播放、多格式应用内人工听音、在线缓存跨进程重启、托盘/媒体键、IME/读屏、持久化 ACL/异常退出、全仓 rustfmt；不得将本记录表述为完整人工验收通过。**
