@@ -1,6 +1,7 @@
 pub const TITLEBAR_HEIGHT: f32 = 54.0;
 pub const PLAYER_DOCK_HEIGHT: f32 = 76.0;
 
+pub mod background;
 pub mod create_playlist;
 pub mod discover;
 pub mod lyrics_panel;

@@ -3985,6 +3985,7 @@ impl Render for XMusicApp {
         }
         let content_scroll = self.content_scroll.clone();
         let main_focus = self.main_focus.clone();
+        let background = components::background::render(&theme, metrics.sidebar_width);
         let mut root = div()
             .size_full()
             .relative()
@@ -4129,6 +4130,7 @@ impl Render for XMusicApp {
                     app.submit_topmost_overlay(window, cx);
                 }
             }))
+            .child(background)
             .child(components::titlebar::render(self, window, cx));
 
         let mut middle = div()

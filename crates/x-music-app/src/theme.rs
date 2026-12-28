@@ -113,9 +113,9 @@ impl Theme {
             success: color(0x72f2bd),
             warning: color(0xf4d47a),
             danger: color(0xff7391),
-            dock_bg: with_alpha(0x071116, 0.97),
-            titlebar_bg: with_alpha(0x071116, 0.94),
-            sidebar_bg: with_alpha(0x071318, 0.72),
+            dock_bg: with_alpha(0x071116, 0.88),
+            titlebar_bg: with_alpha(0x071116, 0.82),
+            sidebar_bg: with_alpha(0x071318, 0.64),
             overlay: with_alpha(0x010607, 0.70),
             shadow_color: with_alpha(0x000000, 0.48),
             radius_sm: 7.0,
@@ -157,9 +157,9 @@ impl Theme {
             success: color(0x53ffc2),
             warning: color(0xffe96e),
             danger: color(0xff467b),
-            dock_bg: with_alpha(0x07030f, 0.98),
-            titlebar_bg: with_alpha(0x080311, 0.96),
-            sidebar_bg: with_alpha(0x090415, 0.80),
+            dock_bg: with_alpha(0x07030f, 0.94),
+            titlebar_bg: with_alpha(0x080311, 0.90),
+            sidebar_bg: with_alpha(0x090415, 0.72),
             overlay: with_alpha(0x020007, 0.78),
             shadow_color: with_alpha(0x000000, 0.62),
             radius_sm: 3.0,
@@ -201,9 +201,9 @@ impl Theme {
             success: color(0xa9c58a),
             warning: color(0xe1bd72),
             danger: color(0xd67b6e),
-            dock_bg: with_alpha(0x120e0b, 0.98),
-            titlebar_bg: with_alpha(0x1a140e, 0.96),
-            sidebar_bg: with_alpha(0x18120d, 0.80),
+            dock_bg: with_alpha(0x120e0b, 0.95),
+            titlebar_bg: with_alpha(0x1a140e, 0.92),
+            sidebar_bg: with_alpha(0x18120d, 0.72),
             overlay: with_alpha(0x0a0705, 0.72),
             shadow_color: with_alpha(0x000000, 0.52),
             radius_sm: 8.0,
@@ -246,8 +246,8 @@ impl Theme {
             warning: color(0x805506),
             danger: color(0xc43838),
             dock_bg: with_alpha(0xfbf9f4, 0.98),
-            titlebar_bg: with_alpha(0xf5f2eb, 0.97),
-            sidebar_bg: with_alpha(0xefebe2, 0.90),
+            titlebar_bg: with_alpha(0xf5f2eb, 0.93),
+            sidebar_bg: with_alpha(0xefebe2, 0.84),
             overlay: with_alpha(0xf4f1e9, 0.82),
             shadow_color: with_alpha(0x111212, 0.17),
             radius_sm: 0.0,
@@ -356,11 +356,54 @@ impl Theme {
     }
 
     pub fn hero_backdrop(&self) -> gpui::Background {
-        linear_gradient(
-            145.,
-            linear_color_stop(self.bg_alt, 0.0),
-            linear_color_stop(self.bg_deep, 1.0),
-        )
+        match self.id {
+            ThemeId::AuroraGlass => linear_gradient(
+                145.,
+                linear_color_stop(self.bg_alt.opacity(0.46), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.24), 1.0),
+            ),
+            ThemeId::NeonPulse => linear_gradient(
+                145.,
+                linear_color_stop(self.bg_alt.opacity(0.56), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.32), 1.0),
+            ),
+            ThemeId::VinylAtelier => linear_gradient(
+                145.,
+                linear_color_stop(self.bg_alt.opacity(0.48), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.28), 1.0),
+            ),
+            ThemeId::EditorialMono => linear_gradient(
+                145.,
+                linear_color_stop(self.panel_strong.opacity(0.82), 0.0),
+                linear_color_stop(self.bg_alt.opacity(0.62), 1.0),
+            ),
+        }
+        .into()
+    }
+
+    pub fn titlebar_backdrop(&self) -> gpui::Background {
+        match self.id {
+            ThemeId::AuroraGlass => linear_gradient(
+                180.,
+                linear_color_stop(self.bg_deep.opacity(0.86), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.36), 1.0),
+            ),
+            ThemeId::NeonPulse => linear_gradient(
+                180.,
+                linear_color_stop(self.bg_deep.opacity(0.92), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.84), 1.0),
+            ),
+            ThemeId::VinylAtelier => linear_gradient(
+                180.,
+                linear_color_stop(self.bg_deep.opacity(0.94), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.68), 1.0),
+            ),
+            ThemeId::EditorialMono => linear_gradient(
+                180.,
+                linear_color_stop(self.bg.opacity(0.94), 0.0),
+                linear_color_stop(self.bg.opacity(0.90), 1.0),
+            ),
+        }
         .into()
     }
 

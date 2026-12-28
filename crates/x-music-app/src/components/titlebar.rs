@@ -373,7 +373,7 @@ pub fn render(
         .pl(px(if compact { 10.0 } else { 14.0 }))
         .pr(px(0.0))
         .overflow_hidden()
-        .bg(theme.titlebar_bg)
+        .bg(theme.titlebar_backdrop())
         .border_b_1()
         .border_color(theme.divider)
         .text_color(theme.text)
