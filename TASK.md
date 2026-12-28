@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28（Asia/Shanghai）
 >
-> 当前状态：**已完成 `TASK.md` §4.3 的 7 项界面与交互修改（新建歌单精简、统一右下角操作进度、最近播放延迟刷新、双击播放、移除左下角入口、合并随机与循环、精简本地音乐页），并补齐多格式音频真实集成测试（Opus/Ogg/CAF/MP4、WavPack 整型/浮点/多声道/`.wvc`、Musepack SV7/SV8、Matroska MKA/WebM/MKV、MP1/MP2，共 10 项）、修复扫描层 WavPack 多声道与 CAF/MP4 Opus 元数据缺口**。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**189 个测试**：app 79、core 43、engine 57、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。当前代码提交 `11ae64c feat: refine playback interactions and validate multi-format audio`（前序 `8dcfe93` 为交接文档提交），功能改动已提交推送，工作区干净；后续除非用户明确要求，不擅自 commit/push。已在本机通过 UIA/Win32 消息与窗口截图 OCR 验证：960×640/1120×720 启动、新建歌单封面精简与宽屏预览、合并播放模式循环、本地与队列双击播放、最近页延迟刷新、在线搜索右下角进度卡。**完整四主题×双语×三断点视觉、真实听音、CUE 区间应用内播放、在线缓存跨进程重启、托盘菜单/媒体键、IME/读屏与全多格式应用内人工验收仍未完成。**
+> 当前状态：**已完成 `TASK.md` §4.3 的 7 项界面与交互修改、多格式音频真实集成测试（10 项）与扫描层元数据修复，并已提交推送于 `11ae64c`；2026-12-28 后续修复音乐库/本地音乐虚拟列表滚动偏移符号错误，并新增统一主题化垂直滚动条（主内容/侧栏/队列/歌词/新建歌单/添加到歌单），这些修复尚未提交**。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**192 个测试**：app 82、core 43、engine 57、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。已在本机通过 UIA/Win32 验证：960×640/1120×720 启动、新建歌单封面精简与宽屏预览、合并播放模式循环、本地与队列双击播放、最近页延迟刷新、在线搜索右下角进度卡；修复后已验证音乐库/本地音乐滚动到中段与末尾时虚拟列表持续更新、可见行完整；主内容/队列/新建歌单候选滚动条已实测出现，主内容滚动条轨道点击与滑块拖动可改变列表位置。**完整四主题×双语×三断点视觉、真实听音、CUE 区间应用内播放、在线缓存跨进程重启、托盘菜单/媒体键、IME/读屏与全多格式应用内人工验收仍未完成。**
 
 ## 1. 当前任务目标
 
@@ -33,7 +33,7 @@
   b1ae44a feat: finish visual review cleanup and dense layouts
   ef62a7c feat: add persistence, accessibility and handoff docs
 
-工作区：干净，代码提交 `11ae64c` 已推送至 `origin/main`；历史可用性修复 + CUE/缓存/设置开关在 f84442d，多格式第一轮在 fa19839
+工作区：代码提交 `11ae64c` 已推送至 `origin/main`，当前有未提交的虚拟列表滚动修复与统一滚动条（`pages.rs`、`components/scrollbar.rs`、`app.rs`、各滚动组件与本文档）；历史可用性修复 + CUE/缓存/设置开关在 f84442d，多格式第一轮在 fa19839
 ```
 
 除非用户明确要求，不要 commit/push。提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
@@ -145,6 +145,18 @@
 - **扫描层修复**：WavPack 探测改为优先 OxideAV 真实流信息，`probe_wavpack_info()` 对多声道补 `stream_channel_geometry`/`stream_channel_info` 回退，`inspect_audio_file()` 对 WavPack 用探测值覆盖 lofty 的缺失字段；CAF/MP4/Opus 容器 lofty 失败或字段为 0 时，通过 `probe_symphonia_info()` 补齐时长/采样率/声道，CAF/MP4 内的 Opus 现可被扫描并正确标注格式（CAF→`Caf`、MP4→`M4a`）。测试断言已加严到校验 CAF/MP4 扫描与 WavPack 4 声道。
 - **本机 GUI 冒烟（UIA/Win32 + PrintWindow OCR，非完整人工视觉验收）**：实际启动 `cargo run -p x-music-app`；960×640 与 1120×720 窗口可渲染；侧栏底部无“已同步/设置”；新建歌单弹窗在 960 宽度仅显示封面、1120 宽度显示完整预览；播放条仅保留合并后的循环/随机按钮，键盘激活序列为 `随机播放 → 单曲循环 → 循环关闭 → 列表循环`；本地曲库首行、队列行双击后开始播放/暂停，单击不播放；最近页双击播放后当前顺序不变、重新点击“最近播放”后该曲置顶；在线搜索输入后右下角出现“正在搜索在线音乐…”进度卡并在请求结束后消失。
 
+### 3.12 2026-12-28 音乐库/本地音乐虚拟列表滚动修复（未提交）
+
+- **根因**：GPUI `ScrollHandle::offset().y` 向下滚动为负值；`track_table()` 直接把偏移传给 `virtual_row_range()`，后者又做 `max(0.0)`，导致滚动后仍按 `scroll_top = 0` 只渲染前 19 行，后续区域为空白。
+- **修复**：新增 `scroll_top_from_offset(offset_y)` 将 GPUI 负偏移换算成正向滚动距离，`track_table()` 统一使用；该列表同时服务音乐库、本地音乐、歌单、搜索、最近与收藏页。
+- **验证**：`cargo test -p x-music-app --quiet` 80 通过；`cargo check --workspace`、`cargo test --workspace --quiet` 190 通过；真实窗口 UIA 滚动验证音乐库与本地音乐在顶部、中段、底部均连续显示对应歌曲，底部可见到最后一首（“如果明天”）。
+
+### 3.13 2026-12-28 统一主题化垂直滚动条（未提交）
+
+- **问题**：GPUI `overflow_y_scroll()` 只处理滚轮/触摸板滚动，不绘制滚动条；此前所有滚动区域只能靠滚轮操作，没有可视轨道/滑块，也没有拖动或点击轨道跳转。
+- **实现**：新增 `crates/x-music-app/src/components/scrollbar.rs`。`vertical()` 根据 `ScrollHandle` 的 `max_offset`、`bounds` 与负 `offset` 绘制主题化轨道/滑块，返回 `Role::ScrollBar` 语义节点；`thumb_metrics()` 负责最小滑块高度、轨道可用行程与位移换算，并有 2 项单测。`XMusicApp` 新增 `ScrollbarDragState` 与 `begin_scrollbar_drag`/`drag_scrollbar_to`/`end_scrollbar_drag`，根节点统一处理左键拖动与松开（含移出窗口）。接入主内容区（覆盖音乐库/本地音乐/歌单/搜索/最近/收藏/歌单库所有页面）、侧栏歌单列表、队列抽屉、歌词面板、添加到歌单弹窗、新建歌单候选/已选/详情/Compact 弹窗滚动区；新增 `A11yScrollbar` 双语无障碍标签。
+- **验证**：`cargo test -p x-music-app -p x-music-i18n --quiet` 通过（app 82、i18n 10）；`cargo check --workspace`、`cargo test --workspace --quiet` 192 通过；真实窗口 UIA 验证 `xmusic-content-scrollbar`、`xmusic-queue-scrollbar`、`xmusic-create-candidate-scrollbar` 出现且坐标有效，主内容滚动条点击轨道约 70% 处与拖动到 95% 处均正确跳转/滚动歌曲列表。侧栏歌单、弹窗已选/详情、歌词等滚动条复用同一组件，尚待构造足够长内容做完整视觉验收。
+
 ## 4. 尚未完成的工作
 
 ### 4.1 人工验收（当前唯一主要缺口，勿误报为已完成）
@@ -228,7 +240,7 @@
 
 ## 7. 已知问题、错误和风险
 
-- **构建状态**：`cargo check --workspace`、`cargo test --workspace --quiet`（189 通过：app 79、core 43、engine 57、i18n 10）、`git diff --check` 通过；`cargo build -p x-music-app` 成功；`cargo fmt --all -- --check` 失败（历史未格式化）；残余警告为 dead-code/unused。
+- **构建状态**：`cargo check --workspace`、`cargo test --workspace --quiet`（192 通过：app 82、core 43、engine 57、i18n 10）、`git diff --check` 通过；`cargo build -p x-music-app` 成功；`cargo fmt --all -- --check` 失败（历史未格式化）；残余警告为 dead-code/unused。
 - **系统集成验证有限**：已确认 `system.rs` 隐藏窗口创建成功、`Shell_NotifyIconW(NIM_ADD)=1`、启动 5 秒无崩溃/无 stderr；托盘菜单点击、热键注册/响应、退出清理未人工验证；`FindWindowExW(HWND_MESSAGE, ...)` 探测未定位到消息窗口（消息窗口不参与常规查找），但 `CreateWindowExW`/NIM_ADD 已验证。Windows SMTC/任务栏缩略图未实现。
 - **在线 Provider**：社区多源 Provider 与 app 搜索/播放/歌词/封面已接通并通过解析/单测；真实应用内播放/下载/封面/歌词显示、失败/限流/无网络提示、在线曲目切歌队列与重启后离线复用尚未人工验证；社区第三方线路可用性与版权/合规需持续评估。
 - **多格式音频（自动集成已补，人工听音未完成）**：新增 `crates/x-music-engine/tests/multiformat.rs` 10 项集成测试，覆盖 Opus Ogg/CAF/MP4、WavPack 整型/浮点/4 声道/`.wvc`、Musepack SV7/SV8、Matroska MKA/WebM/MKV 多音轨、MP1/MP2 的扫描/探测/解码/真实回放；修复扫描层 WavPack 多声道与 CAF/MP4 Opus 元数据缺口。仍未覆盖/验收：WavPack DSD 拒绝样本、Musepack 长文件内存压力、Symphonia 0.6 升级后旧格式应用内真实播放回归、真实人工听音与 16 徽章 UI 布局。WavPack 与 Musepack 当前会把文件读入内存（WavPack 还读取 `.wvc`），大文件内存风险需评估；DSF/DFF 与 WMA 未实现。
@@ -236,7 +248,7 @@
 - **本地库风险**：扫描失败保护已有核心单测，但真实离线盘/无权限目录/锁文件与原生文件夹选择尚未人工验证；大型扁平目录歌词侧车查找仍有 O(N²) 优化空间；封面缓存坏文件/删除/重建跨进程恢复未人工验证。
 - **音频/crossfade**：`plays_generated_wav_through_output_stream_to_completion` 在真实输出流上通过；Windows 实际设备切换/独占/无声卡/九格式播放/听感与 crossfade 仍未人工确认；输出流错误后重建路径已修复并有编译/静态覆盖，仍需实机确认。
 - **持久化/退出**：已新增 `Drop for XMusicApp` flush 和 ReadFailed/UnsupportedVersion 只读保护，并有 storage 单测；正常关窗跨进程恢复、异常退出 `.tmp`、只读 ACL、真实锁文件仍需人工验证。
-- **工作区风险**：当前 HEAD `11ae64c`，工作区干净；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
+- **工作区风险**：当前 HEAD `11ae64c`，工作区有未提交的虚拟列表滚动修复与统一滚动条（`pages.rs`、`components/scrollbar.rs`、`app.rs`、各滚动组件、`TASK.md`、`AGENTS.md`）；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
 
 ## 8. 下一步（按优先级）
 
@@ -255,12 +267,12 @@
 ## 9. 继续工作时需要注意的上下文
 
 - **用户预期**：高审美标准、世界级现代桌面音乐播放器；拒绝模板感与“能编译就算完成”；四主题第一等公民，Editorial Mono 不得照搬暗色玻璃；默认 1120×720、最小 960×640，禁止缩放糊弄。
-- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，当前 HEAD `11ae64c` 且工作区干净；历史可用性修复/社区源在 `f84442d`，多格式第一轮在 `fa19839`；见 `git status`。
+- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，当前 HEAD `11ae64c` 且有未提交的虚拟列表滚动修复与统一滚动条；历史可用性修复/社区源在 `f84442d`，多格式第一轮在 `fa19839`；见 `git status`。
 - **权威顺序**：用户最新指令 > 更深层目录 `AGENTS.md`（当前无）> 根 `AGENTS.md` > `TASK.md` 快照 > 历史文档/设计稿。
 - **常用数据路径**：`app.state.library.tracks`、`app.state.library.playlists`、`app.state.library.track(id)`、`app.state.library.local_sources`、`app.state.library.local_roots`、`app.state.library.settings.provider_preferences`；度量类型 `LayoutMetrics`，统一用 `app.metrics()`；不要写不存在的 `app.state.tracks`/`app.track(id)`。
 - **重点保护**：`main.rs` 透明标题栏与 `WindowControlArea`；`text_input.rs` UTF-16/IME/选区安全；`app.rs` 引擎/扫描线程/托盘/持久化/模态焦点/快捷键守卫；`player_dock.rs` seek/volume 焦点与 `volume_dragging`；`components/mod.rs` 的 `AccessibleControl` 与共享辅助签名；`system.rs` 的 Win32 清理顺序。
 - **并行协作**：若启用 worker，必须给出互斥文件写集；共享文件（`app.rs`、`components/mod.rs`、`pages.rs`、`i18n/src/lib.rs`）一次只允许一个写者；主 Agent 必须审查 diff 并复跑 workspace 验证。当前无运行中的 worker。
-- **验证命令**：`cargo check --workspace`、`cargo test --workspace --quiet`（当前 189 通过）、`git diff --check`、`cargo fmt --all -- --check`（当前失败，仅记录）、`cargo run -p x-music-app`（启动 smoke 通过；本机可用 UIA/Win32 消息与 PrintWindow OCR 做有限自动化冒烟，但不能替代完整人工视觉/听音/IME/系统托盘验收）。
+- **验证命令**：`cargo check --workspace`、`cargo test --workspace --quiet`（当前 192 通过）、`git diff --check`、`cargo fmt --all -- --check`（当前失败，仅记录）、`cargo run -p x-music-app`（启动 smoke 通过；本机可用 UIA/Win32 消息与 PrintWindow OCR 做有限自动化冒烟，但不能替代完整人工视觉/听音/IME/系统托盘验收）。
 - **编辑与纪律**：使用 `apply_patch`；不修无关 bug；不做未要求的大重构；不引入未经说明的新依赖（`windows-sys` 已说明并仅限 Windows 目标）；文档/设计资产不要删；不得用注释测试、空实现或吞异常换取变绿；除非用户明确要求，不 commit/push/建分支/开 PR。
 
 ## 10. 未验证代码清单（明确标注）
@@ -270,7 +282,7 @@
 - [ ] **真实音频**：应用内播放 Flac/Mp3/Wav/Ogg/Aac/M4a/Aiff/Caf；暂停/恢复/seek/音量/上一首/下一首/随机/循环/自动下一首；crossfade 切换听感；音频错误横幅/设备不可用提示与重试（引擎生成 WAV 真实输出流测试已通过，应用内其余格式/听感未验收）。
 - [ ] **多格式音频（自动集成测试已补，人工听音/应用内验收未完成）**：`multiformat.rs` 10 项集成测试已覆盖 Ogg/CAF/MP4 Opus、WavPack 整型/浮点/4 声道/`.wvc`、Musepack SV7/SV8、Matroska MKA/WebM/MKV 多音轨、MP1/MP2 的扫描/探测/解码/真实回放；仍待人工听音、WavPack DSD 拒绝样本、Musepack 长文件内存、seek/trim/暂停恢复边界、Symphonia 0.6 升级后旧格式真实播放应用内回归、`storage.rs` 新扩展名在线缓存跨进程与 Local 页 16 格式徽章三断点布局目视验收。
 - [ ] **封面/歌词**：真实内嵌封面缓存、显示、裁切、回退与歌单拼贴；同步/翻译/纯文本歌词高亮、点击 seek、翻译开关。
-- [ ] **多选/右键/拖放/虚拟列表**：Ctrl/Shift 与复选框多选、全选/清除、批量收藏/队列/歌单/导入/移除、上下文菜单各动作、自建歌单曲目拖放与队列拖放、长列表滚动与可视范围渲染。
+- [ ] **多选/右键/拖放/虚拟列表**：Ctrl/Shift 与复选框多选、全选/清除、批量收藏/队列/歌单/导入/移除、上下文菜单各动作、自建歌单曲目拖放与队列拖放、长列表滚动与可视范围渲染；**音乐库/本地音乐虚拟列表滚动修复与主内容/队列/新建歌单候选滚动条已完成 UIA 冒烟（含轨道点击/滑块拖动），其余页面滚动与完整视觉未验收**。
 - [ ] **在线功能（社区多源）**：应用内在线搜索、点击结果播放/暂停/seek/切歌、320k 下载缓存与重试、歌词/翻译与封面显示、错误/断网/限流提示；确认界面不显示 Provider 名称/Provider 卡片/接口地址；`provider_preferences` 持久化与重启恢复（UI 已隐藏来源设置）。
 - [ ] **普通非 local 曲目持久化回归**：core 单测已覆盖；app 保存时剔除在线临时曲目与引用清理需跨进程验证。
 - [ ] **Windows 系统集成**：托盘图标可见性/右键菜单/左键显示/退出、托盘文案随语言/播放状态更新、全局媒体键响应、退出后图标与热键清理；任务栏/窗口类图标已嵌入并验证句柄非空，实际视觉效果未人工确认；SMTC/任务栏缩略图未实现。
@@ -280,4 +292,4 @@
 
 ## 11. 本次复核记录
 
-复核时间 2026-12-28：分支 `main` / 代码提交 `11ae64c`（前序 `8dcfe93` 交接文档），工作区干净并已推送；`cargo test --workspace --quiet` 通过 **189** 个测试（app 79、core 43、engine 57、i18n 10）；`cargo test -p x-music-engine --test multiformat -- --nocapture` 10 项通过、无硬件跳过日志；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍因历史未格式化失败。本轮已在真实窗口中完成 UIA/Win32 + PrintWindow OCR 冒烟（960×640/1120×720 启动、侧栏入口移除、新建歌单精简/宽屏预览、合并随机循环循环、本地与队列行双击播放、最近页延迟刷新、在线搜索右下角进度卡）。**未完成项：四主题×双语×三断点完整视觉、真实封面/歌词/翻译、CUE 区间应用内播放、多格式应用内人工听音、在线缓存跨进程重启、托盘/媒体键、IME/读屏、持久化 ACL/异常退出、全仓 rustfmt；不得将本记录表述为完整人工验收通过。**
+复核时间 2026-12-28：分支 `main` / 代码提交 `11ae64c`（前序 `8dcfe93` 交接文档），当前工作区有未提交的虚拟列表滚动修复与统一滚动条；`cargo test --workspace --quiet` 通过 **192** 个测试（app 82、core 43、engine 57、i18n 10）；`cargo test -p x-music-engine --test multiformat -- --nocapture` 10 项通过、无硬件跳过日志；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍因历史未格式化失败。本轮已在真实窗口中完成 UIA/Win32 冒烟（960×640/1120×720 启动、侧栏入口移除、新建歌单精简/宽屏预览、合并随机循环循环、本地与队列行双击播放、最近页延迟刷新、在线搜索右下角进度卡、音乐库/本地音乐虚拟列表滚动顶部/中段/底部显示完整，以及主内容/队列/新建歌单候选滚动条出现与主内容轨道点击/滑块拖动）。**未完成项：四主题×双语×三断点完整视觉、真实封面/歌词/翻译、CUE 区间应用内播放、多格式应用内人工听音、在线缓存跨进程重启、托盘/媒体键、IME/读屏、持久化 ACL/异常退出、全仓 rustfmt；不得将本记录表述为完整人工验收通过。**

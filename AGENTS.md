@@ -24,14 +24,16 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 4. 对应视觉稿：`design/index.html` 的 `#aurora-now`、`#aurora-search`、`#neon-playlist`、`#vinyl-library`、`#editorial-create`，以及 `design/previews/`、`design/research/players/`。
 5. 再读要改的源码与调用方。
 
-**交接基线（2026-12-28，代码提交 `11ae64c`，工作区干净）：**
+**交接基线（2026-12-28，代码提交 `11ae64c` + 虚拟列表滚动修复/统一主题化滚动条未提交）：**
 
-- `cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**189 个测试**：`x-music-app` 79、`x-music-core` 43、`x-music-engine` 57、`x-music-i18n` 10；engine 含 10 项 `multiformat.rs` 集成测试），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt）。残余警告为 dead-code/unused，不影响构建。
+- `cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**192 个测试**：`x-music-app` 82、`x-music-core` 43、`x-music-engine` 57、`x-music-i18n` 10；engine 含 10 项 `multiformat.rs` 集成测试），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt）。残余警告为 dead-code/unused，不影响构建。
 - 已完成：持久化领域层/磁盘层并接入 `app.rs`；无障碍/键盘/模态焦点与队列列表导航；`TextInput` UTF-16/IME 安全修复；视觉审查收尾与四主题令牌迁移；`x-music-engine`（本地曲库扫描/进度/取消、元数据/封面/歌词解析、音频解码、cpal 真实输出与 crossfade、队列/随机/循环/seek/暂停恢复、Provider 协议/注册表）；集成提交 `009ae24` 与后续 `6601b5e` 已把引擎、本地扫描/播放、封面缓存、ToastKind、歌单库、多选/右键/拖放/虚拟列表、在线 Provider、托盘/媒体键接入应用；2026-12-25 已将默认在线源切换为社区多源 Provider（原 GD Studio 已移除）。2026-12-25 修复已提交于 f84442d：扫描部分失败保留旧曲目与歌单、核心随机/循环队列、隐藏曲目索引映射、持久化队列索引、crossfade 跨回调、输出流错误重建、LRC 溢出、翻译去重、5.1 降混、只读状态保护、退出 flush、Toast 避让、真实拼贴与禁用态、扫描取消按钮重复 a11y ID 启动崩溃。
 - **已彻底移除演示数据**：无 `AppState::demo`/`Library::demo`/演示曲目/演示歌单/模拟播放兜底；首次启动、坏文件恢复与旧状态迁移后均为真实空库；历史 `state.json` 中演示曲目、6 个演示歌单和无来源本地行会在加载清洗时移除；Discover 空库显示导入/搜索入门引导。已新增 Windows 多尺寸 `.ico` 资源（`assets/x-music.ico`、`assets/x-music.rc`、`build.rs` + `embed-resource`）并接入任务栏/标题栏窗口类图标与托盘图标；exe 图标提取与运行窗口 `GCLP_HICON`/`GCLP_HICONSM` 非空已验证。
 - **CUE/APE、在线缓存、最近播放与设置开关**：`x-music-engine` 支持 APE（`ape-decoder 0.3.2` 已 vendored 到 `vendor/ape-decoder` 并通过 `[patch.crates-io]` 修复 3.95–3.98/3980 熵解码分支），扫描同目录 `.cue`（UTF-8/BOM/GB18030/UTF-16，多 `FILE`）展开为独立曲目，按 `(path, start_ms)` 生成稳定本地 ID，播放引擎新增 `play_path_range`/`PlaybackEngine::play_path_range` 按 CUE 区间截取；真实 `E:\music\alan\CDImage.ape` 已用临时探针在 release 下验证首/尾区间（含 331653ms 起点）解码推进与 500ms 区间结束事件。在线音频下载后转为带 `LocalSource.cached=true` 的持久化本地曲目，使用稳定 `provider+remote` 缓存路径（兼容旧 `online-{trackid:08x}.mp3` 回退），重启/重扫保留缓存、封面 `cover_path` 持久化，已缓存或旧缓存命中时不再调用 Provider 取流；主题切换已移除 Toast（不再显示切换倒计时进度）。2026-12-28 起 `record_recent()` 底层立即更新历史，但 `XMusicApp::recent_view_ids` 在进入最近页时快照，因此当前列表顺序在重新载入最近页前不变。标题栏与 `Ctrl+,` 统一走 `toggle_settings()`：在设置页再次触发会返回上一页（无历史时回 Discover）；侧栏左下角“已同步”和设置入口已移除。主界面标题栏已移除语言切换按钮，语言仅在设置页切换。
 - **社区多源在线 Provider（已提交于 f84442d）**：移除 GD Studio，`provider_community.rs` 并行搜索网易/QQ/酷狗/酷我四平台；流地址按社区线路池顺序尝试并带健康度降权和失败冷却（网易 bileizhen/qjqq/官方，QQ vkeys/yuafeng/cyapi，酷我 nmobi/mobi/anti/海棠，酷狗 kxwa/cyapi/官方）；歌词/封面优先平台接口，酷我歌词/封面用网易或 QQ 同名匹配兜底；缓存支持 mp3/flac/m4a 等扩展名自动识别。
 - **2026-12-28 新增完成**：§4.3 七项界面交互修改已实现（新建歌单精简、150ms 延迟的统一右下角操作进度、最近页快照刷新、双击播放、侧栏底部入口移除、随机合并进列表循环按钮、本地页移除“本地曲库已就绪”大图标/提示）；新增 `crates/x-music-engine/tests/multiformat.rs` 10 项真实多格式集成测试并修复 WavPack 多声道/CAF/MP4 Opus 扫描元数据。已用 UIA/Win32 + PrintWindow OCR 做 960/1120 有限冒烟（启动、新建歌单、合并模式、本地/队列双击、最近页延迟刷新、在线搜索进度卡）。
+- **最新未提交修复**：音乐库/本地音乐共享的 `track_table()` 虚拟列表误把 GPUI 向下滚动的负 `ScrollHandle.offset().y` 当作 0，导致滚动后只显示前 19 行。`scroll_top_from_offset()` 换算正向距离后，音乐库/本地音乐（以及共用 `track_table` 的歌单/搜索/最近/收藏）滚动时持续更新行范围；UIA 已验证顶部/中段/底部显示完整。
+- **统一主题化滚动条（未提交）**：GPUI 默认不绘制滚动条；新增 `crates/x-music-app/src/components/scrollbar.rs` 的 `vertical()`、`thumb_metrics()`，以及 `XMusicApp` 的全局 `ScrollbarDragState` 拖动处理。已接入主内容区（覆盖音乐库/本地音乐/歌单/搜索/最近/收藏/歌单库）、侧栏歌单、队列抽屉、歌词面板、添加到歌单弹窗、新建歌单候选/已选/详情/Compact 弹窗滚动区；支持轨道点击、角色 `ScrollBar`、双语标签与拖动滑块。UIA 已实测主内容/队列/新建候选滚动条出现，主内容轨道点击与滑块拖动可移动列表。
 - **GUI 仍未完成完整人工验收**：社区 Provider 的临时引擎探针已实测四平台搜索/320k 取流/歌词/封面/下载；真实窗口冒烟有限，四主题 × 双语 × 三断点完整视觉、应用内在线播放/缓存重启离线复用、真实 CUE 区间 UI 播放/seek、多选/右键/拖放/虚拟列表、键盘/IME/读屏、托盘菜单/媒体键、全多格式人工听音仍待确认。
 - 不要用删功能、注释测试或把错误藏进空实现来“变绿”。
 
@@ -57,6 +59,7 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 | `crates/x-music-app/src/a11y.rs`（本轮新增） | 稳定 `FocusKey`、`FocusRegistry`、`is_activation_key`；焦点句柄按业务 key 跨渲染持久保存。 |
 | `crates/x-music-app/src/storage.rs`（本轮新增） | 磁盘加载/保存、坏文件隔离备份、原子写入、Windows 锁重试、节流自动保存与退出 flush（`PersistenceManager`）。 |
 | `crates/x-music-app/src/operations.rs` | `OperationTracker`/`OperationKind`/`operation_segments`：统一右下角操作进度，150ms 延迟显示、瞬时操作不显示进度条。 |
+| `crates/x-music-app/src/components/scrollbar.rs` | 主题化垂直滚动条（轨道/滑块/拖动/无障碍）与 `thumb_metrics()` 单测；由各滚动容器包装后调用。 |
 | `crates/x-music-app/src/theme.rs` | 四套主题颜色/材质/阴影/字体角色令牌；组件只消费令牌。 |
 | `crates/x-music-app/src/responsive.rs` | `Breakpoint`、`LayoutMetrics`、`layout_for_width(width)`；实际度量类型名是 **`LayoutMetrics`**，不要在组件另造 `ResponsiveMetrics` 或重复为 `XMusicApp` 写 `metrics()`。 |
 | `crates/x-music-app/src/text_input.rs` | 自绘 `TextInput` 实体、选区、剪贴板、UTF-8/UTF-16 偏移转换、IME/焦点与 ARIA 基础。修改时优先保持 IME 与选区安全。 |
@@ -127,14 +130,14 @@ cargo run -p x-music-app
 ```
 
 - 验证顺序：先针对改动 crate/单测，再整个 workspace；任何 worker 的局部检查结果都要由主 Agent 检查 diff 并复跑全量 `cargo check --workspace` 后采信。
-- 当前基线（2026-12-28）：`cargo check --workspace`、`cargo test --workspace --quiet` 全绿，测试为 `x-music-app` 79 个、`x-music-core` 43 个、`x-music-engine` 57 个（含 10 项 `multiformat.rs` 集成测试）、`x-music-i18n` 10 个（共 189 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化）。
+- 当前基线（2026-12-28）：`cargo check --workspace`、`cargo test --workspace --quiet` 全绿，测试为 `x-music-app` 82 个、`x-music-core` 43 个、`x-music-engine` 57 个（含 10 项 `multiformat.rs` 集成测试）、`x-music-i18n` 10 个（共 192 个）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未格式化）。
 - UI 改动不能只凭“能编译”宣称完成：必须在 Windows 上实际启动 `cargo run -p x-music-app`，至少人工检查 960×640、1120×720、>=1360 宽度，四套主题，简体中文/English，以及滚动、hover、focus、弹窗、歌词、播放条、多选/右键/拖放/虚拟列表、键盘/IME/屏幕阅读器状态、托盘/媒体键行为。**当前已完成编译/单测/真实多格式引擎集成测试/真实 WAV 与 APE 区间引擎播放/`E:\music` 297 首扫描/960×640 与 1120×720 UIA/OCR 有限冒烟；完整 GUI 视觉/听觉/在线缓存重启/托盘菜单/媒体键/IME 人工验收仍未完成**。
 - 不要编造验证结果；若因编译阻塞或环境限制没运行某项验证，明确写出“未验证”。
 
 ## 10. Git 与交接工作流
 
 - 当前分支 `main`，跟踪 `origin/main`。最近提交：`6601b5e feat: complete feature pass and add online provider`、`db31ffb docs: update handoff baseline after playback integration`、`009ae24 feat: wire local library scanning and playback into app`、`523bcec feat: add engine crate for local library, lyrics and playback`。
-- 2026-12-28 已提交 `11ae64c feat: refine playback interactions and validate multi-format audio`（§4.3 七项交互修改、操作进度、多格式集成测试、扫描层修复与交接文档），工作区干净并已推送；后续提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
+- 2026-12-28 已提交 `11ae64c feat: refine playback interactions and validate multi-format audio`（§4.3 七项交互修改、操作进度、多格式集成测试、扫描层修复与交接文档）；当前工作区有未提交的虚拟列表滚动修复、统一滚动条与交接文档更新；后续提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
 - `TASK.md` 是权威交接文档；恢复或暂停工作时先核对它与实际 `git status` / `git diff` / 编译结果是否一致。
 - 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先做 Windows GUI 实机验收（空库入门、本地文件夹扫描/进度/取消、真实播放/暂停/seek/音量/切歌/crossfade、真实封面、歌词纯文本/同步/翻译、多选/右键/拖放/虚拟列表、Toast/歌单库页、键盘/IME/焦点、四主题/双语/三断点、托盘/媒体键）→ 持久化重启/权限/异常退出实测 → 人工验收在线搜索/播放/下载/歌词/封面与断网/限流重试（界面不得显示来源/Provider）；`cargo fmt` 全仓整理仅在用户同意后做。
 - 暂停交接时不要改业务代码；更新 `TASK.md` 记录目标、已完成/未完成、主要文件、技术决策、已知问题、验证状态、下一步与未验证清单，最后检查 `git status` / `git diff`。

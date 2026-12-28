@@ -11,6 +11,7 @@ pub mod playlist_page;
 pub mod search_page;
 pub mod settings;
 pub mod sidebar;
+pub mod scrollbar;
 pub mod titlebar;
 
 use std::rc::Rc;

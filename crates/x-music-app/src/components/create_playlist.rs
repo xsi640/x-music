@@ -7,7 +7,7 @@ use x_music_i18n::{MessageKey, format_number, format_total_duration, tr, trf};
 use crate::{
     a11y::is_activation_key,
     app::{ModalFocusKey, XMusicApp, list_focus_move_for_key, list_focus_target},
-    components::{AccessibleControl, icon_button, pages},
+    components::{AccessibleControl, icon_button, pages, scrollbar},
     covers, icons,
 };
 
@@ -84,6 +84,9 @@ pub fn render(
     let desc_input = app.create_desc_input.clone();
     let filter_input = app.create_filter_input.clone();
     let create_scroll = app.create_scroll.clone();
+    let create_details_scroll = app.create_details_scroll.clone();
+    let create_selected_scroll = app.create_selected_scroll.clone();
+    let create_body_scroll = app.create_body_scroll.clone();
     let container_focus = app.modal_focus_handle(ModalFocusKey::CreateContainer, cx);
     let close_focus = app.modal_focus_handle(ModalFocusKey::CreateClose, cx);
     let cancel_focus = app.modal_focus_handle(ModalFocusKey::CreateCancel, cx);
@@ -294,10 +297,11 @@ pub fn render(
         .flex_1()
         .min_h(px(0.0))
         .overflow_y_scroll()
+        .track_scroll(&create_details_scroll)
         .flex()
         .flex_col()
         .gap(px(12.0))
-        .pr(px(3.0))
+        .pr(px(12.0))
         .child(preview_card)
         .child(
             div()
@@ -334,6 +338,24 @@ pub fn render(
                 }),
         );
 
+    let details_scroll_view = div()
+        .relative()
+        .flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .flex_col()
+        .child(details_scroll)
+        .children(scrollbar::vertical(
+            app,
+            cx,
+            "xmusic-create-details-scrollbar",
+            &create_details_scroll,
+            &theme,
+            0.0,
+            0.0,
+        ));
+
     let details_column = div()
         .when(compact, |el| el.w_full())
         .when(!compact, |el| el.w(px(left_width)).h_full())
@@ -341,7 +363,7 @@ pub fn render(
         .min_h(px(0.0))
         .flex()
         .flex_col()
-        .child(details_scroll);
+        .child(details_scroll_view);
 
     let mut selected_rows = Vec::new();
     for (index, track) in selected_tracks.iter().enumerate() {
@@ -461,15 +483,32 @@ pub fn render(
             )
             .into_any_element()
     } else {
-        div()
+        let selected_scroll_area = div()
             .id("create-selected-list")
             .flex()
             .flex_col()
             .gap(px(1.0))
             .max_h(px(selected_list_height))
             .overflow_y_scroll()
+            .track_scroll(&create_selected_scroll)
             .p(px(5.0))
-            .children(selected_rows)
+            .pr(px(12.0))
+            .children(selected_rows);
+        div()
+            .relative()
+            .flex()
+            .w_full()
+            .flex_col()
+            .child(selected_scroll_area)
+            .children(scrollbar::vertical(
+                app,
+                cx,
+                "xmusic-create-selected-scrollbar",
+                &create_selected_scroll,
+                &theme,
+                2.0,
+                0.0,
+            ))
             .into_any_element()
     };
 
@@ -752,7 +791,7 @@ pub fn render(
             )
             .into_any_element()
     } else {
-        div()
+        let candidate_scroll_area = div()
             .id("create-candidate-scroll")
             .flex_1()
             .min_h(px(0.0))
@@ -761,8 +800,25 @@ pub fn render(
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .pr(px(4.0))
-            .children(candidate_rows)
+            .pr(px(12.0))
+            .children(candidate_rows);
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex_col()
+            .child(candidate_scroll_area)
+            .children(scrollbar::vertical(
+                app,
+                cx,
+                "xmusic-create-candidate-scrollbar",
+                &create_scroll,
+                &theme,
+                2.0,
+                0.0,
+            ))
             .into_any_element()
     };
 
@@ -1069,7 +1125,7 @@ pub fn render(
         .overflow_hidden()
         .child(header)
         .child(if compact {
-            div()
+            let body_scroll_area = div()
                 .id("create-playlist-body-compact")
                 .flex_1()
                 .min_h(px(0.0))
@@ -1079,8 +1135,27 @@ pub fn render(
                 .px(px(body_pad))
                 .py(px(12.0))
                 .overflow_y_scroll()
+                .track_scroll(&create_body_scroll)
                 .child(details_column)
-                .child(right_column)
+                .child(right_column);
+            div()
+                .id("create-playlist-body-compact-shell")
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex_col()
+                .child(body_scroll_area)
+                .children(scrollbar::vertical(
+                    app,
+                    cx,
+                    "xmusic-create-body-scrollbar",
+                    &create_body_scroll,
+                    &theme,
+                    4.0,
+                    2.0,
+                ))
         } else {
             div()
                 .id("create-playlist-body")

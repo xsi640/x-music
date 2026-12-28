@@ -11,8 +11,8 @@ use std::{
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, Modifiers,
-    PathPromptOptions, Render, ScrollHandle, SharedString, Subscription, Task, WeakFocusHandle,
-    Window, actions, div, prelude::*, px,
+    MouseButton, MouseMoveEvent, PathPromptOptions, Render, ScrollHandle, SharedString,
+    Subscription, Task, WeakFocusHandle, Window, actions, div, point, prelude::*, px,
 };
 use x_music_core::{
     AppState, AudioFormat, CoverId, LocalSource, LyricLine, Playlist, PlaylistId, RepeatMode, Route,
@@ -105,6 +105,15 @@ pub enum ToastKind {
     Info,
     Success,
     Error,
+}
+
+#[derive(Clone)]
+struct ScrollbarDragState {
+    handle: ScrollHandle,
+    track_top: f32,
+    track_height: f32,
+    thumb_height: f32,
+    grab_offset: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +322,11 @@ pub struct XMusicApp {
     pub sidebar_playlists_scroll: ScrollHandle,
     pub queue_scroll: ScrollHandle,
     pub create_scroll: ScrollHandle,
+    pub create_details_scroll: ScrollHandle,
+    pub create_selected_scroll: ScrollHandle,
+    pub create_body_scroll: ScrollHandle,
+    pub add_to_playlist_scroll: ScrollHandle,
+    scrollbar_drag: Option<ScrollbarDragState>,
     pub main_focus: FocusHandle,
     pub dock_seek_focus: FocusHandle,
     pub dock_volume_focus: FocusHandle,
@@ -668,6 +682,11 @@ impl XMusicApp {
             sidebar_playlists_scroll: ScrollHandle::new(),
             queue_scroll: ScrollHandle::new(),
             create_scroll: ScrollHandle::new(),
+            create_details_scroll: ScrollHandle::new(),
+            create_selected_scroll: ScrollHandle::new(),
+            create_body_scroll: ScrollHandle::new(),
+            add_to_playlist_scroll: ScrollHandle::new(),
+            scrollbar_drag: None,
             main_focus: cx.focus_handle(),
             dock_seek_focus: cx.focus_handle().tab_stop(true),
             dock_volume_focus: cx.focus_handle().tab_stop(true),
@@ -1132,6 +1151,62 @@ impl XMusicApp {
         self.selected_track_ids.clear();
         self.selection_anchor = None;
         self.context_menu = None;
+    }
+
+    pub(crate) fn begin_scrollbar_drag(
+        &mut self,
+        handle: ScrollHandle,
+        track_top: f32,
+        track_height: f32,
+        thumb_height: f32,
+        pointer_y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let max_scroll = f32::from(handle.max_offset().y).max(0.0);
+        let current = (-f32::from(handle.offset().y)).clamp(0.0, max_scroll);
+        let travel = (track_height - thumb_height).max(0.0);
+        let thumb_top = if max_scroll > 0.0 && travel > 0.0 {
+            (current / max_scroll) * travel
+        } else {
+            0.0
+        };
+        let local_y = pointer_y - track_top;
+        let grab_offset = if local_y >= thumb_top && local_y <= thumb_top + thumb_height {
+            local_y - thumb_top
+        } else {
+            thumb_height / 2.0
+        };
+        self.scrollbar_drag = Some(ScrollbarDragState {
+            handle,
+            track_top,
+            track_height,
+            thumb_height,
+            grab_offset,
+        });
+        self.drag_scrollbar_to(pointer_y, cx);
+    }
+
+    pub(crate) fn drag_scrollbar_to(&mut self, pointer_y: f32, cx: &mut Context<Self>) {
+        let Some(drag) = self.scrollbar_drag.clone() else {
+            return;
+        };
+        let max_scroll = f32::from(drag.handle.max_offset().y).max(0.0);
+        let travel = (drag.track_height - drag.thumb_height).max(0.0);
+        let thumb_top = (pointer_y - drag.track_top - drag.grab_offset).clamp(0.0, travel);
+        let ratio = if travel > 0.0 {
+            thumb_top / travel
+        } else {
+            0.0
+        };
+        drag.handle
+            .set_offset(point(px(0.0), px(-(ratio * max_scroll))));
+        cx.notify();
+    }
+
+    pub(crate) fn end_scrollbar_drag(&mut self, cx: &mut Context<Self>) {
+        if self.scrollbar_drag.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub fn play_track(&mut self, id: TrackId, cx: &mut Context<Self>) {
@@ -3962,6 +4037,21 @@ impl Render for XMusicApp {
                     }
                 }
             }))
+            .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
+                if app.scrollbar_drag.is_some()
+                    && event.pressed_button == Some(MouseButton::Left)
+                {
+                    app.drag_scrollbar_to(f32::from(event.position.y), cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| app.end_scrollbar_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| app.end_scrollbar_drag(cx)),
+            )
             .on_action(cx.listener(|app, _: &TogglePlayback, window, cx| {
                 if app.global_shortcut_allowed(window, cx) {
                     app.toggle_playback(cx);
@@ -4049,15 +4139,34 @@ impl Render for XMusicApp {
             .overflow_hidden()
             .child(components::sidebar::render(self, window, cx));
 
-        let content = div()
+        let content_scroll_area = div()
             .id("xmusic-content-scroll")
             .flex_1()
             .min_w(px(0.0))
+            .min_h(px(0.0))
+            .w_full()
             .h_full()
             .overflow_y_scroll()
             .track_scroll(&content_scroll)
             .on_scroll(cx.listener(|_app, _event, _window, cx| cx.notify()))
             .child(components::pages::render(self, window, cx));
+        let content = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex_col()
+            .child(content_scroll_area)
+            .children(components::scrollbar::vertical(
+                self,
+                cx,
+                "xmusic-content-scrollbar",
+                &content_scroll,
+                &theme,
+                2.0,
+                4.0,
+            ));
 
         let mut main_area = div()
             .flex_1()

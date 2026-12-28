@@ -7,7 +7,7 @@ use x_music_i18n::{Locale, MessageKey, Region, format_number, tr, trf};
 use crate::{
     a11y::FocusKey,
     app::XMusicApp,
-    components::{A11yState, AccessibleControl, empty_state, icon_button, pill_button},
+    components::{A11yState, AccessibleControl, empty_state, icon_button, pill_button, scrollbar},
     covers, icons,
 };
 
@@ -385,8 +385,7 @@ pub fn render(
     if has_track {
         body = body.child(toolbar);
     }
-    let body = body.child(
-        div()
+    let lyrics_scroll_area = div()
             .id("lyrics-panel-scroll")
             .flex_1()
             .min_h(px(0.0))
@@ -407,7 +406,25 @@ pub fn render(
                     .pt(px(4.0))
                     .pb(px(24.0))
                     .children(lyrics_lines),
-            ),
+            );
+    let body = body.child(
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex_col()
+            .child(lyrics_scroll_area)
+            .children(scrollbar::vertical(
+                app,
+                cx,
+                "xmusic-lyrics-scrollbar",
+                &lyrics_scroll,
+                &theme,
+                4.0,
+                2.0,
+            )),
     );
 
     let quality_meta = if let Some(track) = track.as_ref() {

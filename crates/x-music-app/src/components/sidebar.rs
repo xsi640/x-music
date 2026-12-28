@@ -556,7 +556,7 @@ pub fn render(
         }
     }
 
-    let mut playlist_list = div()
+    let mut playlist_scroll = div()
         .id(playlists_scroll_id)
         .flex_1()
         .min_h(px(0.0))
@@ -566,8 +566,26 @@ pub fn render(
         .px(px(if compact { 12.0 } else { 10.0 }))
         .pb(px(8.0));
     for child in playlist_children {
-        playlist_list = playlist_list.child(child);
+        playlist_scroll = playlist_scroll.child(child);
     }
+    let playlists_scroll_handle = app.sidebar_playlists_scroll.clone();
+    let playlist_list = div()
+        .relative()
+        .flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .flex_col()
+        .child(playlist_scroll)
+        .children(crate::components::scrollbar::vertical(
+            app,
+            cx,
+            "xmusic-sidebar-scrollbar",
+            &playlists_scroll_handle,
+            &theme,
+            2.0,
+            1.0,
+        ));
 
     let playlist_section = if compact {
         div()

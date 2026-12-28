@@ -14,7 +14,7 @@ use crate::{
     },
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, icon_button, pages,
-        row_play_requested,
+        row_play_requested, scrollbar,
     },
     covers, icons,
     operations::{OperationActivity, OperationKind, operation_segments},
@@ -515,7 +515,7 @@ fn queue_drawer(
             ))
             .into_any_element()
     } else {
-        div()
+        let queue_scroll_area = div()
             .id("queue-scroll")
             .flex()
             .flex_1()
@@ -528,7 +528,24 @@ fn queue_drawer(
             .flex_col()
             .gap(px(3.0))
             .p(px(8.0))
-            .children(rows)
+            .children(rows);
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex_col()
+            .child(queue_scroll_area)
+            .children(scrollbar::vertical(
+                app,
+                cx,
+                "xmusic-queue-scrollbar",
+                &queue_scroll,
+                theme,
+                4.0,
+                3.0,
+            ))
             .into_any_element()
     };
 
@@ -1121,19 +1138,38 @@ fn add_to_playlist_modal(
             ))
             .into_any_element()
     } else {
-        div()
+        let add_scroll = app.add_to_playlist_scroll.clone();
+        let scroll_area = div()
             .id("add-playlist-scroll")
             .flex()
             .flex_1()
             .min_h(px(0.0))
             .overflow_y_scroll()
+            .track_scroll(&add_scroll)
             .role(Role::ListBox)
             .accessibility_id("add-playlist-listbox")
             .aria_label(tr(locale, MessageKey::DiscoverAddToPlaylist))
             .flex_col()
             .gap(px(5.0))
             .p(px(10.0))
-            .children(playlist_rows)
+            .children(playlist_rows);
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex_col()
+            .child(scroll_area)
+            .children(scrollbar::vertical(
+                app,
+                cx,
+                "xmusic-add-playlist-scrollbar",
+                &add_scroll,
+                theme,
+                4.0,
+                2.0,
+            ))
             .into_any_element()
     };
 

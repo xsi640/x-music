@@ -992,6 +992,10 @@ pub(crate) enum TrackPlayContext {
 const TRACK_TABLE_HEADER_ALLOWANCE: f32 = 720.0;
 const TRACK_TABLE_OVERSCAN_ROWS: usize = 8;
 
+fn scroll_top_from_offset(offset_y: f32) -> f32 {
+    (-offset_y).max(0.0)
+}
+
 /// Compute a conservative visible row window for a large track table.
 ///
 /// The root scroll container also scrolls page headers, so the table's exact
@@ -1054,7 +1058,7 @@ pub(crate) fn track_table(
     let ordered_ids: Vec<TrackId> = tracks.iter().map(|track| track.id).collect();
     let row_stride = row_height + 1.0;
     let viewport_height = (app.height - TITLEBAR_HEIGHT - PLAYER_DOCK_HEIGHT).max(240.0);
-    let scroll_top = app.content_scroll.offset().y.as_f32();
+    let scroll_top = scroll_top_from_offset(app.content_scroll.offset().y.as_f32());
     let (row_start, row_end) =
         virtual_row_range(tracks.len(), row_stride, scroll_top, viewport_height);
 
@@ -2558,7 +2562,18 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{playlist_grid_columns, virtual_row_range};
+    use super::{playlist_grid_columns, scroll_top_from_offset, virtual_row_range};
+
+    #[test]
+    fn scroll_top_uses_gpui_negative_offset_convention() {
+        assert_eq!(scroll_top_from_offset(0.0), 0.0);
+        assert_eq!(scroll_top_from_offset(-420.0), 420.0);
+        assert_eq!(scroll_top_from_offset(16.0), 0.0);
+        let (start, end) = virtual_row_range(1000, 57.0, scroll_top_from_offset(-30_000.0), 600.0);
+        assert!(start > 480);
+        assert!(end > start);
+        assert!(end - start <= 64);
+    }
 
     #[test]
     fn virtual_row_range_covers_visible_rows_with_overscan() {
