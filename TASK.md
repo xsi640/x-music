@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28（Asia/Shanghai）
 >
-> 当前状态：**已完成 `TASK.md` §4.3 的 7 项界面与交互修改（新建歌单精简、统一右下角操作进度、最近播放延迟刷新、双击播放、移除左下角入口、合并随机与循环、精简本地音乐页），并补齐多格式音频真实集成测试（Opus/Ogg/CAF/MP4、WavPack 整型/浮点/多声道/`.wvc`、Musepack SV7/SV8、Matroska MKA/WebM/MKV、MP1/MP2，共 10 项）、修复扫描层 WavPack 多声道与 CAF/MP4 Opus 元数据缺口**。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**189 个测试**：app 79、core 43、engine 57、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。当前 HEAD `8dcfe93`（`docs: record multi-format commit state in handoff`），七项交互修改、操作进度、多格式集成测试及扫描层修复均**未提交**，工作区有未提交改动，勿擅自 commit/push。已在本机通过 UIA/Win32 消息与窗口截图 OCR 验证：960×640/1120×720 启动、新建歌单封面精简与宽屏预览、合并播放模式循环、本地与队列双击播放、最近页延迟刷新、在线搜索右下角进度卡。**完整四主题×双语×三断点视觉、真实听音、CUE 区间应用内播放、在线缓存跨进程重启、托盘菜单/媒体键、IME/读屏与全多格式应用内人工验收仍未完成。**
+> 当前状态：**已完成 `TASK.md` §4.3 的 7 项界面与交互修改（新建歌单精简、统一右下角操作进度、最近播放延迟刷新、双击播放、移除左下角入口、合并随机与循环、精简本地音乐页），并补齐多格式音频真实集成测试（Opus/Ogg/CAF/MP4、WavPack 整型/浮点/多声道/`.wvc`、Musepack SV7/SV8、Matroska MKA/WebM/MKV、MP1/MP2，共 10 项）、修复扫描层 WavPack 多声道与 CAF/MP4 Opus 元数据缺口**。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**189 个测试**：app 79、core 43、engine 57、i18n 10），`git diff --check` 通过；`cargo fmt --all -- --check` 历史基线失败。当前代码提交 `11ae64c feat: refine playback interactions and validate multi-format audio`（前序 `8dcfe93` 为交接文档提交），功能改动已提交推送，工作区干净；后续除非用户明确要求，不擅自 commit/push。已在本机通过 UIA/Win32 消息与窗口截图 OCR 验证：960×640/1120×720 启动、新建歌单封面精简与宽屏预览、合并播放模式循环、本地与队列双击播放、最近页延迟刷新、在线搜索右下角进度卡。**完整四主题×双语×三断点视觉、真实听音、CUE 区间应用内播放、在线缓存跨进程重启、托盘菜单/媒体键、IME/读屏与全多格式应用内人工验收仍未完成。**
 
 ## 1. 当前任务目标
 
@@ -17,10 +17,11 @@
 
 ## 2. Git 快照与工作区
 
-核对时间：2026-12-28。分支 `main`，跟踪 `origin/main`，最新提交见下方（代码提交 `fa19839`，交接文档提交 `df248c1` 及后续文档更新；当前 HEAD `8dcfe93`）。
+核对时间：2026-12-28。分支 `main`，跟踪 `origin/main`，最近代码提交见下方（`11ae64c`，前序多格式第一轮 `fa19839`）。
 
 ```text
 最近提交：
+  11ae64c feat: refine playback interactions and validate multi-format audio
   8dcfe93 docs: record multi-format commit state in handoff
   df248c1 docs: update handoff for multi-format audio support
   fa19839 feat: add Opus, WavPack, Musepack and Matroska audio support
@@ -32,7 +33,7 @@
   b1ae44a feat: finish visual review cleanup and dense layouts
   ef62a7c feat: add persistence, accessibility and handoff docs
 
-工作区：HEAD `8dcfe93`；未提交改动见 `git status`（七项交互修改、操作进度、多格式集成测试、扫描层修复与本文档更新）；历史可用性修复 + CUE/缓存/设置开关在 f84442d，多格式第一轮在 fa19839
+工作区：干净，代码提交 `11ae64c` 已推送至 `origin/main`；历史可用性修复 + CUE/缓存/设置开关在 f84442d，多格式第一轮在 fa19839
 ```
 
 除非用户明确要求，不要 commit/push。提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
@@ -130,7 +131,7 @@
 - **首轮未验证项及后续进展**：首轮提交时未有任何真实音频集成测试或人工听音；2026-12-28 已新增 10 项真实多格式集成测试并修复扫描层缺口（见 §3.11）。仍未完成：人工听音验收、WavPack DSD 拒绝样本、Musepack 长文件内存压力、Symphonia 0.6 升级后旧格式应用内真实播放回归、Local 页 16 格式徽章三断点目视验收；DSF/DFF 与 WMA 尚未实现。
 - **本轮验证记录**：提交前运行 `cargo check --workspace` 退出 0（仅既有 dead-code/unused 警告）；`cargo test --workspace --quiet` 通过 **172** 个测试（app 73、core 42、engine 47、i18n 10）；`git diff --check` 通过；代码已提交并通过 `git push` 推送（`fa19839`）。编辑过程中曾关闭两个并行子任务（测试编写与只读审查），关闭时均未修改工作区文件，未采信任何未返回的子任务结果。
 
-### 3.11 2026-12-28 七项界面交互修改与多格式集成验证（未提交）
+### 3.11 2026-12-28 七项界面交互修改与多格式集成验证（已提交于 11ae64c）
 
 - **七项用户修改（均已实现）**：
   - 新建歌单：压缩标题栏高度、标题/副标题改为同排换行；`show_preview_details(compact, modal_height)` 在 Compact 或模态高度 <500px 时仅显示封面拼贴，宽屏高模态保留名称/创建者/数量摘要。
@@ -235,7 +236,7 @@
 - **本地库风险**：扫描失败保护已有核心单测，但真实离线盘/无权限目录/锁文件与原生文件夹选择尚未人工验证；大型扁平目录歌词侧车查找仍有 O(N²) 优化空间；封面缓存坏文件/删除/重建跨进程恢复未人工验证。
 - **音频/crossfade**：`plays_generated_wav_through_output_stream_to_completion` 在真实输出流上通过；Windows 实际设备切换/独占/无声卡/九格式播放/听感与 crossfade 仍未人工确认；输出流错误后重建路径已修复并有编译/静态覆盖，仍需实机确认。
 - **持久化/退出**：已新增 `Drop for XMusicApp` flush 和 ReadFailed/UnsupportedVersion 只读保护，并有 storage 单测；正常关窗跨进程恢复、异常退出 `.tmp`、只读 ACL、真实锁文件仍需人工验证。
-- **工作区风险**：当前 HEAD `8dcfe93`，七项交互修改、多格式集成测试与扫描层修复等未提交；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
+- **工作区风险**：当前 HEAD `11ae64c`，工作区干净；后续提交前检查 staged 内容，勿带 `target/`、`.serena/`、日志/临时文件；除非用户明确要求不 commit/push。
 
 ## 8. 下一步（按优先级）
 
@@ -254,7 +255,7 @@
 ## 9. 继续工作时需要注意的上下文
 
 - **用户预期**：高审美标准、世界级现代桌面音乐播放器；拒绝模板感与“能编译就算完成”；四主题第一等公民，Editorial Mono 不得照搬暗色玻璃；默认 1120×720、最小 960×640，禁止缩放糊弄。
-- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，当前 HEAD `8dcfe93` 且有未提交改动；历史可用性修复/社区源在 `f84442d`，多格式第一轮在 `fa19839`；见 `git status`。
+- **环境与仓库**：Windows + PowerShell，Rust 1.100.1 / edition 2024，GPUI 0.3.0；分支 `main` 跟踪 `origin/main`，当前 HEAD `11ae64c` 且工作区干净；历史可用性修复/社区源在 `f84442d`，多格式第一轮在 `fa19839`；见 `git status`。
 - **权威顺序**：用户最新指令 > 更深层目录 `AGENTS.md`（当前无）> 根 `AGENTS.md` > `TASK.md` 快照 > 历史文档/设计稿。
 - **常用数据路径**：`app.state.library.tracks`、`app.state.library.playlists`、`app.state.library.track(id)`、`app.state.library.local_sources`、`app.state.library.local_roots`、`app.state.library.settings.provider_preferences`；度量类型 `LayoutMetrics`，统一用 `app.metrics()`；不要写不存在的 `app.state.tracks`/`app.track(id)`。
 - **重点保护**：`main.rs` 透明标题栏与 `WindowControlArea`；`text_input.rs` UTF-16/IME/选区安全；`app.rs` 引擎/扫描线程/托盘/持久化/模态焦点/快捷键守卫；`player_dock.rs` seek/volume 焦点与 `volume_dragging`；`components/mod.rs` 的 `AccessibleControl` 与共享辅助签名；`system.rs` 的 Win32 清理顺序。
@@ -279,4 +280,4 @@
 
 ## 11. 本次复核记录
 
-复核时间 2026-12-28：分支 `main` / HEAD `8dcfe93`，工作区有未提交的七项交互修改、操作进度、多格式集成测试、扫描层修复与交接文档更新；`cargo test --workspace --quiet` 通过 **189** 个测试（app 79、core 43、engine 57、i18n 10）；`cargo test -p x-music-engine --test multiformat -- --nocapture` 10 项通过、无硬件跳过日志；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍因历史未格式化失败。本轮已在真实窗口中完成 UIA/Win32 + PrintWindow OCR 冒烟（960×640/1120×720 启动、侧栏入口移除、新建歌单精简/宽屏预览、合并随机循环循环、本地与队列行双击播放、最近页延迟刷新、在线搜索右下角进度卡）。**未完成项：四主题×双语×三断点完整视觉、真实封面/歌词/翻译、CUE 区间应用内播放、多格式应用内人工听音、在线缓存跨进程重启、托盘/媒体键、IME/读屏、持久化 ACL/异常退出、全仓 rustfmt；不得将本记录表述为完整人工验收通过。**
+复核时间 2026-12-28：分支 `main` / 代码提交 `11ae64c`（前序 `8dcfe93` 交接文档），工作区干净并已推送；`cargo test --workspace --quiet` 通过 **189** 个测试（app 79、core 43、engine 57、i18n 10）；`cargo test -p x-music-engine --test multiformat -- --nocapture` 10 项通过、无硬件跳过日志；`cargo check --workspace` 退出 0（既有 dead-code/unused 警告）；`git diff --check` 通过；`cargo fmt --all -- --check` 仍因历史未格式化失败。本轮已在真实窗口中完成 UIA/Win32 + PrintWindow OCR 冒烟（960×640/1120×720 启动、侧栏入口移除、新建歌单精简/宽屏预览、合并随机循环循环、本地与队列行双击播放、最近页延迟刷新、在线搜索右下角进度卡）。**未完成项：四主题×双语×三断点完整视觉、真实封面/歌词/翻译、CUE 区间应用内播放、多格式应用内人工听音、在线缓存跨进程重启、托盘/媒体键、IME/读屏、持久化 ACL/异常退出、全仓 rustfmt；不得将本记录表述为完整人工验收通过。**
