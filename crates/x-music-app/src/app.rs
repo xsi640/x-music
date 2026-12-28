@@ -1769,10 +1769,14 @@ impl XMusicApp {
         .detach();
     }
 
+    /// Replace the configured local roots with `roots` and scan them.
+    ///
+    /// Pending scans keep the previous library until they finish; a completed
+    /// scan switches both the root set and the visible local tracks to this
+    /// authoritative list. Use [`Self::rescan_local_library`] to rescan the
+    /// current roots without changing them.
     pub fn start_local_scan(&mut self, roots: Vec<String>, cx: &mut Context<Self>) {
-        let mut all_roots = self.state.library.local_roots.clone();
-        all_roots.extend(roots);
-        let roots = normalized_roots(all_roots);
+        let roots = normalized_roots(roots);
         if roots.is_empty() {
             return;
         }
@@ -1815,11 +1819,8 @@ impl XMusicApp {
         if self.state.library.local_roots.is_empty() {
             return;
         }
-        if self.scanning_local {
-            self.notify_key(MessageKey::ToastScanStarted, cx);
-            return;
-        }
-        self.start_local_scan(Vec::new(), cx);
+        let roots = self.state.library.local_roots.clone();
+        self.start_local_scan(roots, cx);
     }
 
     /// Refresh the missing-file status of local-source tracks against disk.

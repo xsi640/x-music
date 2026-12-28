@@ -1814,6 +1814,52 @@ mod tests {
     }
 
     #[test]
+    fn replacing_local_roots_removes_previous_tracks_and_references() {
+        let mut state = AppState::default();
+        state.sync_local_tracks(
+            vec![
+                ("C:/Old/a.flac".to_owned(), local_track("Old A", 90_000)),
+                ("C:/Old/b.flac".to_owned(), local_track("Old B", 90_000)),
+            ],
+            vec!["C:/Old".to_owned()],
+        );
+        let old_ids: Vec<TrackId> = state
+            .library
+            .local_sources
+            .iter()
+            .map(|source| source.track_id)
+            .collect();
+        assert_eq!(old_ids.len(), 2);
+        let playlist_id = state.create_playlist("Old Mix", "", old_ids.clone());
+        state.library.recent_ids = old_ids.clone();
+        state.playback.set_queue(old_ids.clone(), 0, None);
+        state.playback.is_playing = true;
+
+        let outcome = state.sync_local_tracks(
+            vec![(
+                "D:/New/c.flac".to_owned(),
+                local_track("New C", 100_000),
+            )],
+            vec![" D:/New/ ".to_owned()],
+        );
+
+        assert_eq!(state.library.local_roots, vec!["D:/New".to_owned()]);
+        assert_eq!(outcome.removed_track_ids.len(), 2);
+        assert!(old_ids.iter().all(|id| state.library.track(*id).is_none()));
+        assert!(state.library.recent_ids.is_empty());
+        assert!(state.playback.queue.is_empty());
+        assert!(state.playback.current_id().is_none());
+        assert!(!state.playback.is_playing);
+        assert!(state.playlist(&playlist_id).unwrap().track_ids.is_empty());
+        let new_source = state.library.local_sources.first().unwrap();
+        assert_eq!(new_source.path, "D:/New/c.flac");
+        assert_eq!(
+            state.library.track(new_source.track_id).unwrap().title,
+            "New C"
+        );
+    }
+
+    #[test]
     fn playing_playlist_skips_unlinked_local_tracks() {
         let mut state = AppState::default();
         state.library.tracks.push(Track {

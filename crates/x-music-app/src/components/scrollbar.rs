@@ -1,5 +1,6 @@
 use gpui::{
-    Context, Div, MouseButton, MouseDownEvent, Role, ScrollHandle, Stateful, div, prelude::*, px,
+    Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role, ScrollHandle,
+    Stateful, div, prelude::*, px,
 };
 use x_music_i18n::{MessageKey, tr};
 
@@ -54,7 +55,7 @@ pub(crate) fn vertical(
     let track_top = f32::from(bounds.top()) + inset_y;
     let handle_for_down = handle.clone();
     let track_color = theme.divider.opacity(0.62);
-    let thumb_color = theme.text_tertiary.opacity(0.78);
+    let thumb_color = theme.text_muted.opacity(0.86);
     let thumb_hover = theme.accent;
     let label = tr(app.locale(), MessageKey::A11yScrollbar);
 
@@ -62,10 +63,11 @@ pub(crate) fn vertical(
         div()
             .id(id)
             .absolute()
+            .occlude()
             .top(px(inset_y))
             .bottom(px(inset_y))
             .right(px(right))
-            .w(px(10.0))
+            .w(px(14.0))
             .cursor_pointer()
             .role(Role::ScrollBar)
             .accessibility_id(id)
@@ -74,6 +76,7 @@ pub(crate) fn vertical(
                 MouseButton::Left,
                 cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
+                    cx.stop_propagation();
                     app.begin_scrollbar_drag(
                         handle_for_down.clone(),
                         track_top,
@@ -84,12 +87,23 @@ pub(crate) fn vertical(
                     );
                 }),
             )
+            .on_mouse_move(cx.listener(
+                move |app, event: &MouseMoveEvent, _, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        app.drag_scrollbar_to(f32::from(event.position.y), cx);
+                    }
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, _: &MouseUpEvent, _, cx| app.end_scrollbar_drag(cx)),
+            )
             .child(
                 div()
                     .absolute()
                     .top(px(0.0))
                     .bottom(px(0.0))
-                    .right(px(3.0))
+                    .right(px(5.0))
                     .w(px(4.0))
                     .rounded_full()
                     .bg(track_color),
@@ -98,8 +112,8 @@ pub(crate) fn vertical(
                 div()
                     .absolute()
                     .top(px(thumb_top))
-                    .right(px(2.0))
-                    .w(px(6.0))
+                    .right(px(3.0))
+                    .w(px(8.0))
                     .h(px(thumb_height))
                     .rounded_full()
                     .bg(thumb_color)
