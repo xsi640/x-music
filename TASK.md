@@ -23,7 +23,7 @@
 - **引擎**：本地扫描/进度/取消、元数据/封面/歌词、10 类 16 种音频格式（含 Opus/WavPack/Musepack/Matroska/MP1/MP2，纯 Rust）、CUE/APE 区间播放、Symphonia 解码、cpal 真实输出、crossfade、队列/随机/循环/seek/暂停恢复、Provider 协议与社区多源（网易/QQ/酷狗/酷我，线路回退与健康度）。
 - **核心与持久化**：单一 `AppState`（曲库/歌单/队列/最近/收藏/设置）、路径稳定本地 ID、根目录替换重扫与引用清理、schema v1 快照/清洗/版本拒绝、无演示数据清洗、坏文件隔离/原子写/节流保存/退出 flush。
 - **应用与界面**：本地扫描/播放/在线搜索/歌词/封面接线、多选/右键/拖放/虚拟列表、统一主题化滚动条（轨道点击/滑块拖动）、播放列表抽屉、七项交互修改（双击播放、合并随机循环、最近页快照刷新等）、托盘/全局媒体键（Windows `windows-sys`）、无障碍焦点与 IME 安全。
-- **最近完成**：本地重选文件夹改为“替换根目录后重扫”；背景层改为设计稿离线导出资源：四主题 1920×1200 WebP 经 GPUI `img` + `ObjectFit::Cover` 合成，启动前同步预解码当前主题并后台预热其余主题；Aurora/Vinyl 侧栏透明化；Neon/Vinyl 按设计稿补齐字体（Chakra Petch/Share Tech Mono/Manrope/Cormorant Garamond）与主题化标题栏、侧栏编号/分隔线、暗色玻璃表格、渐变按钮/进度条、歌词纸面等文字与材质效果；新增 `.github/workflows/release.yml`，`v*` 标签或手动触发自动测试、构建 Windows 发布包并生成 Release 与说明。
+- **最近完成**：本地重选文件夹改为“替换根目录后重扫”；背景层改为设计稿离线导出资源：四主题 1920×1200 WebP 经 GPUI `img` + `ObjectFit::Cover` 合成，启动前同步预解码当前主题并后台预热其余主题；Aurora/Vinyl 侧栏透明化；Neon/Vinyl 按设计稿补齐字体（Chakra Petch/Share Tech Mono/Manrope/Cormorant Garamond）与主题化标题栏、侧栏编号/分隔线、暗色玻璃表格、渐变按钮/进度条、歌词纸面等文字与材质效果；新增 `.github/workflows/release.yml`，`v*` 标签或手动触发自动测试、构建 Windows 发布包并生成 Release 与说明；发布（release）构建启用单实例互斥量并恢复/前置已有窗口，开发（debug/cargo run）构建保持多实例，release 构建隐藏控制台窗口。
 
 ## 4. 验证基线
 

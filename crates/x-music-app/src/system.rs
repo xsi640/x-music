@@ -53,14 +53,21 @@ mod platform {
             mpsc::{self, Receiver},
         },
         thread,
+        time::{Duration, Instant},
     };
 
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        System::LibraryLoader::GetModuleHandleW,
+        Foundation::{
+            CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT,
+            WPARAM,
+        },
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{AttachThreadInput, CreateMutexW, GetCurrentThreadId},
+        },
         UI::{
             Input::KeyboardAndMouse::{
-                MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_MEDIA_NEXT_TRACK,
+                MOD_NOREPEAT, RegisterHotKey, SetFocus, UnregisterHotKey, VK_MEDIA_NEXT_TRACK,
                 VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP,
             },
             Shell::{
@@ -68,11 +75,13 @@ mod platform {
                 NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, HICON, HWND_MESSAGE,
-                IDI_APPLICATION, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-                PostQuitMessage, RegisterClassExW, SetForegroundWindow, TPM_BOTTOMALIGN,
-                TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+                AppendMenuW, BringWindowToTop, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+                DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
+                GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HICON, HWND_MESSAGE,
+                IDI_APPLICATION, IsIconic, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+                PostQuitMessage, RegisterClassExW, SW_RESTORE, SW_SHOW, SetForegroundWindow,
+                ShowWindow, SwitchToThisWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TrackPopupMenu, TranslateMessage, WM_APP,
                 WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
                 WM_NULL, WM_RBUTTONUP, WNDCLASSEXW,
             },
@@ -96,6 +105,92 @@ mod platform {
     }
 
     static TRAY_CONTEXT: Mutex<Option<Arc<TrayContext>>> = Mutex::new(None);
+
+    /// Keeps the release-build single-instance mutex alive while the app runs.
+    /// Dev/debug builds skip acquiring it and deliberately allow multiple instances.
+    pub struct SingleInstanceGuard {
+        handle: HANDLE,
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.handle);
+            }
+        }
+    }
+
+    /// Returns Some(guard) when this process may start, or None after activating
+    /// the already running release instance. Call before loading state, starting
+    /// the audio engine, or registering tray/hotkey integration.
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        let name = wide("Local\\X-MUSIC-SingleInstance");
+        let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            // Fail open if the OS rejects the mutex; never prevent the app from starting.
+            return Some(SingleInstanceGuard { handle });
+        }
+        let already_exists = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
+        if already_exists {
+            unsafe {
+                CloseHandle(handle);
+            }
+            activate_existing_window();
+            return None;
+        }
+        Some(SingleInstanceGuard { handle })
+    }
+
+    fn activate_existing_window() {
+        let class_name = wide("Zed::Window");
+        let title = wide("X-MUSIC");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let hwnd = loop {
+            let hwnd = unsafe { FindWindowW(class_name.as_ptr(), title.as_ptr()) };
+            if !hwnd.is_null() || Instant::now() >= deadline {
+                break hwnd;
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        if hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            let foreground = GetForegroundWindow();
+            let foreground_thread = if foreground.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(foreground, null_mut())
+            };
+            let target_thread = GetWindowThreadProcessId(hwnd, null_mut());
+            let current_thread = GetCurrentThreadId();
+            let attach_foreground = foreground_thread != 0 && foreground_thread != current_thread;
+            let attach_target = target_thread != 0
+                && target_thread != current_thread
+                && target_thread != foreground_thread;
+            if attach_foreground {
+                AttachThreadInput(current_thread, foreground_thread, 1);
+            }
+            if attach_target {
+                AttachThreadInput(current_thread, target_thread, 1);
+            }
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            SwitchToThisWindow(hwnd, 1);
+            SetFocus(hwnd);
+            if attach_target {
+                AttachThreadInput(current_thread, target_thread, 0);
+            }
+            if attach_foreground {
+                AttachThreadInput(current_thread, foreground_thread, 0);
+            }
+        }
+    }
 
     pub struct SystemIntegration {
         commands: Receiver<SystemCommand>,
@@ -436,6 +531,12 @@ mod platform {
 
     use super::{SystemCommand, TrayState};
 
+    pub struct SingleInstanceGuard;
+
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        Some(SingleInstanceGuard)
+    }
+
     pub struct SystemIntegration {
         commands: mpsc::Receiver<SystemCommand>,
     }
@@ -457,4 +558,4 @@ mod platform {
     }
 }
 
-pub use platform::SystemIntegration;
+pub use platform::{SystemIntegration, acquire_single_instance};

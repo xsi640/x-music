@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod a11y;
 mod components;
@@ -32,6 +34,18 @@ use crate::{
 const WINDOW_TITLE: &str = "X-MUSIC";
 
 fn main() {
+    // Release builds are single-instance: a second launch activates the existing
+    // window and exits before loading state or starting audio/tray integration.
+    // Debug/dev builds stay multi-instance so several development windows can run.
+    let _single_instance = if cfg!(debug_assertions) {
+        None
+    } else {
+        let Some(guard) = system::acquire_single_instance() else {
+            return;
+        };
+        Some(guard)
+    };
+
     application().run(|cx: &mut App| {
         cx.bind_keys([
             // TextInput editing and IME navigation.

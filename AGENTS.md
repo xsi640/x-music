@@ -33,6 +33,7 @@
 - `Div::on_click` 不自动聚焦；保持模态焦点陷阱/归还、IME 组合态守卫、全局 Space 兜底优先级；修改键盘/焦点逻辑前查 GPUI 源码并实测。
 - `ScrollHandle::offset().y` 向下滚动为负值；虚拟列表使用 `scroll_top_from_offset()` 换算；滚动条依赖 `max_offset/bounds/offset` 与共享拖动状态，新增滚动区域必须包一层 `relative()` 并接入 `scrollbar::vertical`。
 - 持久化保持单向边界并保留坏文件隔离/旧数据保护；当前 schema v1，实现迁移前不得静默覆盖未知版本。
+- 单实例边界：发布构建（`debug_assertions = false`）在 `main` 最开始用 `Local\X-MUSIC-SingleInstance` 互斥量阻止多开，并在获得已有实例时恢复/前置 `Zed::Window` `X-MUSIC` 窗口后退出；开发/调试构建（`cargo run`）必须保留多实例能力。
 
 ## 验证与交接
 
