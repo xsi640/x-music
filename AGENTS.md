@@ -24,7 +24,7 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 4. 对应视觉稿：`design/index.html` 的 `#aurora-now`、`#aurora-search`、`#neon-playlist`、`#vinyl-library`、`#editorial-create`，以及 `design/previews/`、`design/research/players/`。
 5. 再读要改的源码与调用方。
 
-**交接基线（2026-12-28，代码提交 `e6c5425` + 播放列表文案/滚动条交互改进/本地根目录替换未提交）：**
+**交接基线（2026-12-28，代码提交 `9e93bb7`，工作区干净）：**
 
 - `cargo check --workspace`、`cargo test --workspace --quiet` 全绿（**193 个测试**：`x-music-app` 82、`x-music-core` 44、`x-music-engine` 57、`x-music-i18n` 10；engine 含 10 项 `multiformat.rs` 集成测试），`git diff --check` 通过；`cargo fmt --all -- --check` 仍失败（历史源码未统一 rustfmt）。残余警告为 dead-code/unused，不影响构建。
 - 已完成：持久化领域层/磁盘层并接入 `app.rs`；无障碍/键盘/模态焦点与队列列表导航；`TextInput` UTF-16/IME 安全修复；视觉审查收尾与四主题令牌迁移；`x-music-engine`（本地曲库扫描/进度/取消、元数据/封面/歌词解析、音频解码、cpal 真实输出与 crossfade、队列/随机/循环/seek/暂停恢复、Provider 协议/注册表）；集成提交 `009ae24` 与后续 `6601b5e` 已把引擎、本地扫描/播放、封面缓存、ToastKind、歌单库、多选/右键/拖放/虚拟列表、在线 Provider、托盘/媒体键接入应用；2026-12-25 已将默认在线源切换为社区多源 Provider（原 GD Studio 已移除）。2026-12-25 修复已提交于 f84442d：扫描部分失败保留旧曲目与歌单、核心随机/循环队列、隐藏曲目索引映射、持久化队列索引、crossfade 跨回调、输出流错误重建、LRC 溢出、翻译去重、5.1 降混、只读状态保护、退出 flush、Toast 避让、真实拼贴与禁用态、扫描取消按钮重复 a11y ID 启动崩溃。
@@ -34,8 +34,8 @@ X-MUSIC 的目标是做一个 **Windows 优先、世界级视觉与体验的现�
 - **2026-12-28 新增完成**：§4.3 七项界面交互修改已实现（新建歌单精简、150ms 延迟的统一右下角操作进度、最近页快照刷新、双击播放、侧栏底部入口移除、随机合并进列表循环按钮、本地页移除“本地曲库已就绪”大图标/提示）；新增 `crates/x-music-engine/tests/multiformat.rs` 10 项真实多格式集成测试并修复 WavPack 多声道/CAF/MP4 Opus 扫描元数据。已用 UIA/Win32 + PrintWindow OCR 做 960/1120 有限冒烟（启动、新建歌单、合并模式、本地/队列双击、最近页延迟刷新、在线搜索进度卡）。
 - **虚拟列表滚动修复（已提交于 e6c5425）**：音乐库/本地音乐共享的 `track_table()` 虚拟列表误把 GPUI 向下滚动的负 `ScrollHandle.offset().y` 当作 0，导致滚动后只显示前 19 行。`scroll_top_from_offset()` 换算正向距离后，音乐库/本地音乐（以及共用 `track_table` 的歌单/搜索/最近/收藏）滚动时持续更新行范围；UIA 已验证顶部/中段/底部显示完整。
 - **统一主题化滚动条（已提交于 e6c5425）**：GPUI 默认不绘制滚动条；新增 `crates/x-music-app/src/components/scrollbar.rs` 的 `vertical()`、`thumb_metrics()`，以及 `XMusicApp` 的全局 `ScrollbarDragState` 拖动处理。已接入主内容区（覆盖音乐库/本地音乐/歌单/搜索/最近/收藏/歌单库）、侧栏歌单、队列抽屉、歌词面板、添加到歌单弹窗、新建歌单候选/已选/详情/Compact 弹窗滚动区；支持轨道点击、角色 `ScrollBar`、双语标签与拖动滑块。UIA 已实测主内容/队列/新建候选滚动条出现，主内容轨道点击与滑块拖动可移动列表。
-- **最新未提交修复（2026-12-28）**：用户要求将“播放队列”文本统一改为“播放列表”，并反馈播放列表滚动条不起作用。i18n 已将 `PlayerQueue`/`QueueEmptyTitle`/`QueueEmptyBody`/`A11yCloseQueue` 中英文同步改为播放列表语义；`scrollbar.rs` 将命中区加宽至 14px、滑块加宽至 8px 并提高对比度，增加 `.occlude()` 及滚动条自身的 mouse move/up 处理，保留根节点拖动兜底。UIA 已验证播放列表标题/关闭按钮文案，以及滚动条轨道点击、滑块拖动均能移动列表。
-- **本地扫描替换语义（最新未提交）**：用户明确要求重新选择文件夹不要追加而是替换，效果等同于重新扫描所选目录。`XMusicApp::start_local_scan()` 现在把传入 roots 作为权威集合；`choose_local_folder()` 选择新目录后替换旧 `local_roots`；`rescan_local_library()` 显式重扫当前 roots。扫描完成后旧根目录曲目、歌单引用、最近和队列统一清理；同路径保留原 ID/喜欢/添加时间，在线缓存保留；取消或失败保护语义不变。新增核心回归测试 `replacing_local_roots_removes_previous_tracks_and_references`；真实原生选择器未人工跑。
+- **播放列表与滚动条交互修复（已提交于 9e93bb7）**：用户要求将“播放队列”文本统一改为“播放列表”，并反馈播放列表滚动条不起作用。i18n 已将 `PlayerQueue`/`QueueEmptyTitle`/`QueueEmptyBody`/`A11yCloseQueue` 中英文同步改为播放列表语义；`scrollbar.rs` 将命中区加宽至 14px、滑块加宽至 8px 并提高对比度，增加 `.occlude()` 及滚动条自身的 mouse move/up 处理，保留根节点拖动兜底。UIA 已验证播放列表标题/关闭按钮文案，以及滚动条轨道点击、滑块拖动均能移动列表。
+- **本地扫描替换语义（已提交于 9e93bb7）**：用户明确要求重新选择文件夹不要追加而是替换，效果等同于重新扫描所选目录。`XMusicApp::start_local_scan()` 现在把传入 roots 作为权威集合；`choose_local_folder()` 选择新目录后替换旧 `local_roots`；`rescan_local_library()` 显式重扫当前 roots。扫描完成后旧根目录曲目、歌单引用、最近和队列统一清理；同路径保留原 ID/喜欢/添加时间，在线缓存保留；取消或失败保护语义不变。新增核心回归测试 `replacing_local_roots_removes_previous_tracks_and_references`；真实原生选择器未人工跑。
 - **GUI 仍未完成完整人工验收**：社区 Provider 的临时引擎探针已实测四平台搜索/320k 取流/歌词/封面/下载；真实窗口冒烟有限，四主题 × 双语 × 三断点完整视觉、应用内在线播放/缓存重启离线复用、真实 CUE 区间 UI 播放/seek、多选/右键/拖放/虚拟列表、键盘/IME/读屏、托盘菜单/媒体键、全多格式人工听音仍待确认。
 - 不要用删功能、注释测试或把错误藏进空实现来“变绿”。
 
@@ -139,7 +139,7 @@ cargo run -p x-music-app
 ## 10. Git 与交接工作流
 
 - 当前分支 `main`，跟踪 `origin/main`。最近提交：`6601b5e feat: complete feature pass and add online provider`、`db31ffb docs: update handoff baseline after playback integration`、`009ae24 feat: wire local library scanning and playback into app`、`523bcec feat: add engine crate for local library, lyrics and playback`。
-- 2026-12-28 已提交 `e6c5425 fix: repair virtual track scrolling and add themed scrollbars`（虚拟列表滚动修复、统一滚动条与交接文档）；前序 `11ae64c` 为七项交互修改/多格式集成测试/扫描层修复；当前工作区有未提交的播放列表文案、滚动条交互改进、本地根目录替换逻辑及交接文档更新；后续提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
+- 2026-12-28 已提交 `9e93bb7 fix: rename play queue and replace local scan roots`（播放列表文案、滚动条交互改进、本地根目录替换与交接文档）；前序 `e6c5425` 为虚拟列表/滚动条，`11ae64c` 为七项交互修改/多格式集成测试/扫描层修复；工作区干净，后续提交前检查 staged 内容，勿带 `target/`、`.serena/` 或临时文件。
 - `TASK.md` 是权威交接文档；恢复或暂停工作时先核对它与实际 `git status` / `git diff` / 编译结果是否一致。
 - 恢复开发建议顺序（以 `TASK.md` 的优先级为准）：先做 Windows GUI 实机验收（空库入门、本地文件夹扫描/进度/取消、真实播放/暂停/seek/音量/切歌/crossfade、真实封面、歌词纯文本/同步/翻译、多选/右键/拖放/虚拟列表、Toast/歌单库页、键盘/IME/焦点、四主题/双语/三断点、托盘/媒体键）→ 持久化重启/权限/异常退出实测 → 人工验收在线搜索/播放/下载/歌词/封面与断网/限流重试（界面不得显示来源/Provider）；`cargo fmt` 全仓整理仅在用户同意后做。
 - 暂停交接时不要改业务代码；更新 `TASK.md` 记录目标、已完成/未完成、主要文件、技术决策、已知问题、验证状态、下一步与未验证清单，最后检查 `git status` / `git diff`。
