@@ -334,10 +334,11 @@ pub(crate) fn primary_button_with_height(
     let compact = height < 38.0;
     let horizontal_padding = if compact { 12.0 } else { 17.0 };
     let icon_size = if compact { 14.0 } else { 15.0 };
-    let hover_bg = theme.accent_2;
-    let active_bg = theme.accent;
+    let fill = theme.primary_fill();
+    let hover_bg = theme.primary_fill_hover();
+    let active_bg = theme.primary_fill_active();
     let ink = theme.accent_ink;
-    let border = theme.accent_border;
+    let border = theme.primary_border_color();
     let radius = theme.radius_md;
     let font = theme.ui_font(600.0);
     let shadow = theme.accent_shadow();
@@ -353,7 +354,7 @@ pub(crate) fn primary_button_with_height(
         .rounded(px(radius))
         .border_1()
         .border_color(border)
-        .bg(theme.accent)
+        .bg(fill)
         .shadow(shadow)
         .cursor_pointer()
         .text_size(px(12.5))
@@ -633,7 +634,11 @@ pub(crate) fn section_heading(
             div()
                 .text_size(px(18.0))
                 .line_height(px(24.0))
-                .font(theme.ui_font(650.0))
+                .font(if theme.is_vinyl_atelier() {
+                    theme.display_font(650.0)
+                } else {
+                    theme.ui_font(650.0)
+                })
                 .text_color(theme.text)
                 .child(title.into()),
         );
@@ -1048,9 +1053,24 @@ pub(crate) fn track_table(
     let album_width = (content_w * 0.17).clamp(112.0, 158.0);
     let row_hover = theme.panel_hover;
     let row_active = theme.panel_active;
+    let active_indicator = theme.active_indicator();
+    let active_title_color = if theme.is_vinyl_atelier() {
+        theme.text
+    } else {
+        theme.accent
+    };
+    let title_size = if theme.is_vinyl_atelier() { 14.0 } else { 13.0 };
     let cover_radius = theme.radius_sm;
-    let row_text_font = theme.ui_font(580.0);
-    let row_active_font = theme.ui_font(620.0);
+    let row_text_font = if theme.is_vinyl_atelier() {
+        theme.display_font(620.0)
+    } else {
+        theme.ui_font(580.0)
+    };
+    let row_active_font = if theme.is_vinyl_atelier() {
+        theme.display_font(700.0)
+    } else {
+        theme.ui_font(620.0)
+    };
     let row_subtitle_font = theme.ui_font(450.0);
     let mono_font = theme.mono_font(500.0);
     let chip_font = theme.mono_font(600.0);
@@ -1070,7 +1090,7 @@ pub(crate) fn track_table(
         .rounded(px(theme.radius_lg))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.panel)
+        .bg(theme.card_backdrop())
         .overflow_hidden();
 
     if row_start > 0 {
@@ -1291,14 +1311,18 @@ pub(crate) fn track_table(
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .truncate()
-                                    .text_size(px(13.0))
-                                    .line_height(px(18.0))
+                                    .text_size(px(title_size))
+                                    .line_height(px(title_size + 5.0))
                                     .font(if active {
                                         row_active_font.clone()
                                     } else {
                                         row_text_font.clone()
                                     })
-                                    .text_color(if active { theme.accent } else { theme.text })
+                                    .text_color(if active {
+                                        active_title_color
+                                    } else {
+                                        theme.text
+                                    })
                                     .child(track.title.clone())
                                     .tooltip(text_tooltip(track.title.clone(), &theme)),
                             )
@@ -1457,7 +1481,7 @@ pub(crate) fn track_table(
                         .bottom(px(bar_inset))
                         .w(px(2.5))
                         .rounded_full()
-                        .bg(theme.accent),
+                        .bg(active_indicator),
                 )
             })
             .child(select_button)

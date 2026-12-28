@@ -210,6 +210,28 @@ pub fn render(
     let lyrics_open = app.lyrics_open;
     let queue_open = app.queue_open;
     let has_track = track.is_some();
+    let progress_bar_height = match theme.id {
+        x_music_core::ThemeId::VinylAtelier => 2.0,
+        x_music_core::ThemeId::NeonPulse => 3.0,
+        _ => 6.0,
+    };
+    let progress_knob_size = if theme.is_vinyl_atelier() {
+        8.0
+    } else if theme.is_neon_pulse() {
+        9.0
+    } else {
+        10.0
+    };
+    let progress_knob_top = (progress_bar_height - progress_knob_size) / 2.0;
+    let volume_bar_height = if theme.is_vinyl_atelier() {
+        2.0
+    } else if theme.is_neon_pulse() {
+        3.0
+    } else {
+        4.0
+    };
+    let volume_knob_size = if theme.is_neon_pulse() { 9.0 } else { 8.0 };
+    let volume_knob_top = (volume_bar_height - volume_knob_size) / 2.0;
     let audio_error = app.audio_error.clone();
     let current_is_local = track
         .as_ref()
@@ -294,6 +316,22 @@ pub fn render(
         let cover_path = app.track_cover_path(track_id).map(|path| path.to_path_buf());
         let liked = track.liked;
         let title_color = if is_playing { theme.text } else { theme.text_muted };
+        let title_font = if theme.is_vinyl_atelier() {
+            theme.display_font(650.0)
+        } else {
+            theme.ui_font(600.0)
+        };
+        let title_size = if theme.is_vinyl_atelier() { 13.5 } else { 12.5 };
+        let artist_font = if theme.is_vinyl_atelier() {
+            theme.accent_serif_font(550.0)
+        } else {
+            theme.ui_font(450.0)
+        };
+        let artist_color = if theme.is_vinyl_atelier() {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
         let like_color = if liked { theme.accent } else { theme.text_tertiary };
         let like_aria = if liked {
             trf(
@@ -331,8 +369,8 @@ pub fn render(
                         div()
                             .id("dock-track-title")
                             .truncate()
-                            .text_size(px(12.5))
-                            .font(theme.ui_font(600.0))
+                            .text_size(px(title_size))
+                            .font(title_font)
                             .text_color(title_color)
                             .child(track.title.clone())
                             .tooltip(text_tooltip(track.title.clone(), &theme)),
@@ -341,8 +379,9 @@ pub fn render(
                         div()
                             .id("dock-track-artist")
                             .truncate()
-                            .text_size(px(11.0))
-                            .text_color(theme.text_muted)
+                            .text_size(px(11.5))
+                            .font(artist_font)
+                            .text_color(artist_color)
                             .child(track.artist.clone())
                             .tooltip(text_tooltip(track.artist.clone(), &theme)),
                     ),
@@ -431,6 +470,11 @@ pub fn render(
     } else {
         previous_button
     };
+    let play_radius = if theme.is_neon_pulse() {
+        theme.radius_md
+    } else {
+        19.0
+    };
     let play_base = div()
         .id("dock-play")
         .flex()
@@ -438,8 +482,11 @@ pub fn render(
         .items_center()
         .justify_center()
         .size(px(38.0))
-        .rounded_full()
+        .rounded(px(play_radius))
         .bg(theme.accent_gradient())
+        .when(theme.is_neon_pulse() || theme.is_vinyl_atelier(), |el| {
+            el.shadow(theme.accent_shadow())
+        })
         .opacity(if has_track { 1.0 } else { 0.45 })
         .when(has_track, |el| {
             el.cursor_pointer()
@@ -650,25 +697,25 @@ pub fn render(
             div()
                 .relative()
                 .w_full()
-                .h(px(6.0))
+                .h(px(progress_bar_height))
                 .rounded_full()
-                .bg(theme.border_strong)
+                .bg(theme.slider_track_color())
                 .child(
                     div()
                         .h_full()
                         .w(relative(progress))
                         .rounded_full()
-                        .bg(theme.accent),
+                        .bg(theme.progress_fill()),
                 )
                 .child(
                     div()
                         .absolute()
                         .left(relative(progress))
-                        .ml(px(-5.0))
-                        .top(px(-2.0))
-                        .size(px(10.0))
+                        .ml(px(-progress_knob_size / 2.0))
+                        .top(px(progress_knob_top))
+                        .size(px(progress_knob_size))
                         .rounded_full()
-                        .bg(theme.accent)
+                        .bg(theme.progress_knob_color())
                         .border_1()
                         .border_color(theme.panel_solid),
                 ),
@@ -679,7 +726,11 @@ pub fn render(
         .items_center()
         .gap(px(geometry.progress_gap))
         .w_full()
-        .pt(px(4.0))
+        .pt(px(if theme.is_neon_pulse() || theme.is_vinyl_atelier() {
+            2.0
+        } else {
+            4.0
+        }))
         .child(
             div()
                 .flex_none()
@@ -843,25 +894,25 @@ pub fn render(
             div()
                 .relative()
                 .w_full()
-                .h(px(4.0))
+                .h(px(volume_bar_height))
                 .rounded_full()
-                .bg(theme.border_strong)
+                .bg(theme.slider_track_color())
                 .child(
                     div()
                         .h_full()
                         .w(relative(volume))
                         .rounded_full()
-                        .bg(theme.accent),
+                        .bg(theme.progress_fill()),
                 )
                 .child(
                     div()
                         .absolute()
                         .left(relative(volume))
-                        .ml(px(-4.0))
-                        .top(px(-2.0))
-                        .size(px(8.0))
+                        .ml(px(-volume_knob_size / 2.0))
+                        .top(px(volume_knob_top))
+                        .size(px(volume_knob_size))
                         .rounded_full()
-                        .bg(theme.accent)
+                        .bg(theme.progress_knob_color())
                         .border_1()
                         .border_color(theme.panel_solid),
                 ),
@@ -946,7 +997,7 @@ pub fn render(
         .px(px(geometry.outer_pad))
         .bg(theme.dock_bg)
         .border_t_1()
-        .border_color(theme.divider)
+        .border_color(theme.dock_border_color())
         .child(left)
         .child(center)
         .child(right)

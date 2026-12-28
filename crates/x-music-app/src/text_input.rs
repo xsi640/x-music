@@ -30,6 +30,7 @@ actions!(
 
 #[derive(Clone)]
 pub struct InputStyle {
+    pub font: gpui::Font,
     pub text: Hsla,
     pub placeholder: Hsla,
     pub cursor: Hsla,
@@ -850,22 +851,11 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .font(style_font())
+            .font(style.font.clone())
             .text_size(px(style.font_size))
             .line_height(px(style.line_height))
             .child(TextElement { input: cx.entity() })
     }
-}
-
-fn style_font() -> gpui::Font {
-    let mut font = gpui::font("Sora");
-    font.weight = gpui::FontWeight(450.);
-    font.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
-        "Microsoft YaHei UI".into(),
-        "Noto Sans SC".into(),
-        "Segoe UI".into(),
-    ]));
-    font
 }
 
 impl Focusable for TextInput {

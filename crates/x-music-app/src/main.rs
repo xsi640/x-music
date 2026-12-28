@@ -72,9 +72,31 @@ fn main() {
             KeyBinding::new("ctrl-enter", SubmitModal, None),
         ]);
 
-        let font = Cow::Borrowed(include_bytes!("../assets/fonts/Sora[wght].ttf").as_slice());
-        if let Err(error) = cx.text_system().add_fonts(vec![font]) {
-            eprintln!("Failed to register Sora font: {error}");
+        let fonts = vec![
+            Cow::Borrowed(include_bytes!("../assets/fonts/Sora[wght].ttf").as_slice()),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/ChakraPetch-Regular.ttf").as_slice(),
+            ),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/ChakraPetch-Medium.ttf").as_slice(),
+            ),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/ChakraPetch-SemiBold.ttf").as_slice(),
+            ),
+            Cow::Borrowed(include_bytes!("../assets/fonts/ChakraPetch-Bold.ttf").as_slice()),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf").as_slice(),
+            ),
+            Cow::Borrowed(include_bytes!("../assets/fonts/Manrope[wght].ttf").as_slice()),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/CormorantGaramond[wght].ttf").as_slice(),
+            ),
+            Cow::Borrowed(
+                include_bytes!("../assets/fonts/CormorantGaramond-Italic[wght].ttf").as_slice(),
+            ),
+        ];
+        if let Err(error) = cx.text_system().add_fonts(fonts) {
+            eprintln!("Failed to register X-MUSIC fonts: {error}");
         }
 
         cx.on_window_closed(|cx, _window_id| {
@@ -83,6 +105,11 @@ fn main() {
             }
         })
         .detach();
+
+        let loaded = storage::load();
+        let startup_theme = loaded.state.library.settings.theme;
+        components::background::preload(startup_theme);
+        components::background::preload_remaining(startup_theme);
 
         let window_bounds = WindowBounds::centered(None, size(px(1120.0), px(720.0)), cx);
         let options = WindowOptions {
@@ -101,8 +128,8 @@ fn main() {
             ..Default::default()
         };
 
-        cx.open_window(options, |window, cx| {
-            cx.new(|cx| XMusicApp::new(window, cx))
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| XMusicApp::new(window, cx, loaded))
         })
         .detach_and_log_err(cx);
         cx.activate(true);

@@ -366,7 +366,7 @@ fn filter_tray(
         .rounded(px(theme.radius_lg))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.panel)
+        .bg(theme.card_backdrop())
         .child(pills)
         .child(trailing)
 }

@@ -84,7 +84,7 @@ pub fn render(
     _window: &mut Window,
     cx: &mut Context<XMusicApp>,
 ) -> impl IntoElement {
-    let theme = app.theme().clone();
+    let theme = app.theme().lyrics_palette();
     let locale = app.locale();
     let region = app.region();
     let metrics = app.metrics();
@@ -345,7 +345,11 @@ pub fn render(
                             div()
                                 .text_size(px(if is_active { 14.5 } else { 13.0 }))
                                 .line_height(px(22.0))
-                                .font(theme.ui_font(if is_active { 600.0 } else { 450.0 }))
+                                .font(if theme.is_vinyl_atelier() {
+                                    theme.display_font(if is_active { 700.0 } else { 500.0 })
+                                } else {
+                                    theme.ui_font(if is_active { 600.0 } else { 450.0 })
+                                })
                                 .text_color(if is_active {
                                     theme.text
                                 } else {
@@ -359,6 +363,10 @@ pub fn render(
                                 div()
                                     .text_size(px(11.5))
                                     .line_height(px(18.0))
+                                    .when(theme.is_vinyl_atelier(), |el| {
+                                        el.text_size(px(12.5))
+                                            .font(theme.accent_serif_font(500.0))
+                                    })
                                     .text_color(if is_active {
                                         theme.accent
                                     } else {

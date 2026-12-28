@@ -372,8 +372,11 @@ pub struct XMusicApp {
 }
 
 impl XMusicApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut loaded = storage::load();
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        mut loaded: storage::LoadResult,
+    ) -> Self {
         let load_status = loaded.status;
         if matches!(
             load_status,
@@ -2741,6 +2744,7 @@ impl XMusicApp {
     }
 
     pub fn set_theme(&mut self, id: ThemeId, cx: &mut Context<Self>) {
+        components::background::preload(id);
         self.theme = Theme::from_id(id);
         self.state.library.settings.theme = id;
         self.sync_text_inputs(cx);
@@ -3946,6 +3950,7 @@ fn save_cover_to_cache(cover: &CoverArt, cache_dir: &Path) -> Option<PathBuf> {
 
 fn input_style(theme: &Theme) -> InputStyle {
     InputStyle {
+        font: theme.ui_font(450.0),
         text: theme.text,
         placeholder: theme.text_tertiary,
         cursor: theme.accent,

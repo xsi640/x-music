@@ -6597,6 +6597,7 @@ dependencies = [
  "embed-resource",
  "gpui",
  "gpui_platform",
+ "image",
  "unicode-segmentation",
  "windows-sys 0.61.2",
  "x-music-core",

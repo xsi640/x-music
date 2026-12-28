@@ -90,10 +90,13 @@ pub fn render(
     let accent = theme.accent;
     let accent_ink = theme.accent_ink;
     let accent_soft = theme.accent_soft;
+    let active_indicator = theme.active_indicator();
     let text_color = theme.text;
     let muted = theme.text_muted;
     let faint = theme.text_tertiary;
     let divider = theme.divider;
+    let sidebar_bg = theme.sidebar_surface();
+    let sidebar_border = theme.sidebar_border_color();
 
     let nav_item = |app: &mut XMusicApp,
                     cx: &mut Context<XMusicApp>,
@@ -158,7 +161,29 @@ pub fn render(
                 let handle = app.focus_handle(FocusKey::named(NAV_FOCUS_KEYS[target]), cx);
                 window.focus(&handle, cx);
             }))
-            .child(icons::icon(icon_data, 17.0, icon_color));
+            .when(theme.is_vinyl_atelier() && !compact, |el| {
+                el.border_b_1().border_color(divider)
+            });
+
+        if !compact && theme.is_neon_pulse() {
+            let label_index = (index + 1).to_string();
+            let prefix = if index + 1 < 10 {
+                format!("0{label_index}")
+            } else {
+                label_index
+            };
+            item = item.child(
+                div()
+                    .flex_none()
+                    .w(px(18.0))
+                    .text_size(px(10.0))
+                    .font(theme.mono_font(500.0))
+                    .text_color(theme.accent_2.opacity(if active { 0.95 } else { 0.62 }))
+                    .child(prefix),
+            );
+        }
+
+        item = item.child(icons::icon(icon_data, 17.0, icon_color));
 
         if active {
             item = item.child(
@@ -169,7 +194,7 @@ pub fn render(
                     .w(px(2.5))
                     .h(px(18.0))
                     .rounded_full()
-                    .bg(accent),
+                    .bg(active_indicator),
             );
         }
 
@@ -262,6 +287,13 @@ pub fn render(
         ));
 
     let new_playlist_label = tr(locale, MessageKey::SidebarCreatePlaylist);
+    let new_playlist_icon_color = if theme.is_neon_pulse() {
+        theme.accent_2
+    } else if theme.is_vinyl_atelier() {
+        theme.accent
+    } else {
+        muted
+    };
     let new_playlist_button = div()
         .id("sidebar-new-playlist")
         .flex()
@@ -284,7 +316,7 @@ pub fn render(
         .a11y_activate(cx, |app, window, cx| {
             app.open_create_playlist(window, cx)
         })
-        .child(icons::icon(icons::PLUS, 14.5, muted));
+        .child(icons::icon(icons::PLUS, 14.5, new_playlist_icon_color));
 
     let view_all_label = tr(locale, MessageKey::SidebarViewAllPlaylists);
     let view_all_active = route == Route::Playlists;
@@ -476,7 +508,7 @@ pub fn render(
                         .w(px(2.5))
                         .h(px(if compact { 16.0 } else { 18.0 }))
                         .rounded_full()
-                        .bg(accent),
+                        .bg(active_indicator),
                 );
             }
 
@@ -544,7 +576,11 @@ pub fn render(
                             div()
                                 .truncate()
                                 .text_size(px(11.5))
-                                .font(theme.ui_font(if is_selected { 600.0 } else { 500.0 }))
+                                .font(if theme.is_vinyl_atelier() {
+                                    theme.display_font(if is_selected { 650.0 } else { 600.0 })
+                                } else {
+                                    theme.ui_font(if is_selected { 600.0 } else { 500.0 })
+                                })
                                 .text_color(title_color)
                                 .child(playlist_name),
                         )
@@ -626,8 +662,14 @@ pub fn render(
                     .pb(px(6.0))
                     .child(
                         div()
-                            .text_size(px(11.0))
-                            .font(theme.ui_font(650.0))
+                            .text_size(px(if theme.is_vinyl_atelier() { 13.0 } else { 11.0 }))
+                            .font(if theme.is_neon_pulse() {
+                                theme.label_font(500.0)
+                            } else if theme.is_vinyl_atelier() {
+                                theme.display_font(650.0)
+                            } else {
+                                theme.ui_font(650.0)
+                            })
                             .text_color(faint)
                             .child(tr(locale, MessageKey::SidebarPlaylists)),
                     )
@@ -817,9 +859,9 @@ pub fn render(
         .h_full()
         .min_h(px(0.0))
         .overflow_hidden()
-        .bg(theme.sidebar_bg)
+        .bg(sidebar_bg)
         .border_r_1()
-        .border_color(divider)
+        .border_color(sidebar_border)
         .text_color(text_color)
         .font(theme.ui_font(500.0))
         .pt(px(if compact { 8.0 } else { 10.0 }))

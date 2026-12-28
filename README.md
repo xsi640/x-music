@@ -8,8 +8,10 @@ X-MUSIC 是一个本地优先、原生桌面、双语一等公民的音乐播放
 
 项目使用 **Rust 1.100.1（edition 2024）+ GPUI 0.3.0 + `gpui_platform` 0.3.0**，以国际化现代播放器与顶级设计网站为参考，目标是做出视觉、排版、交互和工程细节都经得起挑剔的桌面音乐体验。
 
-> [!IMPORTANT]
-> **当前处于早期工程阶段，尚无可运行安装包。** 五套视觉概念稿与产品/设计规范已完成，Rust workspace 已拆分，`x-music-core` 与 `x-music-i18n` 有通过的单元测试；但截至 2026-12-18（提交 `89e774c`），`x-music-app` 存在 14 个已知编译错误 + 1 个警告，GUI 尚未完成 Windows 实际启动验收，播放也仍是演示数据上的模拟计时。完整状态、阻塞点与下一步见 [`TASK.md`](./TASK.md)。
+> [!NOTE]
+> 当前 `main` 可在 Windows 上通过 `cargo run -p x-music-app` 启动，已接入四主题、本地扫描/播放、歌词、在线 Provider 与持久化；最新验证状态、已知限制与未人工验收项见 [`TASK.md`](./TASK.md)。
+>
+> 推送 `v*` 标签（或手动运行 **Actions → Release → Run workflow**）会自动执行 workspace 测试、构建 Windows x64 发布包，并在 GitHub Release 中生成自动更新说明与下载说明。
 
 ## 视觉概念
 
@@ -114,10 +116,17 @@ cargo test --workspace
 cargo run -p x-music-app
 ```
 
-> [!WARNING]
-> 当前快照下 `cargo check --workspace`、`cargo test --workspace` 与 `cargo run -p x-music-app` 会被 `x-music-app` 的已知编译错误阻塞；库测试 `x-music-core`（7 个）与 `x-music-i18n`（6 个）在交接记录中已通过。恢复开发时请先按 [`TASK.md`](./TASK.md) 第 7 节修复阻塞，再以整个 workspace 的实际结果为准。
+> 当前基线：`cargo test --workspace --quiet` 通过；`cargo fmt --all -- --check` 受历史未格式化源码影响，仅在明确同意后执行全仓格式化。完整状态见 [`TASK.md`](./TASK.md)。
+
 
 直接查看视觉稿：用浏览器打开 [`design/index.html`](./design/index.html)；设计预览图位于 [`design/previews/`](./design/previews)。
+
+### 下载发布版
+
+- 前往 [GitHub Releases](https://github.com/xsi640/x-music/releases) 下载最新版本。
+- `x-music-<tag>-windows-x64.zip`：包含 `x-music-app.exe` 与运行说明 `README.txt`。
+- `x-music-app.exe`：可直接运行的 Windows x64 单文件。
+- 发布流程由 [`.github/workflows/release.yml`](./.github/workflows/release.yml) 自动执行：`v*` 标签推送或手动 `workflow_dispatch` 触发，运行 workspace 测试、`cargo build --release -p x-music-app`、打包与生成 Release 说明。
 
 ## 文档索引
 
@@ -151,6 +160,6 @@ cargo run -p x-music-app
 ## 致谢与许可
 
 - 技术基础：[Rust](https://www.rust-lang.org/) · [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)
-- 随应用打包的界面字体：[Sora](https://fonts.google.com/specimen/Sora)，SIL Open Font License，许可证见 [`Sora-OFL.txt`](./crates/x-music-app/assets/fonts/Sora-OFL.txt)
+- 随应用打包的界面字体：[Sora](https://fonts.google.com/specimen/Sora)、[Chakra Petch](https://fonts.google.com/specimen/Chakra+Petch)、[Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono)、[Manrope](https://fonts.google.com/specimen/Manrope)、[Cormorant Garamond](https://fonts.google.com/specimen/Cormorant+Garamond)，均为 SIL Open Font License；Sora 许可证见 [`Sora-OFL.txt`](./crates/x-music-app/assets/fonts/Sora-OFL.txt)
 - 视觉研究参考了国际设计网站与主流音乐播放器的公开界面；`design/research/` 中的第三方截图与商标仅作设计研究记录，版权归各自权利人所有。
 - 工程元数据声明为 MIT 许可（见 [`Cargo.toml`](./Cargo.toml)）；正式发布前应补齐根目录 `LICENSE` 文件并复核第三方资产许可。

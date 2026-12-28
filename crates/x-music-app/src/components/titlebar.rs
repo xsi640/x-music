@@ -69,15 +69,18 @@ pub fn render(
                     .items_center()
                     .justify_center()
                     .size(px(27.0))
-                    .rounded(px(theme.radius_sm))
-                    .bg(theme.accent)
+                    .when(theme.is_vinyl_atelier(), |el| el.rounded_full())
+                    .when(!theme.is_vinyl_atelier(), |el| {
+                        el.rounded(px(theme.radius_sm))
+                    })
+                    .bg(theme.brand_icon_backdrop())
                     .child(icons::icon(icons::DISC, 16.0, theme.accent_ink)),
             )
             .child(
                 div()
                     .text_size(px(13.5))
                     .font(theme.display_font(700.0))
-                    .text_color(theme.text)
+                    .text_color(theme.brand_text_color())
                     .whitespace_nowrap()
                     .child(BRAND),
             )
@@ -86,7 +89,7 @@ pub fn render(
                     .flex_none()
                     .size(px(4.0))
                     .rounded_full()
-                    .bg(theme.accent)
+                    .bg(theme.brand_dot_color())
                     .opacity(0.75),
             )
         })
@@ -98,8 +101,11 @@ pub fn render(
                     .items_center()
                     .justify_center()
                     .size(px(30.0))
-                    .rounded(px(theme.radius_sm))
-                    .bg(theme.accent)
+                    .when(theme.is_vinyl_atelier(), |el| el.rounded_full())
+                    .when(!theme.is_vinyl_atelier(), |el| {
+                        el.rounded(px(theme.radius_sm))
+                    })
+                    .bg(theme.brand_icon_backdrop())
                     .child(icons::icon(icons::DISC, 17.0, theme.accent_ink)),
             )
         });
@@ -244,9 +250,9 @@ pub fn render(
                 div()
                     .max_w(px(108.0))
                     .truncate()
-                    .text_size(px(11.5))
-                    .font(theme.ui_font(500.0))
-                    .text_color(theme.text_muted)
+                    .text_size(px(if theme.is_vinyl_atelier() { 14.0 } else { 11.5 }))
+                    .font(theme.theme_label_font(500.0))
+                    .text_color(theme.theme_label_color())
                     .child(theme_label),
             )
         });
@@ -375,7 +381,7 @@ pub fn render(
         .overflow_hidden()
         .bg(theme.titlebar_backdrop())
         .border_b_1()
-        .border_color(theme.divider)
+        .border_color(theme.titlebar_border_color())
         .text_color(theme.text)
         .font(theme.ui_font(500.0))
         .child(brand)
@@ -384,13 +390,17 @@ pub fn render(
         .child(drag_area)
         .child(right_group)
         .child(window_controls)
-        .child(
-            div()
+        .child({
+            let line = div()
                 .absolute()
                 .bottom(px(0.0))
                 .left(px(0.0))
-                .h(px(1.0))
-                .w(px(if compact { 72.0 } else { 176.0 }))
-                .bg(theme.accent.opacity(0.55)),
-        )
+                .h(px(1.0));
+            let line = if theme.is_neon_pulse() {
+                line.w_full()
+            } else {
+                line.w(px(if compact { 72.0 } else { 176.0 }))
+            };
+            line.bg(theme.titlebar_underline())
+        })
 }

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    BoxShadow, Font, FontFallbacks, FontFeatures, FontWeight, Hsla, Rgba, font,
-    linear_color_stop, linear_gradient, px, rgb, rgba,
+    Background, BoxShadow, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Hsla, Rgba,
+    font, linear_color_stop, linear_gradient, px, rgb, rgba,
 };
 use x_music_core::ThemeId;
 
@@ -136,14 +136,14 @@ impl Theme {
             glow_a: with_alpha(0xff2e9a, 0.20),
             glow_b: with_alpha(0x16f2ff, 0.16),
             glow_c: with_alpha(0x6b2bff, 0.20),
-            panel: with_alpha(0x16f2ff, 0.038),
-            panel_strong: with_alpha(0xffffff, 0.066),
+            panel: with_alpha(0x16f2ff, 0.04),
+            panel_strong: with_alpha(0x16f2ff, 0.07),
             panel_hover: with_alpha(0x16f2ff, 0.085),
             panel_active: with_alpha(0xff2e9a, 0.14),
             panel_solid: color(0x0b0614),
-            border: with_alpha(0x16f2ff, 0.18),
+            border: with_alpha(0x16f2ff, 0.20),
             border_strong: with_alpha(0xff2e9a, 0.42),
-            divider: with_alpha(0xffffff, 0.075),
+            divider: with_alpha(0x16f2ff, 0.11),
             text: color(0xf8f4ff),
             text_muted: with_alpha(0xf8f4ff, 0.59),
             text_tertiary: with_alpha(0xf8f4ff, 0.50),
@@ -153,19 +153,19 @@ impl Theme {
             accent_border: with_alpha(0x16f2ff, 0.36),
             accent_2: color(0xff2e9a),
             accent_3: color(0xffe96e),
-            accent_ink: color(0x04151a),
+            accent_ink: color(0x10020c),
             success: color(0x53ffc2),
             warning: color(0xffe96e),
             danger: color(0xff467b),
-            dock_bg: with_alpha(0x07030f, 0.94),
-            titlebar_bg: with_alpha(0x080311, 0.90),
-            sidebar_bg: with_alpha(0x090415, 0.72),
+            dock_bg: with_alpha(0x05020c, 0.94),
+            titlebar_bg: with_alpha(0x05020c, 0.90),
+            sidebar_bg: with_alpha(0x07040f, 0.74),
             overlay: with_alpha(0x020007, 0.78),
-            shadow_color: with_alpha(0x000000, 0.62),
-            radius_sm: 3.0,
-            radius_md: 5.0,
-            radius_lg: 8.0,
-            radius_xl: 11.0,
+            shadow_color: with_alpha(0x000000, 0.60),
+            radius_sm: 0.0,
+            radius_md: 2.0,
+            radius_lg: 4.0,
+            radius_xl: 6.0,
             display: DisplayFace::Sans,
         }
     }
@@ -180,14 +180,14 @@ impl Theme {
             glow_a: with_alpha(0xc9995d, 0.17),
             glow_b: with_alpha(0x7a4e2d, 0.15),
             glow_c: with_alpha(0xf4eadc, 0.06),
-            panel: with_alpha(0xf4eadc, 0.045),
-            panel_strong: with_alpha(0xf4eadc, 0.075),
-            panel_hover: with_alpha(0xf4eadc, 0.085),
-            panel_active: with_alpha(0xc9995d, 0.16),
+            panel: with_alpha(0xf4eadc, 0.05),
+            panel_strong: with_alpha(0xf4eadc, 0.082),
+            panel_hover: with_alpha(0xf4eadc, 0.10),
+            panel_active: with_alpha(0xc9995d, 0.18),
             panel_solid: color(0x201811),
-            border: with_alpha(0xf4eadc, 0.10),
-            border_strong: with_alpha(0xc9995d, 0.38),
-            divider: with_alpha(0xf4eadc, 0.07),
+            border: with_alpha(0xd0a971, 0.22),
+            border_strong: with_alpha(0xd7b174, 0.42),
+            divider: with_alpha(0xcfa76d, 0.16),
             text: color(0xf0e5d5),
             text_muted: with_alpha(0xf0e5d5, 0.61),
             text_tertiary: with_alpha(0xf0e5d5, 0.54),
@@ -197,19 +197,19 @@ impl Theme {
             accent_border: with_alpha(0xc9995d, 0.34),
             accent_2: color(0xe8c99a),
             accent_3: color(0x9b7550),
-            accent_ink: color(0x1b1209),
+            accent_ink: color(0x21160f),
             success: color(0xa9c58a),
             warning: color(0xe1bd72),
             danger: color(0xd67b6e),
-            dock_bg: with_alpha(0x120e0b, 0.95),
-            titlebar_bg: with_alpha(0x1a140e, 0.92),
+            dock_bg: with_alpha(0x0e0b08, 0.96),
+            titlebar_bg: with_alpha(0x110d09, 0.92),
             sidebar_bg: with_alpha(0x18120d, 0.72),
             overlay: with_alpha(0x0a0705, 0.72),
-            shadow_color: with_alpha(0x000000, 0.52),
-            radius_sm: 8.0,
-            radius_md: 13.0,
-            radius_lg: 20.0,
-            radius_xl: 28.0,
+            shadow_color: with_alpha(0x000000, 0.55),
+            radius_sm: 2.0,
+            radius_md: 4.0,
+            radius_lg: 6.0,
+            radius_xl: 10.0,
             display: DisplayFace::Serif,
         }
     }
@@ -258,47 +258,68 @@ impl Theme {
         }
     }
 
-    pub fn ui_font(&self, weight: f32) -> Font {
-        let mut font = font("Sora");
-        font.weight = FontWeight(weight);
-        font.fallbacks = Some(FontFallbacks::from_fonts(vec![
+    pub fn is_neon_pulse(&self) -> bool {
+        self.id == ThemeId::NeonPulse
+    }
+
+    pub fn is_vinyl_atelier(&self) -> bool {
+        self.id == ThemeId::VinylAtelier
+    }
+
+    fn cjk_sans_fallbacks() -> FontFallbacks {
+        FontFallbacks::from_fonts(vec![
             "Microsoft YaHei UI".into(),
             "Noto Sans SC".into(),
             "Noto Sans CJK SC".into(),
             "Source Han Sans SC".into(),
             "Segoe UI".into(),
-        ]));
+        ])
+    }
+
+    fn cjk_serif_fallbacks() -> FontFallbacks {
+        FontFallbacks::from_fonts(vec![
+            "Noto Serif SC".into(),
+            "Noto Serif CJK SC".into(),
+            "SimSun".into(),
+            "Microsoft YaHei UI".into(),
+        ])
+    }
+
+    pub fn ui_font(&self, weight: f32) -> Font {
+        let mut font = match self.id {
+            ThemeId::NeonPulse => font("Chakra Petch"),
+            ThemeId::VinylAtelier => font("Manrope"),
+            _ => font("Sora"),
+        };
+        font.weight = FontWeight(weight);
+        font.fallbacks = Some(Self::cjk_sans_fallbacks());
         font
     }
 
     pub fn display_font(&self, weight: f32) -> Font {
+        if self.id == ThemeId::NeonPulse {
+            let mut font = font("Chakra Petch");
+            font.weight = FontWeight(weight);
+            font.fallbacks = Some(Self::cjk_sans_fallbacks());
+            return font;
+        }
+        if self.id == ThemeId::VinylAtelier {
+            let mut font = font("Cormorant Garamond");
+            font.weight = FontWeight(weight);
+            font.fallbacks = Some(Self::cjk_serif_fallbacks());
+            return font;
+        }
         match self.display {
             DisplayFace::Sans => {
                 let mut font = font("Sora");
                 font.weight = FontWeight(weight);
-                font.fallbacks = Some(FontFallbacks::from_fonts(vec![
-                    "Microsoft YaHei UI".into(),
-                    "Noto Sans SC".into(),
-                    "Noto Sans CJK SC".into(),
-                    "Source Han Sans SC".into(),
-                    "Segoe UI".into(),
-                ]));
+                font.fallbacks = Some(Self::cjk_sans_fallbacks());
                 font
             }
             DisplayFace::Serif => {
-                let family = if self.id == ThemeId::VinylAtelier {
-                    "Georgia"
-                } else {
-                    "Cambria"
-                };
-                let mut font = font(family);
+                let mut font = font("Cambria");
                 font.weight = FontWeight(weight);
-                font.fallbacks = Some(FontFallbacks::from_fonts(vec![
-                    "Noto Serif SC".into(),
-                    "Noto Serif CJK SC".into(),
-                    "SimSun".into(),
-                    "Microsoft YaHei UI".into(),
-                ]));
+                font.fallbacks = Some(Self::cjk_serif_fallbacks());
                 font
             }
             DisplayFace::Mono => {
@@ -313,8 +334,23 @@ impl Theme {
         }
     }
 
+    pub fn accent_serif_font(&self, weight: f32) -> Font {
+        if self.id == ThemeId::VinylAtelier {
+            let mut font = font("Cormorant Garamond");
+            font.weight = FontWeight(weight);
+            font.style = FontStyle::Italic;
+            font.fallbacks = Some(Self::cjk_serif_fallbacks());
+            font
+        } else {
+            self.display_font(weight)
+        }
+    }
+
     pub fn mono_font(&self, weight: f32) -> Font {
-        let mut font = font("Cascadia Mono");
+        let mut font = match self.id {
+            ThemeId::NeonPulse | ThemeId::VinylAtelier => font("Share Tech Mono"),
+            _ => font("Cascadia Mono"),
+        };
         font.weight = FontWeight(weight);
         font.fallbacks = Some(FontFallbacks::from_fonts(vec![
             "Consolas".into(),
@@ -324,35 +360,261 @@ impl Theme {
     }
 
     pub fn label_font(&self, weight: f32) -> Font {
-        if self.id == ThemeId::NeonPulse {
+        if matches!(self.id, ThemeId::NeonPulse | ThemeId::VinylAtelier) {
             self.mono_font(weight)
         } else {
             self.ui_font(weight)
         }
     }
 
-    pub fn soft_shadow(&self) -> Vec<BoxShadow> {
-        let lift = if self.id == ThemeId::EditorialMono {
-            5.0
+    pub fn theme_label_font(&self, weight: f32) -> Font {
+        match self.id {
+            ThemeId::NeonPulse => self.mono_font(weight),
+            ThemeId::VinylAtelier => self.accent_serif_font(weight),
+            _ => self.ui_font(weight),
+        }
+    }
+
+    pub fn theme_label_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2,
+            ThemeId::VinylAtelier => self.accent,
+            _ => self.text_muted,
+        }
+    }
+
+    pub fn brand_text_color(&self) -> Hsla {
+        if self.is_neon_pulse() {
+            self.accent
         } else {
-            14.0
+            self.text
+        }
+    }
+
+    pub fn brand_dot_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2,
+            _ => self.accent,
+        }
+    }
+
+    pub fn brand_icon_backdrop(&self) -> Background {
+        match self.id {
+            ThemeId::VinylAtelier => linear_gradient(
+                145.,
+                linear_color_stop(self.accent_2, 0.0),
+                linear_color_stop(self.accent_3, 1.0),
+            ),
+            _ => self.accent.into(),
+        }
+    }
+
+    pub fn lyrics_palette(&self) -> Self {
+        let mut palette = self.clone();
+        if self.is_vinyl_atelier() {
+            palette.bg_alt = color(0xe8dbc6);
+            palette.panel = color(0xe8dbc6);
+            palette.panel_strong = color(0xf0e4d0);
+            palette.panel_solid = color(0xe8dbc6);
+            palette.panel_hover = with_alpha(0x5c3b22, 0.08);
+            palette.panel_active = with_alpha(0x5c3b22, 0.12);
+            palette.border = with_alpha(0x4b301b, 0.28);
+            palette.border_strong = with_alpha(0x4b301b, 0.40);
+            palette.divider = with_alpha(0x4b301b, 0.22);
+            palette.text = color(0x30241b);
+            palette.text_muted = color(0x62513f);
+            palette.text_tertiary = color(0x74604c);
+            palette.text_faint = with_alpha(0x30241b, 0.36);
+            palette.accent = color(0x8a3d32);
+            palette.accent_soft = with_alpha(0x8a3d32, 0.10);
+            palette.accent_border = with_alpha(0x8a3d32, 0.35);
+            palette.accent_2 = color(0x8c745c);
+            palette.accent_ink = color(0xf8f0e0);
+            palette.overlay = with_alpha(0x1a120c, 0.28);
+            palette.shadow_color = with_alpha(0x000000, 0.38);
+        } else if self.is_neon_pulse() {
+            palette.bg_alt = color(0x0c0518);
+            palette.panel_solid = color(0x0b0418);
+            palette.border = self.accent_2.opacity(0.26);
+            palette.divider = self.accent.opacity(0.12);
+        }
+        palette
+    }
+
+    pub fn soft_shadow(&self) -> Vec<BoxShadow> {
+        let (lift, blur) = match self.id {
+            ThemeId::EditorialMono => (5.0, 8.0),
+            ThemeId::NeonPulse => (10.0, 26.0),
+            ThemeId::VinylAtelier => (12.0, 30.0),
+            ThemeId::AuroraGlass => (14.0, 36.0),
         };
         vec![
             BoxShadow::new(px(0.), px(lift), self.shadow_color)
-                .blur_radius(px(if self.id == ThemeId::EditorialMono { 8. } else { 36. }))
+                .blur_radius(px(blur))
                 .spread_radius(px(0.)),
         ]
     }
 
     pub fn accent_shadow(&self) -> Vec<BoxShadow> {
-        if self.id == ThemeId::EditorialMono {
-            return self.soft_shadow();
+        match self.id {
+            ThemeId::EditorialMono => self.soft_shadow(),
+            ThemeId::NeonPulse => vec![
+                BoxShadow::new(px(0.), px(7.), self.accent_2.opacity(0.56))
+                    .blur_radius(px(24.))
+                    .spread_radius(px(0.)),
+            ],
+            ThemeId::VinylAtelier => vec![
+                BoxShadow::new(px(0.), px(10.), self.accent.opacity(0.50))
+                    .blur_radius(px(24.))
+                    .spread_radius(px(0.)),
+            ],
+            ThemeId::AuroraGlass => vec![
+                BoxShadow::new(px(0.), px(7.), self.accent.opacity(0.25))
+                    .blur_radius(px(22.))
+                    .spread_radius(px(0.)),
+            ],
         }
-        vec![
-            BoxShadow::new(px(0.), px(7.), self.accent.opacity(0.25))
-                .blur_radius(px(22.))
-                .spread_radius(px(0.)),
-        ]
+    }
+
+    pub fn sidebar_surface(&self) -> Background {
+        match self.id {
+            ThemeId::AuroraGlass | ThemeId::VinylAtelier => Hsla::transparent_black().into(),
+            ThemeId::NeonPulse => linear_gradient(
+                180.,
+                linear_color_stop(self.bg_alt.opacity(0.82), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.66), 1.0),
+            ),
+            ThemeId::EditorialMono => self.sidebar_bg.into(),
+        }
+    }
+
+    pub fn sidebar_border_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::AuroraGlass | ThemeId::VinylAtelier => Hsla::transparent_black(),
+            ThemeId::NeonPulse => self.accent.opacity(0.14),
+            ThemeId::EditorialMono => self.divider,
+        }
+    }
+
+    pub fn titlebar_border_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2.opacity(0.27),
+            ThemeId::VinylAtelier => self.accent.opacity(0.17),
+            _ => self.divider,
+        }
+    }
+
+    pub fn dock_border_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2.opacity(0.24),
+            ThemeId::VinylAtelier => self.accent.opacity(0.18),
+            _ => self.divider,
+        }
+    }
+
+    pub fn titlebar_underline(&self) -> Background {
+        match self.id {
+            ThemeId::NeonPulse => linear_gradient(
+                90.,
+                linear_color_stop(self.accent.opacity(0.10), 0.0),
+                linear_color_stop(self.accent_2.opacity(0.42), 1.0),
+            ),
+            _ => self.accent.opacity(0.55).into(),
+        }
+    }
+
+    pub fn active_indicator(&self) -> Hsla {
+        if self.is_neon_pulse() {
+            self.accent_2
+        } else {
+            self.accent
+        }
+    }
+
+    pub fn card_backdrop(&self) -> Background {
+        match self.id {
+            ThemeId::NeonPulse => linear_gradient(
+                145.,
+                linear_color_stop(self.bg_alt.opacity(0.84), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.74), 1.0),
+            ),
+            ThemeId::VinylAtelier => linear_gradient(
+                150.,
+                linear_color_stop(self.bg_alt.opacity(0.76), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.66), 1.0),
+            ),
+            _ => self.panel.into(),
+        }
+    }
+
+    pub fn primary_fill(&self) -> Background {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2.into(),
+            ThemeId::VinylAtelier => linear_gradient(
+                145.,
+                linear_color_stop(self.accent_2, 0.0),
+                linear_color_stop(self.accent_3, 1.0),
+            ),
+            _ => self.accent.into(),
+        }
+    }
+
+    pub fn primary_fill_hover(&self) -> Background {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2.opacity(0.88).into(),
+            ThemeId::VinylAtelier => linear_gradient(
+                145.,
+                linear_color_stop(self.accent_2, 0.0),
+                linear_color_stop(self.accent, 1.0),
+            ),
+            _ => self.accent_2.into(),
+        }
+    }
+
+    pub fn primary_fill_active(&self) -> Background {
+        match self.id {
+            ThemeId::NeonPulse => self.accent_2.into(),
+            ThemeId::VinylAtelier => self.accent.into(),
+            _ => self.accent.into(),
+        }
+    }
+
+    pub fn primary_border_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse | ThemeId::VinylAtelier => self.accent_2.opacity(0.45),
+            _ => self.accent_border,
+        }
+    }
+
+    pub fn progress_fill(&self) -> Background {
+        match self.id {
+            ThemeId::NeonPulse => linear_gradient(
+                90.,
+                linear_color_stop(self.accent, 0.0),
+                linear_color_stop(self.accent_2, 1.0),
+            ),
+            ThemeId::VinylAtelier => linear_gradient(
+                90.,
+                linear_color_stop(self.accent_3, 0.0),
+                linear_color_stop(self.accent_2, 1.0),
+            ),
+            _ => self.accent.into(),
+        }
+    }
+
+    pub fn progress_knob_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse | ThemeId::VinylAtelier => self.accent_2,
+            _ => self.accent,
+        }
+    }
+
+    pub fn slider_track_color(&self) -> Hsla {
+        match self.id {
+            ThemeId::NeonPulse => self.accent.opacity(0.16),
+            ThemeId::VinylAtelier => self.accent.opacity(0.24),
+            _ => self.border_strong,
+        }
     }
 
     pub fn hero_backdrop(&self) -> gpui::Background {
@@ -385,8 +647,8 @@ impl Theme {
         match self.id {
             ThemeId::AuroraGlass => linear_gradient(
                 180.,
-                linear_color_stop(self.bg_deep.opacity(0.86), 0.0),
-                linear_color_stop(self.bg_deep.opacity(0.36), 1.0),
+                linear_color_stop(self.bg_deep.opacity(0.72), 0.0),
+                linear_color_stop(self.bg_deep.opacity(0.13), 1.0),
             ),
             ThemeId::NeonPulse => linear_gradient(
                 180.,
@@ -408,20 +670,44 @@ impl Theme {
     }
 
     pub fn accent_gradient(&self) -> gpui::Background {
-        linear_gradient(
-            135.,
-            linear_color_stop(self.accent, 0.0),
-            linear_color_stop(self.accent_2, 1.0),
-        )
+        match self.id {
+            ThemeId::NeonPulse => linear_gradient(
+                135.,
+                linear_color_stop(self.accent, 0.0),
+                linear_color_stop(self.accent_2, 1.0),
+            ),
+            ThemeId::VinylAtelier => linear_gradient(
+                145.,
+                linear_color_stop(self.accent_2, 0.0),
+                linear_color_stop(self.accent_3, 1.0),
+            ),
+            _ => linear_gradient(
+                135.,
+                linear_color_stop(self.accent, 0.0),
+                linear_color_stop(self.accent_2, 1.0),
+            ),
+        }
         .into()
     }
 
     pub fn active_row_bg(&self) -> gpui::Background {
-        linear_gradient(
-            90.,
-            linear_color_stop(self.accent_soft, 0.0),
-            linear_color_stop(self.panel.opacity(0.0), 1.0),
-        )
+        match self.id {
+            ThemeId::NeonPulse => linear_gradient(
+                90.,
+                linear_color_stop(self.accent_2.opacity(0.18), 0.0),
+                linear_color_stop(self.accent.opacity(0.04), 0.75),
+            ),
+            ThemeId::VinylAtelier => linear_gradient(
+                90.,
+                linear_color_stop(self.accent.opacity(0.16), 0.0),
+                linear_color_stop(self.accent.opacity(0.02), 0.78),
+            ),
+            _ => linear_gradient(
+                90.,
+                linear_color_stop(self.accent_soft, 0.0),
+                linear_color_stop(self.panel.opacity(0.0), 1.0),
+            ),
+        }
         .into()
     }
 }
