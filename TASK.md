@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-28（Asia/Shanghai）
 >
-> 当前状态：HEAD `8f8c73c` 已推送；工作区有未提交的全窗口四主题背景氛围层改动。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（197 个测试：app 86、core 44、engine 57、i18n 10），`git diff --check` 通过，`cargo fmt --all -- --check` 仍因历史未格式化失败。
+> 当前状态：全窗口四主题背景氛围层已提交推送（`ffe7f92`），工作区干净。`cargo check --workspace`、`cargo test --workspace --quiet` 全绿（197 个测试：app 86、core 44、engine 57、i18n 10），`git diff --check` 通过，`cargo fmt --all -- --check` 仍因历史未格式化失败。
 
 ## 1. 项目目标与底线
 
@@ -14,8 +14,8 @@
 
 ## 2. Git 与工作区
 
-- 分支 `main`，跟踪 `origin/main`；最近提交：`8f8c73c docs: condense AGENTS guide`、`1f1211f docs`、`9e93bb7 fix: rename play queue and replace local scan roots`、`e6c5425 fix: repair virtual track scrolling and add themed scrollbars`。
-- 未提交改动：`crates/x-music-app/src/components/background.rs`（新）、`app.rs`、`components/{mod,titlebar}.rs`、`theme.rs`、`TASK.md`、`AGENTS.md`。
+- 分支 `main`，跟踪 `origin/main`；最近提交：`ffe7f92 feat: add full-window themed atmosphere backgrounds`、`8f8c73c docs: condense AGENTS guide`、`1f1211f docs`、`9e93bb7 fix: rename play queue and replace local scan roots`。
+- 工作区干净；全窗口背景层在 `crates/x-music-app/src/components/background.rs`，已接入 `app.rs`、`theme.rs`、`titlebar.rs`。
 - 除非用户明确要求，不 commit/push；提交前检查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、临时文件。
 
 ## 3. 已完成能力
