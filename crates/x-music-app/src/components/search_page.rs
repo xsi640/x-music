@@ -1,16 +1,16 @@
 use gpui::{
-    Context, Div, ElementId, KeyDownEvent, Role, SharedString, Stateful, Window, div, prelude::*,
-    px,
+    Context, Div, ElementId, KeyDownEvent, MouseButton, MouseDownEvent, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 use x_music_core::{Playlist, Route, SearchFilter, Track};
 use x_music_i18n::{
     Locale, MessageKey, Region, format_media_duration, format_number, format_playlist_count,
-    format_result_count, format_track_count, tr, trf,
+    format_track_count, tr, trf,
 };
 
 use crate::{
     a11y::FocusKey,
-    app::{OnlineSearchStatus, XMusicApp},
+    app::{OnlineSearchStatus, SearchSource, XMusicApp},
     components::{
         A11yState, AccessibleControl, row_play_requested,
         pages::{self, TrackPlayContext},
@@ -29,6 +29,17 @@ fn search_filter_name(filter: SearchFilter) -> &'static str {
 
 fn search_filter_focus_key(filter: SearchFilter) -> FocusKey {
     FocusKey::scoped("search.filter", search_filter_name(filter))
+}
+
+fn search_source_name(source: SearchSource) -> &'static str {
+    match source {
+        SearchSource::Local => "local",
+        SearchSource::Online => "online",
+    }
+}
+
+fn search_source_focus_key(source: SearchSource) -> FocusKey {
+    FocusKey::scoped("search.source", search_source_name(source))
 }
 
 fn search_filter_step(current: usize, key: &str, count: usize) -> Option<usize> {
@@ -369,6 +380,82 @@ fn filter_tray(
         .bg(theme.card_backdrop())
         .child(pills)
         .child(trailing)
+}
+
+fn source_tabs(
+    app: &mut XMusicApp,
+    theme: &Theme,
+    locale: Locale,
+    region: Region,
+    active: SearchSource,
+    local_count: usize,
+    online_count: Option<usize>,
+    cx: &mut Context<XMusicApp>,
+) -> Div {
+    let sources = SearchSource::ALL;
+    let ids = ["search-source-online", "search-source-local"];
+    let mut pills = div()
+        .id("search-source-tabs")
+        .role(Role::TabList)
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0));
+    for (index, source) in sources.into_iter().enumerate() {
+        let label = match source {
+            SearchSource::Local => tr(locale, MessageKey::SearchSourceLocal),
+            SearchSource::Online => tr(locale, MessageKey::SearchSourceOnline),
+        };
+        let count = match source {
+            SearchSource::Local => Some(format_number(region, local_count as u64)),
+            SearchSource::Online => {
+                online_count.map(|count| format_number(region, count as u64))
+            }
+        };
+        let pill = segmented_pill(
+            ids[index],
+            search_source_focus_key(source),
+            label,
+            count,
+            source == active,
+            theme,
+            app,
+            cx,
+        )
+        .a11y_activate(cx, move |app, _, cx| app.set_search_source(source, cx))
+        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+            if app.ime_is_composing(window, cx)
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.function
+            {
+                return;
+            }
+            let Some(next_index) =
+                search_filter_step(index, &event.keystroke.key, sources.len())
+            else {
+                return;
+            };
+            let next_source = sources[next_index];
+            window.prevent_default();
+            cx.stop_propagation();
+            let next_handle = app.focus_handle(search_source_focus_key(next_source), cx);
+            window.focus(&next_handle, cx);
+            app.set_search_source(next_source, cx);
+        }));
+        pills = pills.child(pill);
+    }
+
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .flex_wrap()
+        .child(pills)
 }
 
 fn new_playlist_button(
@@ -717,101 +804,6 @@ fn render_queryless_tracks(
         ))
 }
 
-fn no_results_panel(
-    app: &mut XMusicApp,
-    theme: &Theme,
-    locale: Locale,
-    cx: &mut Context<XMusicApp>,
-) -> Div {
-    let create = new_playlist_button("search-no-results-create", theme, locale, app, cx);
-    let discover = pages::secondary_button(
-        "search-no-results-discover",
-        tr(locale, MessageKey::NavDiscover),
-        Some(icons::COMPASS),
-        theme,
-    )
-    .a11y(
-        app,
-        cx,
-        FocusKey::named("search.no_results.discover"),
-        Role::Button,
-        tr(locale, MessageKey::NavDiscover),
-        A11yState::None,
-    )
-    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx));
-    let clear = clear_search_button("search-no-results-clear", theme, locale, app, cx);
-    pages::empty_panel(
-        theme,
-        icons::SEARCH,
-        Some(tr(locale, MessageKey::SearchNoResultsTitle).to_owned()),
-        tr(locale, MessageKey::SearchNoResultsBody).to_owned(),
-    )
-    .child(
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_wrap()
-            .gap(px(8.0))
-            .mt(px(6.0))
-            .child(create)
-            .child(discover)
-            .child(clear),
-    )
-}
-
-fn filtered_empty_panel(
-    app: &mut XMusicApp,
-    theme: &Theme,
-    locale: Locale,
-    icon_data: &'static [u8],
-    total_matches: usize,
-    cx: &mut Context<XMusicApp>,
-) -> Div {
-    let mut actions = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .flex_wrap()
-        .gap(px(8.0))
-        .mt(px(6.0));
-    if total_matches > 0 {
-        actions = actions.child(
-            pages::secondary_button(
-                "search-filter-empty-show-all",
-                tr(locale, MessageKey::SearchFilterAll),
-                None,
-                theme,
-            )
-            .a11y(
-                app,
-                cx,
-                FocusKey::named("search.filtered_empty.show_all"),
-                Role::Button,
-                tr(locale, MessageKey::SearchFilterAll),
-                A11yState::None,
-            )
-            .a11y_activate(cx, |app, _, cx| {
-                app.set_search_filter(SearchFilter::All, cx);
-            }),
-        );
-    }
-    actions = actions.child(clear_search_button(
-        "search-filter-empty-clear",
-        theme,
-        locale,
-        app,
-        cx,
-    ));
-    pages::empty_panel(
-        theme,
-        icon_data,
-        Some(tr(locale, MessageKey::SearchNoResultsTitle).to_owned()),
-        tr(locale, MessageKey::SearchNoResultsBody).to_owned(),
-    )
-    .child(actions)
-}
-
 fn online_status_panel(theme: &Theme, text: String) -> Div {
     div()
         .w_full()
@@ -837,22 +829,282 @@ fn online_status_panel(theme: &Theme, text: String) -> Div {
         )
 }
 
-fn render_online_results_section(
+fn track_meta_text(locale: Locale, artist: &str, album: &str) -> String {
+    match (artist.is_empty(), album.is_empty()) {
+        (false, false) => trf(
+            locale,
+            MessageKey::CombinedArtistAlbum,
+            &[("artist", artist), ("album", album)],
+        ),
+        (false, true) => artist.to_owned(),
+        (true, false) => album.to_owned(),
+        (true, true) => String::new(),
+    }
+}
+
+struct SearchRowSpec {
+    element_id: String,
+    focus_key: FocusKey,
+    title: String,
+    meta: String,
+    trailing: Option<String>,
+    a11y_label: String,
+    loading: bool,
+    active: bool,
+}
+
+fn search_track_row(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    spec: SearchRowSpec,
+    on_activate: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>, Option<usize>) + 'static,
+) -> Stateful<Div> {
+    let SearchRowSpec {
+        element_id,
+        focus_key,
+        title,
+        meta,
+        trailing,
+        a11y_label,
+        loading,
+        active,
+    } = spec;
+    let playing = active && app.is_playing();
+    let row_border = if active || loading {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let row_bg = if active {
+        theme.accent_soft
+    } else {
+        theme.panel
+    };
+    let hover_bg = if active {
+        theme.accent_soft
+    } else {
+        theme.panel_hover
+    };
+    let hover_border = theme.accent_border;
+    let active_bg = theme.panel_active;
+    let icon_data = if loading {
+        icons::DISC
+    } else if playing {
+        icons::PAUSE
+    } else {
+        icons::PLAY
+    };
+    let icon_color = if active || loading {
+        theme.accent
+    } else {
+        theme.text_muted
+    };
+    let focus_key_for_click = focus_key.clone();
+    let mut row = div()
+        .id(element_id)
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .gap(px(11.0))
+        .p(px(10.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(row_border)
+        .bg(row_bg)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .active(move |style| style.bg(active_bg))
+        .a11y(
+            app,
+            cx,
+            focus_key,
+            Role::Button,
+            a11y_label,
+            A11yState::None,
+        )
+        .a11y_activate_row(cx, move |app, window, cx, _modifiers, click_count| {
+            if click_count == Some(1) {
+                let handle = app.focus_handle(focus_key_for_click.clone(), cx);
+                window.focus(&handle, cx);
+                return;
+            }
+            if !row_play_requested(click_count) {
+                return;
+            }
+            on_activate(app, window, cx, click_count);
+        })
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(34.0))
+                .rounded(px(theme.radius_sm))
+                .border_1()
+                .border_color(row_border)
+                .bg(theme.panel)
+                .child(icons::icon(icon_data, 14.0, icon_color)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .line_height(px(17.0))
+                        .font(theme.ui_font(600.0))
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .when(!meta.is_empty(), |column| {
+                    column.child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .line_height(px(16.0))
+                            .text_color(theme.text_muted)
+                            .child(meta),
+                    )
+                }),
+        );
+    if let Some(text) = trailing {
+        let color = if loading {
+            theme.accent
+        } else {
+            theme.text_tertiary
+        };
+        let font = if loading {
+            theme.ui_font(500.0)
+        } else {
+            theme.mono_font(500.0)
+        };
+        row = row.child(
+            div()
+                .flex_none()
+                .max_w(px(160.0))
+                .truncate()
+                .text_size(px(11.0))
+                .font(font)
+                .text_color(color)
+                .child(text),
+        );
+    }
+    row
+}
+
+fn local_track_list(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
     theme: &Theme,
     locale: Locale,
-) -> Option<Div> {
+    list_id: &'static str,
+    tracks: &[Track],
+) -> Div {
+    let mut list = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0));
+    for track in tracks {
+        let track_id = track.id;
+        let title = track.title.trim().to_owned();
+        let meta = track_meta_text(locale, track.artist.trim(), track.album.trim());
+        let active = app.is_track_active(track_id);
+        let playing = active && app.is_playing();
+        let a11y_label = trf(
+            locale,
+            if playing {
+                MessageKey::A11yPauseTrack
+            } else {
+                MessageKey::A11yPlayTrack
+            },
+            &[("title", title.as_str())],
+        );
+        let trailing = (track.duration_ms > 0).then(|| app.format_time(track.duration_ms));
+        let focus_key = FocusKey::scoped(
+            "search.local.result",
+            format!("{list_id}:{}", track_id.0),
+        );
+        let element_id = format!("{list_id}-row-{}", track_id.0);
+        let row = search_track_row(
+            app,
+            cx,
+            theme,
+            SearchRowSpec {
+                element_id,
+                focus_key,
+                title,
+                meta,
+                trailing,
+                a11y_label,
+                loading: false,
+                active,
+            },
+            move |app, _window, cx, click_count| {
+                if click_count.is_some() && app.is_track_active(track_id) && app.is_playing() {
+                    return;
+                }
+                if app.is_track_active(track_id) {
+                    app.toggle_playback(cx);
+                } else {
+                    app.play_track(track_id, cx);
+                }
+            },
+        );
+        let row = row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |app, event: &MouseDownEvent, _window, cx| {
+                app.open_track_context_menu(track_id, None, event.position, cx);
+            }),
+        );
+        list = list.child(row);
+    }
+    list
+}
+
+fn render_online_results_panel(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+) -> Div {
     if !app.has_enabled_online_provider() {
-        return None;
+        let settings = pages::secondary_button(
+            "search-online-settings",
+            tr(locale, MessageKey::NavSettings),
+            None,
+            theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("search.online.settings"),
+            Role::Button,
+            tr(locale, MessageKey::NavSettings),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx));
+        return online_status_panel(
+            theme,
+            tr(locale, MessageKey::SearchOnlineDisabled).to_owned(),
+        )
+        .child(settings);
     }
     let status = app.online_status().clone();
     match status {
-        OnlineSearchStatus::Idle => None,
-        OnlineSearchStatus::Loading => Some(online_status_panel(
+        OnlineSearchStatus::Idle | OnlineSearchStatus::Loading => online_status_panel(
             theme,
             tr(locale, MessageKey::SearchOnlineLoading).to_owned(),
-        )),
+        ),
         OnlineSearchStatus::Failed(message) => {
             let text = trf(
                 locale,
@@ -874,26 +1126,24 @@ fn render_online_results_section(
                 A11yState::None,
             )
             .a11y_activate(cx, |app, _, cx| app.retry_online_search(cx));
-            Some(online_status_panel(theme, text).child(retry))
+            online_status_panel(theme, text).child(retry)
         }
         OnlineSearchStatus::Loaded => {
             let results: Vec<_> = app.online_results().to_vec();
             let count = format_track_count(locale, results.len());
             let section_title = tr(locale, MessageKey::SearchOnlineSection).to_owned();
             if results.is_empty() {
-                return Some(
-                    div()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(section_header(theme, section_title, Some(count), None, None))
-                        .child(online_status_panel(
-                            theme,
-                            tr(locale, MessageKey::SearchOnlineEmpty).to_owned(),
-                        )),
-                );
+                return div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(section_header(theme, section_title, Some(count), None, None))
+                    .child(online_status_panel(
+                        theme,
+                        tr(locale, MessageKey::SearchOnlineEmpty).to_owned(),
+                    ));
             }
             let mut list = div()
                 .w_full()
@@ -903,53 +1153,14 @@ fn render_online_results_section(
                 .gap(px(6.0));
             for (index, item) in results.iter().enumerate() {
                 let title = item.track.title.trim().to_owned();
-                let artist = item.track.artist.trim().to_owned();
-                let album = item.track.album.trim().to_owned();
-                let meta_text = match (artist.is_empty(), album.is_empty()) {
-                    (false, false) => trf(
-                        locale,
-                        MessageKey::CombinedArtistAlbum,
-                        &[("artist", artist.as_str()), ("album", album.as_str())],
-                    ),
-                    (false, true) => artist,
-                    (true, false) => album,
-                    (true, true) => String::new(),
-                };
-                let duration = format_media_duration(
-                    u32::try_from(item.track.duration_ms).unwrap_or(u32::MAX),
+                let meta = track_meta_text(
+                    locale,
+                    item.track.artist.trim(),
+                    item.track.album.trim(),
                 );
                 let loading = app.online_result_loading(index);
                 let active = app.online_result_active(index);
-                let row_border = if active || loading {
-                    theme.accent_border
-                } else {
-                    theme.border
-                };
-                let row_bg = if active {
-                    theme.accent_soft
-                } else {
-                    theme.panel
-                };
-                let hover_bg = if active {
-                    theme.accent_soft
-                } else {
-                    theme.panel_hover
-                };
-                let hover_border = theme.accent_border;
-                let active_bg = theme.panel_active;
-                let icon_data = if loading {
-                    icons::DISC
-                } else if active {
-                    icons::PAUSE
-                } else {
-                    icons::PLAY
-                };
-                let icon_color = if active || loading {
-                    theme.accent
-                } else {
-                    theme.text_muted
-                };
-                let play_label = trf(
+                let a11y_label = trf(
                     locale,
                     MessageKey::SearchOnlinePlay,
                     &[("title", title.as_str())],
@@ -957,45 +1168,29 @@ fn render_online_results_section(
                 let trailing = if loading {
                     Some(tr(locale, MessageKey::PlayerOnlinePreparing).to_owned())
                 } else if item.track.duration_ms > 0 {
-                    Some(duration)
+                    Some(format_media_duration(
+                        u32::try_from(item.track.duration_ms).unwrap_or(u32::MAX),
+                    ))
                 } else {
                     None
                 };
                 let focus_key = FocusKey::scoped("search.online.result", index.to_string());
-                let focus_key_for_click = focus_key.clone();
                 let element_id = format!("search-online-row-{index}");
-                let mut row = div()
-                    .id(element_id)
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(11.0))
-                    .p(px(10.0))
-                    .rounded(px(theme.radius_md))
-                    .border_1()
-                    .border_color(row_border)
-                    .bg(row_bg)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover_bg).border_color(hover_border))
-                    .active(move |style| style.bg(active_bg))
-                    .a11y(
-                        app,
-                        cx,
+                let row = search_track_row(
+                    app,
+                    cx,
+                    theme,
+                    SearchRowSpec {
+                        element_id,
                         focus_key,
-                        Role::Button,
-                        play_label,
-                        A11yState::None,
-                    )
-                    .a11y_activate_row(cx, move |app, window, cx, _modifiers, click_count| {
-                        if click_count == Some(1) {
-                            let handle = app.focus_handle(focus_key_for_click.clone(), cx);
-                            window.focus(&handle, cx);
-                            return;
-                        }
-                        if !row_play_requested(click_count) {
-                            return;
-                        }
+                        title,
+                        meta,
+                        trailing,
+                        a11y_label,
+                        loading,
+                        active,
+                    },
+                    move |app, _window, cx, click_count| {
                         if click_count.is_some()
                             && app.online_result_active(index)
                             && app.is_playing()
@@ -1003,251 +1198,63 @@ fn render_online_results_section(
                             return;
                         }
                         app.play_online_result(index, cx);
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(34.0))
-                            .rounded(px(theme.radius_sm))
-                            .border_1()
-                            .border_color(row_border)
-                            .bg(theme.panel)
-                            .child(icons::icon(icon_data, 14.0, icon_color)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.5))
-                                    .line_height(px(17.0))
-                                    .font(theme.ui_font(600.0))
-                                    .text_color(theme.text)
-                                    .child(title),
-                            )
-                            .when(!meta_text.is_empty(), |column| {
-                                column.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(11.5))
-                                        .line_height(px(16.0))
-                                        .text_color(theme.text_muted)
-                                        .child(meta_text),
-                                )
-                            }),
-                    );
-                if let Some(text) = trailing {
-                    let color = if loading {
-                        theme.accent
-                    } else {
-                        theme.text_tertiary
-                    };
-                    let font = if loading {
-                        theme.ui_font(500.0)
-                    } else {
-                        theme.mono_font(500.0)
-                    };
-                    row = row.child(
-                        div()
-                            .flex_none()
-                            .max_w(px(160.0))
-                            .truncate()
-                            .text_size(px(11.0))
-                            .font(font)
-                            .text_color(color)
-                            .child(text),
-                    );
-                }
+                    },
+                );
                 list = list.child(row);
             }
-            Some(
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(section_header(theme, section_title, Some(count), None, None))
-                    .child(list),
-            )
-        }
-    }
-}
-
-fn render_results_body(
-    app: &mut XMusicApp,
-    cx: &mut Context<XMusicApp>,
-    theme: &Theme,
-    locale: Locale,
-    content_w: f32,
-    active_filter: SearchFilter,
-    matched_playlists: &[Playlist],
-    matched_tracks: &[Track],
-    total_matches: usize,
-) -> Div {
-    if total_matches == 0 {
-        return no_results_panel(app, theme, locale, cx);
-    }
-
-    match active_filter {
-        SearchFilter::All => {
-            let mut column = div()
+            div()
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .gap(px(24.0));
-            if !matched_playlists.is_empty() {
-                let preview: Vec<Playlist> = matched_playlists.iter().take(4).cloned().collect();
-                let view_all = pages::quiet_button(
-                    "search-all-playlists-view",
-                    tr(locale, MessageKey::CommonViewAll),
-                    None,
-                    Some(icons::CHEV_RIGHT),
-                    theme,
-                )
-                .a11y(
-                    app,
-                    cx,
-                    FocusKey::named("search.results.playlists.view_all"),
-                    Role::Button,
-                    tr(locale, MessageKey::CommonViewAll),
-                    A11yState::None,
-                )
-                .a11y_activate(cx, |app, _, cx| {
-                    app.set_search_filter(SearchFilter::Playlists, cx);
-                });
-                column = column.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.0))
-                        .child(section_header(
-                            theme,
-                            tr(locale, MessageKey::SearchMatchedPlaylists).to_owned(),
-                            Some(format_playlist_count(locale, matched_playlists.len())),
-                            Some(tr(locale, MessageKey::SearchMatchedPlaylistsHint).to_owned()),
-                            Some(view_all),
-                        ))
-                        .child(pages::playlist_grid(
-                            app,
-                            cx,
-                            &preview,
-                            "search-all-playlists",
-                            content_w,
-                        )),
-                );
-            }
-            if !matched_tracks.is_empty() {
-                let preview: Vec<Track> = matched_tracks.iter().take(5).cloned().collect();
-                let view_all = pages::quiet_button(
-                    "search-all-tracks-view",
-                    tr(locale, MessageKey::CommonViewAll),
-                    None,
-                    Some(icons::CHEV_RIGHT),
-                    theme,
-                )
-                .a11y(
-                    app,
-                    cx,
-                    FocusKey::named("search.results.tracks.view_all"),
-                    Role::Button,
-                    tr(locale, MessageKey::CommonViewAll),
-                    A11yState::None,
-                )
-                .a11y_activate(cx, |app, _, cx| {
-                    app.set_search_filter(SearchFilter::Tracks, cx);
-                });
-                column = column.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(section_header(
-                            theme,
-                            tr(locale, MessageKey::SearchMatchedTracks).to_owned(),
-                            Some(format_track_count(locale, matched_tracks.len())),
-                            None,
-                            Some(view_all),
-                        ))
-                        .child(pages::track_table(
-                            app,
-                            cx,
-                            "search-all-tracks",
-                            &preview,
-                            TrackPlayContext::Standalone,
-                            content_w,
-                        )),
-                );
-            }
-            column
-        }
-        SearchFilter::Playlists => {
-            if matched_playlists.is_empty() {
-                filtered_empty_panel(app, theme, locale, icons::DISC, total_matches, cx)
-            } else {
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(section_header(
-                        theme,
-                        tr(locale, MessageKey::SearchMatchedPlaylists).to_owned(),
-                        Some(format_playlist_count(locale, matched_playlists.len())),
-                        Some(tr(locale, MessageKey::SearchMatchedPlaylistsHint).to_owned()),
-                        None,
-                    ))
-                    .child(pages::playlist_grid(
-                        app,
-                        cx,
-                        matched_playlists,
-                        "search-playlists",
-                        content_w,
-                    ))
-            }
-        }
-        SearchFilter::Tracks => {
-            if matched_tracks.is_empty() {
-                filtered_empty_panel(app, theme, locale, icons::LIBRARY, total_matches, cx)
-            } else {
-                div()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(section_header(
-                        theme,
-                        tr(locale, MessageKey::SearchMatchedTracks).to_owned(),
-                        Some(format_track_count(locale, matched_tracks.len())),
-                        None,
-                        None,
-                    ))
-                    .child(pages::track_table(
-                        app,
-                        cx,
-                        "search-tracks",
-                        matched_tracks,
-                        TrackPlayContext::Standalone,
-                        content_w,
-                    ))
-            }
+                .gap(px(10.0))
+                .child(section_header(theme, section_title, Some(count), None, None))
+                .child(list)
         }
     }
 }
 
-/// Search page: query-aware results across playlists and tracks, with
-/// segmented filters and an honest library overview when the query is empty.
+fn render_local_results_panel(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    tracks: &[Track],
+) -> Div {
+    let title = tr(locale, MessageKey::SearchLocalSection).to_owned();
+    let count = format_track_count(locale, tracks.len());
+    if tracks.is_empty() {
+        return div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(section_header(theme, title, Some(count), None, None))
+            .child(online_status_panel(
+                theme,
+                tr(locale, MessageKey::SearchLocalEmpty).to_owned(),
+            ));
+    }
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(section_header(theme, title, Some(count), None, None))
+        .child(local_track_list(
+            app,
+            cx,
+            theme,
+            locale,
+            "search-local",
+            tracks,
+        ))
+}
+
+/// Search page: query-aware local/online song results, with segmented source
+/// tabs and an honest library overview when the query is empty.
 pub fn render(
     app: &mut XMusicApp,
     window: &mut Window,
@@ -1259,6 +1266,7 @@ pub fn render(
     let metrics = app.metrics();
     let content_w = pages::content_width(app);
     let active_filter = app.search_filter;
+    let active_source = app.search_source;
     let raw_query = app.query.clone();
     let trimmed = raw_query.trim().to_owned();
     let has_query = !trimmed.is_empty();
@@ -1288,32 +1296,13 @@ pub fn render(
         .cloned()
         .collect();
 
-    let (matched_playlists, matched_tracks, matched_playlist_total, matched_track_total) =
-        if has_query {
-            let base = app.search_results();
-            let playlists: Vec<Playlist> = base
-                .playlist_ids
-                .iter()
-                .filter_map(|id| app.state.playlist(id).cloned())
-                .collect();
-            let tracks: Vec<Track> = base
-                .track_ids
-                .iter()
-                .filter_map(|id| app.state.library.track(*id).cloned())
-                .collect();
-            let playlist_total = playlists.len();
-            let track_total = tracks.len();
-            let (visible_playlists, visible_tracks) = match active_filter {
-                SearchFilter::All => (playlists, tracks),
-                SearchFilter::Playlists => (playlists, Vec::new()),
-                SearchFilter::Tracks => (Vec::new(), tracks),
-            };
-            (visible_playlists, visible_tracks, playlist_total, track_total)
-        } else {
-            (Vec::new(), Vec::new(), 0, 0)
-        };
+    let matched_tracks: Vec<Track> = if has_query {
+        app.search_tracks()
+    } else {
+        Vec::new()
+    };
+    let matched_track_total = matched_tracks.len();
 
-    let total_matches = matched_playlist_total + matched_track_total;
     let title = if has_query {
         trf(
             locale,
@@ -1323,21 +1312,43 @@ pub fn render(
     } else {
         tr(locale, MessageKey::SearchTitleEmpty).to_owned()
     };
+    let online_loaded_count = match app.online_status() {
+        OnlineSearchStatus::Loaded => Some(app.online_results().len()),
+        _ => None,
+    };
     let summary = if has_query {
-        trf(
-            locale,
-            MessageKey::SearchSummary,
-            &[
-                (
+        match active_source {
+            SearchSource::Local => trf(
+                locale,
+                MessageKey::SearchLocalSummary,
+                &[(
                     "tracks",
                     &format_number(region, matched_track_total as u64),
-                ),
-                (
-                    "playlists",
-                    &format_number(region, matched_playlist_total as u64),
-                ),
-            ],
-        )
+                )],
+            ),
+            SearchSource::Online => {
+                if !app.has_enabled_online_provider() {
+                    tr(locale, MessageKey::SearchOnlineDisabled).to_owned()
+                } else {
+                    match app.online_status() {
+                        OnlineSearchStatus::Loaded => trf(
+                            locale,
+                            MessageKey::SearchOnlineSummary,
+                            &[(
+                                "tracks",
+                                &format_number(region, app.online_results().len() as u64),
+                            )],
+                        ),
+                        OnlineSearchStatus::Loading => {
+                            tr(locale, MessageKey::SearchOnlineLoading).to_owned()
+                        }
+                        OnlineSearchStatus::Failed(_) | OnlineSearchStatus::Idle => {
+                            tr(locale, MessageKey::SearchOnlineSection).to_owned()
+                        }
+                    }
+                }
+            }
+        }
     } else {
         trf(
             locale,
@@ -1390,57 +1401,41 @@ pub fn render(
         .child(heading_block(&theme, title, summary, title_size))
         .child(header_actions);
 
-    let counts = if has_query {
-        [
-            total_matches,
-            matched_playlist_total,
+    let counts = [
+        all_playlists.len() + library_tracks.len(),
+        all_playlists.len(),
+        library_tracks.len(),
+    ];
+    let source_tabs_row = if has_query {
+        Some(source_tabs(
+            app,
+            &theme,
+            locale,
+            region,
+            active_source,
             matched_track_total,
-        ]
-    } else {
-        [
-            all_playlists.len() + library_tracks.len(),
-            all_playlists.len(),
-            library_tracks.len(),
-        ]
-    };
-    let result_badge = if has_query {
-        Some(format_result_count(locale, total_matches))
+            online_loaded_count,
+            cx,
+        ))
     } else {
         None
     };
-    let tray = filter_tray(
-        app,
-        &theme,
-        locale,
-        region,
-        active_filter,
-        counts,
-        result_badge,
-        cx,
-    );
+    let tray = if !has_query {
+        Some(filter_tray(
+            app,
+            &theme,
+            locale,
+            region,
+            active_filter,
+            counts,
+            None,
+            cx,
+        ))
+    } else {
+        None
+    };
 
-    let online_section = if has_query && active_filter != SearchFilter::Playlists {
-        render_online_results_section(app, cx, &theme, locale)
-    } else {
-        None
-    };
-    let body = if has_query {
-        if total_matches == 0 && online_section.is_some() {
-            None
-        } else {
-            Some(render_results_body(
-                app,
-                cx,
-                &theme,
-                locale,
-                content_w,
-                active_filter,
-                &matched_playlists,
-                &matched_tracks,
-                total_matches,
-            ))
-        }
-    } else {
+    let body = if !has_query {
         Some(match active_filter {
             SearchFilter::All => render_queryless_all(
                 app,
@@ -1470,6 +1465,24 @@ pub fn render(
                 &library_tracks,
             ),
         })
+    } else {
+        None
+    };
+    let local_panel = if has_query && active_source == SearchSource::Local {
+        Some(render_local_results_panel(
+            app,
+            cx,
+            &theme,
+            locale,
+            &matched_tracks,
+        ))
+    } else {
+        None
+    };
+    let online_panel = if has_query && active_source == SearchSource::Online {
+        Some(render_online_results_panel(app, cx, &theme, locale))
+    } else {
+        None
     };
 
     let mut root = div()
@@ -1481,39 +1494,21 @@ pub fn render(
         .px(px(metrics.horizontal_padding))
         .pt(px(26.0))
         .pb(px(38.0))
-        .child(header)
-        .child(tray);
+        .child(header);
+    if let Some(source_tabs) = source_tabs_row {
+        root = root.child(source_tabs);
+    }
+    if let Some(tray) = tray {
+        root = root.child(tray);
+    }
     if let Some(body) = body {
         root = root.child(body);
     }
-    if let Some(online_section) = online_section {
-        root = root.child(online_section);
+    if let Some(local_panel) = local_panel {
+        root = root.child(local_panel);
     }
-
-    if has_query && total_matches == 0 && !all_playlists.is_empty() {
-        let suggestions: Vec<Playlist> = all_playlists.iter().take(4).cloned().collect();
-        root = root.child(
-            div()
-                .w_full()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(section_header(
-                    &theme,
-                    tr(locale, MessageKey::SidebarPlaylists).to_owned(),
-                    Some(format_playlist_count(locale, suggestions.len())),
-                    None,
-                    None,
-                ))
-                .child(pages::playlist_grid(
-                    app,
-                    cx,
-                    &suggestions,
-                    "search-recommended",
-                    content_w,
-                )),
-        );
+    if let Some(online_panel) = online_panel {
+        root = root.child(online_panel);
     }
 
     let _ = window;

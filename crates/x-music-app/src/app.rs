@@ -16,7 +16,7 @@ use gpui::{
 };
 use x_music_core::{
     AppState, AudioFormat, CoverId, LocalSource, LyricLine, Playlist, PlaylistId, PlaylistKind,
-    RepeatMode, Route, SearchFilter, SearchResults, ThemeId, Track, TrackId,
+    RepeatMode, Route, SearchFilter, ThemeId, Track, TrackId,
 };
 use x_music_engine::{
     CancellationToken, CommunityProvider, CoverArt, LibraryTrack as EngineLibraryTrack,
@@ -79,6 +79,17 @@ actions!(
         SubmitModal,
     ]
 );
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchSource {
+    #[default]
+    Local,
+    Online,
+}
+
+impl SearchSource {
+    pub const ALL: [Self; 2] = [Self::Online, Self::Local];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryFilter {
@@ -332,6 +343,7 @@ pub struct XMusicApp {
     pub add_playlist_error: Option<MessageKey>,
     pub selected_create_tracks: Vec<TrackId>,
     pub search_filter: SearchFilter,
+    pub search_source: SearchSource,
     pub library_filter: LibraryFilter,
     pub content_scroll: ScrollHandle,
     pub lyrics_scroll: ScrollHandle,
@@ -707,6 +719,7 @@ impl XMusicApp {
             add_playlist_error: None,
             selected_create_tracks: Vec::new(),
             search_filter: SearchFilter::All,
+            search_source: SearchSource::Local,
             library_filter: LibraryFilter::All,
             content_scroll: ScrollHandle::new(),
             lyrics_scroll: ScrollHandle::new(),
@@ -996,18 +1009,14 @@ impl XMusicApp {
             .collect()
     }
 
-    pub fn search_results(&self) -> SearchResults {
-        let mut results = self.state.search(&self.query, self.search_filter);
-        let library = &self.state.library;
-        results.track_ids.retain(|id| library.is_track_visible(*id));
-        results.playlist_ids.retain(|id| {
-            library
-                .playlists
-                .iter()
-                .find(|playlist| &playlist.id == id)
-                .is_some_and(|playlist| library.is_playlist_visible(playlist))
-        });
+    pub fn search_tracks(&self) -> Vec<Track> {
+        let results = self.state.search(&self.query, SearchFilter::Tracks);
         results
+            .track_ids
+            .into_iter()
+            .filter(|id| self.state.library.is_track_visible(*id))
+            .filter_map(|id| self.state.library.track(id).cloned())
+            .collect()
     }
 
     pub fn active_track_id(&self) -> Option<TrackId> {
@@ -3770,6 +3779,13 @@ impl XMusicApp {
     pub fn set_search_filter(&mut self, filter: SearchFilter, cx: &mut Context<Self>) {
         self.search_filter = filter;
         cx.notify();
+    }
+
+    pub fn set_search_source(&mut self, source: SearchSource, cx: &mut Context<Self>) {
+        if self.search_source != source {
+            self.search_source = source;
+            cx.notify();
+        }
     }
 
     pub fn set_library_filter(&mut self, filter: LibraryFilter, cx: &mut Context<Self>) {
