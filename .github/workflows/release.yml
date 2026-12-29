@@ -84,29 +84,51 @@ jobs:
           $ErrorActionPreference = "Stop"
           $tag = $env:RELEASE_TAG
           $repo = "${{ github.repository }}"
-          $generated = gh api -X POST "repos/$repo/releases/generate-notes" `
-            -f "tag_name=$tag" `
-            -f "target_commitish=${{ github.sha }}" `
-            --jq ".body"
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($generated)) {
-            $generated = "Automated release for $tag."
+          $notesFile = "docs/releases/$tag.md"
+          $generated = ""
+          if (Test-Path $notesFile) {
+            $generated = Get-Content -Raw -Encoding UTF8 $notesFile
+          } else {
+            $generated = gh api -X POST "repos/$repo/releases/generate-notes" `
+              -f "tag_name=$tag" `
+              -f "target_commitish=${{ github.sha }}" `
+              --jq ".body"
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($generated)) {
+              $generated = "Automated release for $tag."
+            }
           }
+          $zipName = "x-music-$tag-windows-x64.zip"
+          $zipPath = "dist/$zipName"
+          $exePath = "target/release/x-music-app.exe"
+          $zipHash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
+          $exeHash = (Get-FileHash -Algorithm SHA256 $exePath).Hash.ToLowerInvariant()
+          "$zipHash  $zipName`n$exeHash  x-music-app.exe`n" |
+            Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
           $footer = @"
 
-          ## 下载与运行 / Download & Run
+          ## 下载与安装 / Download & Installation
 
-          - 下载 ``x-music-$tag-windows-x64.zip`` 解压后运行 ``x-music-app.exe``（Windows 10/11 x64）
-          - 或直接下载 ``x-music-app.exe``
-          - 首次启动后在应用内选择本地音乐文件夹；在线搜索为可选能力
-          - 本构建由 GitHub Actions 自动生成且未签名，Windows SmartScreen 可能提示
+          - 推荐下载 ``$zipName``，解压后运行 ``x-music-app.exe``（Windows 10/11 x64）
+          - 或直接下载单文件 ``x-music-app.exe``
+          - 首次启动后在应用内选择本地音乐文件夹；在线搜索与播放为可选能力
+          - 完整校验和见附件 ``SHA256SUMS.txt``
 
-          ## 构建信息 / Build Info
+          ## 校验和 / Checksums
 
-          - Rust 1.100.1 · GPUI 0.3.0 · Windows x64
+          - ``$zipName``
+            - SHA-256: $zipHash
+          - ``x-music-app.exe``
+            - SHA-256: $exeHash
+
+          ## 构建信息 / Build Information
+
+          - 版本 / Version: $tag
+          - 构建 / Built with: GitHub Actions · Rust 1.100.1 · GPUI 0.3.0 · Windows x64
           - 提交 / Commit: ``${{ github.sha }}``
           - 工作流 / Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - 说明 / Note: 本构建未进行代码签名，Windows SmartScreen 可能提示 / Unsigned build; Windows SmartScreen may warn.
           "@
-          ($generated + $footer) | Out-File -FilePath release-notes.md -Encoding utf8
+          ($generated.TrimEnd() + "`n`n" + $footer + "`n") | Out-File -FilePath release-notes.md -Encoding utf8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -121,3 +143,4 @@ jobs:
           files: |
             dist/x-music-${{ env.RELEASE_TAG }}-windows-x64.zip
             target/release/x-music-app.exe
+            dist/SHA256SUMS.txt
