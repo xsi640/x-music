@@ -1,6 +1,6 @@
 # AGENTS.md — X-MUSIC
 
-适用全仓；更深层 `AGENTS.md` 优先，用户最新明确指令最高。动手前读 `TASK.md`（权威进度、状态、下一步与未验证项），再读 `docs/functional-design.md`、`docs/internationalization.md`（竞品看 `docs/competitive-benchmark.md`）及对应 `design/` 资产和待改源码。
+适用全仓；更深层 `AGENTS.md` 优先，用户最新明确指令最高。动手前读 `docs/development.md`（架构、工程约束、验证与发布流程），再读 `docs/design/functional-design.md`、`docs/design/internationalization.md`（竞品看 `docs/design/competitive-benchmark.md`）及对应 `design/` 资产和待改源码。产品介绍在 `README.md`，文档索引在 `docs/README.md`。
 
 ## 产品底线
 
@@ -24,7 +24,7 @@
 | `x-music-app` | `XMusicApp` + `AppState` 是唯一事实来源，状态/动作集中在 `app.rs`；常用数据路径为 `app.state.library.tracks/playlists/track(id)/local_sources/local_roots`，没有 `app.state.tracks`/`app.track(id)`。 |
 | 组件 | `components/*.rs` 统一 `render(app: &mut XMusicApp, window: &mut Window, cx: &mut Context<XMusicApp>)`；外壳 `titlebar/sidebar/player_dock/lyrics_panel`，页面/弹层其余文件；复用 `components/mod.rs` 共享控件。滚动区域用 `components/scrollbar.rs` 的统一滚动条。 |
 | 专用模块 | `responsive.rs` 的度量类型是 **`LayoutMetrics`**，统一经 `XMusicApp::metrics()`；`text_input.rs` 保持 IME/选区/UTF-16 安全；`operations.rs` 管统一右下角延迟操作进度；`storage.rs` 管原子写/坏文件隔离/重试/flush；`system.rs` 仅 Windows 托盘/媒体键；`theme.rs` 只有主题令牌。 |
-| 资产 | `docs/`、`design/`、`vendor/gpui-macros/`、`vendor/ape-decoder/`、`TASK.md`、`crates/x-music-app/assets/backgrounds/`、`crates/x-music-app/assets/fonts/` 均属已跟踪资产，不要删除或当临时文件覆盖；背景 WebP 由 `design/tools/export-backgrounds.mjs` 生成（1920×1200，启动前同步预解码）；编辑用 `apply_patch`，保持最小聚焦改动。 |
+| 资产 | `docs/`、`design/`、`vendor/gpui-macros/`、`vendor/ape-decoder/`、`crates/x-music-app/assets/backgrounds/`、`crates/x-music-app/assets/fonts/` 均属已跟踪资产，不要删除或当临时文件覆盖；背景 WebP 由 `design/tools/export-backgrounds.mjs` 生成（1920×1200，启动前同步预解码）；编辑用 `apply_patch`，保持最小聚焦改动。 |
 
 ## GPUI / 实现约束
 
@@ -43,4 +43,4 @@
 - UI 改动不能只凭编译宣称完成：需在 Windows 实际启动并检查 960×640 / 1120×720 / ≥1360、四主题、中英文、滚动/焦点/弹窗/歌词/队列/多选/拖放/IME/托盘/媒体键。当前已完成编译/单测/多格式集成/真实 WAV 与 APE 区间引擎/`E:\music` 扫描/四主题背景 1120×720 抓图与 Aurora 960×640、Neon 1360×760 有限冒烟；完整视觉、听音、在线缓存重启、托盘/媒体键、IME 与 CUE 应用内流程仍未人工验收。
 - 汇报简洁中文：先说结果，再说验证与风险；不得把局部检查表述为完整验收。子 Agent 局部结果必须由主 Agent 看 diff 并复跑 workspace 后才采信。
 - 省 token 模式：先 `rg -n` 定位只读相关行；命令过滤输出（cargo 只看 error/末尾，git 用 `--stat`/`--short`）；临时脚本一次写好再执行；阶段更新 1 行、最终汇报 ≤10 行；避免重复整段读文件与重复跑同一检查。
-- Git：除非用户明确要求，不 `commit`/`push`/建分支/开 PR；被要求时先查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、日志或临时文件。重要阶段/修复阻塞/交接时更新 `TASK.md` 和本文件基线；不要恢复已停止的 Orca worker，多 worker 需明确互斥文件写集。
+- Git：除非用户明确要求，不 `commit`/`push`/建分支/开 PR；被要求时先查 `git status` 与 staged diff，勿带 `target/`、`.serena/`、日志或临时文件。重要阶段/修复阻塞/交接时更新 `docs/development.md` 和本文件基线；不要恢复已停止的 Orca worker，多 worker 需明确互斥文件写集。
