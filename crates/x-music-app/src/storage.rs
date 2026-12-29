@@ -96,6 +96,113 @@ pub fn default_online_cache_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("online"))
 }
 
+/// Directory used to cache lyrics matched online for local tracks.
+pub fn default_lyrics_cache_dir() -> PathBuf {
+    let state_path = default_state_path();
+    state_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.join("lyrics"))
+        .unwrap_or_else(|| PathBuf::from("lyrics"))
+}
+
+fn lyrics_cache_hash(audio_path: &Path, start_ms: u32) -> u64 {
+    let path = std::path::absolute(audio_path).unwrap_or_else(|_| audio_path.to_path_buf());
+    let mut path_text = path.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        path_text = path_text.to_lowercase();
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in b"x-music-lyrics\0"
+        .iter()
+        .copied()
+        .chain(path_text.bytes())
+        .chain(std::iter::once(0))
+        .chain(start_ms.to_le_bytes())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn cached_lyrics_path_in(
+    cache_dir: &Path,
+    audio_path: &Path,
+    start_ms: u32,
+    translation: bool,
+) -> PathBuf {
+    let hash = lyrics_cache_hash(audio_path, start_ms);
+    let suffix = if translation { ".trans.lrc" } else { ".lrc" };
+    cache_dir.join(format!("lyrics-{hash:016x}{suffix}"))
+}
+
+/// Load cached online lyrics for a local track, if present.
+pub fn load_cached_lyrics(audio_path: &Path, start_ms: u32) -> Option<(String, Option<String>)> {
+    load_cached_lyrics_in(&default_lyrics_cache_dir(), audio_path, start_ms)
+}
+
+fn load_cached_lyrics_in(
+    cache_dir: &Path,
+    audio_path: &Path,
+    start_ms: u32,
+) -> Option<(String, Option<String>)> {
+    let original =
+        fs::read_to_string(cached_lyrics_path_in(cache_dir, audio_path, start_ms, false)).ok()?;
+    if original.trim().is_empty() {
+        return None;
+    }
+    let translation =
+        fs::read_to_string(cached_lyrics_path_in(cache_dir, audio_path, start_ms, true))
+            .ok()
+            .filter(|text| !text.trim().is_empty());
+    Some((original, translation))
+}
+
+/// Persist lyrics fetched online for a local track so subsequent scans and
+/// launches can reuse them without another request.
+pub fn save_cached_lyrics(
+    audio_path: &Path,
+    start_ms: u32,
+    lyric: &str,
+    translation: Option<&str>,
+) -> io::Result<()> {
+    save_cached_lyrics_in(
+        &default_lyrics_cache_dir(),
+        audio_path,
+        start_ms,
+        lyric,
+        translation,
+    )
+}
+
+fn save_cached_lyrics_in(
+    cache_dir: &Path,
+    audio_path: &Path,
+    start_ms: u32,
+    lyric: &str,
+    translation: Option<&str>,
+) -> io::Result<()> {
+    let lyric = lyric.trim();
+    if lyric.is_empty() {
+        return Ok(());
+    }
+    write_snapshot(
+        &cached_lyrics_path_in(cache_dir, audio_path, start_ms, false),
+        lyric,
+    )?;
+    let translation_path = cached_lyrics_path_in(cache_dir, audio_path, start_ms, true);
+    match translation.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(translation) => write_snapshot(&translation_path, translation)?,
+        None => {
+            if translation_path.exists() {
+                let _ = retry_transient_file_lock(|| fs::remove_file(&translation_path));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Resolve the configured online cache directory, falling back to the
 /// default location when no custom directory has been saved.
 pub fn online_cache_dir(configured: Option<&str>) -> PathBuf {
@@ -1057,6 +1164,40 @@ mod tests {
             legacy,
             online_cache_path(&cache_dir, "gd-studio", "track-123")
         );
+    }
+
+    #[test]
+    fn cached_lyrics_roundtrip_and_translation_cleanup() {
+        let dir = temp_dir("lyrics-cache");
+        let cache = dir.join("lyrics");
+        let audio = dir.join("song.flac");
+        save_cached_lyrics_in(
+            &cache,
+            &audio,
+            0,
+            "[00:01.00]Hello",
+            Some("[00:01.00]你好"),
+        )
+        .expect("save cached lyrics");
+        assert_eq!(
+            load_cached_lyrics_in(&cache, &audio, 0),
+            Some((
+                "[00:01.00]Hello".to_owned(),
+                Some("[00:01.00]你好".to_owned())
+            ))
+        );
+        assert_ne!(
+            cached_lyrics_path_in(&cache, &audio, 0, false),
+            cached_lyrics_path_in(&cache, &audio, 60_000, false)
+        );
+
+        save_cached_lyrics_in(&cache, &audio, 0, "[00:01.00]Hello", None)
+            .expect("replace cached lyrics");
+        assert_eq!(
+            load_cached_lyrics_in(&cache, &audio, 0),
+            Some(("[00:01.00]Hello".to_owned(), None))
+        );
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

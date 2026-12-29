@@ -20,10 +20,11 @@ use x_music_core::{
 };
 use x_music_engine::{
     CancellationToken, CommunityProvider, CoverArt, LibraryTrack as EngineLibraryTrack,
-    LyricsSource, MediaFormat, PlaybackEngine, PlaybackState, PlayerEvent, ProviderErrorCode,
-    ProviderLyrics, ProviderRegistry, ProviderResult, ProviderSearchPage, ProviderSearchRequest,
-    ProviderTrack, ProviderTrackInfo, ScanOptions, ScanProgress, ScanReport, StreamWait,
-    TrackLyrics, can_probe_audio, download_url_to_file_streaming, lyrics::{merge_translations, parse_lyrics_text},
+    LyricsSource, MediaFormat, PlaybackEngine, PlaybackState, PlayerEvent, ProviderError,
+    ProviderErrorCode, ProviderLyrics, ProviderRegistry, ProviderResult, ProviderSearchPage,
+    ProviderSearchRequest, ProviderTrack, ProviderTrackInfo, ScanOptions, ScanProgress,
+    ScanReport, StreamWait, TrackLyrics, can_probe_audio, download_url_to_file_streaming,
+    lyrics::{merge_translations, parse_lyrics_text},
 };
 use x_music_i18n::{
     Locale, MessageKey, Region, format_media_duration, format_number, format_relative_days,
@@ -362,6 +363,7 @@ pub struct XMusicApp {
     pub lyrics_open: bool,
     pub lyrics_follow: bool,
     pub lyrics_last_active: usize,
+    pub lyrics_last_track: Option<TrackId>,
     pub seek_dragging: bool,
     pub volume_dragging: bool,
     pub last_volume: f32,
@@ -420,6 +422,7 @@ pub struct XMusicApp {
     auto_skipped_tracks: HashSet<TrackId>,
     pub confirm_action: Option<ConfirmAction>,
     online_lyrics_loaded: HashSet<TrackId>,
+    local_lyrics_loaded: HashSet<TrackId>,
     online_cover_loaded: HashSet<TrackId>,
     online_track_lookup: HashMap<(String, String), TrackId>,
     online_covers: HashMap<TrackId, PathBuf>,
@@ -719,7 +722,7 @@ impl XMusicApp {
             })
             .collect::<HashMap<_, _>>();
 
-        let app = Self {
+        let mut app = Self {
             state,
             width,
             height,
@@ -739,6 +742,7 @@ impl XMusicApp {
             lyrics_open: default_lyrics_open(metrics.breakpoint),
             lyrics_follow: true,
             lyrics_last_active: 0,
+            lyrics_last_track: None,
             seek_dragging: false,
             volume_dragging: false,
             last_volume,
@@ -797,6 +801,7 @@ impl XMusicApp {
             auto_skipped_tracks: HashSet::new(),
             confirm_action: None,
             online_lyrics_loaded: HashSet::new(),
+            local_lyrics_loaded: HashSet::new(),
             online_cover_loaded: HashSet::new(),
             online_track_lookup,
             online_covers: HashMap::new(),
@@ -824,6 +829,9 @@ impl XMusicApp {
                 quit_subscription,
             ],
         };
+        if let Some(id) = app.state.playback.current_id() {
+            app.ensure_local_lyrics(id, cx);
+        }
         app.sync_system_tray();
         app
     }
@@ -1466,6 +1474,9 @@ impl XMusicApp {
     }
 
     fn prepare_current_or_skip(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.state.playback.current_id() {
+            self.ensure_local_lyrics(id, cx);
+        }
         if !self.state.playback.is_playing {
             self.apply_playback_to_engine();
             return;
@@ -1572,6 +1583,7 @@ impl XMusicApp {
                 return false;
             }
             self.missing_tracks.remove(&id);
+            self.ensure_local_lyrics(id, cx);
             if !self.ensure_playback_engine() {
                 if notify {
                     self.notify_key_kind(MessageKey::ToastAudioUnavailable, ToastKind::Error, cx);
@@ -1712,6 +1724,103 @@ impl XMusicApp {
         true
     }
 
+    fn ensure_local_lyrics(&mut self, track_id: TrackId, cx: &mut Context<Self>) {
+        if self.online_tracks.contains_key(&track_id) {
+            return;
+        }
+        let Some(track) = self.state.library.track(track_id).cloned() else {
+            return;
+        };
+        if !track.lyrics.is_empty() {
+            return;
+        }
+        let Some((source_path, source_start_ms)) = self
+            .state
+            .library
+            .local_sources
+            .iter()
+            .find(|source| source.track_id == track_id)
+            .map(|source| (source.path.clone(), source.start_ms))
+        else {
+            return;
+        };
+        let cached = cached_local_lyrics(&source_path, source_start_ms, track.duration_ms);
+        if !cached.is_empty() {
+            if let Some(track) = self
+                .state
+                .library
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == track_id)
+                && track.lyrics.is_empty()
+            {
+                track.lyrics = cached;
+            }
+            cx.notify();
+            return;
+        }
+        if self.local_lyrics_loaded.contains(&track_id) {
+            return;
+        }
+        let Some(provider) = self
+            .providers
+            .providers()
+            .iter()
+            .find(|provider| {
+                provider.capabilities().search_tracks
+                    && provider.capabilities().lyrics
+                    && self.provider_enabled(provider.id())
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.local_lyrics_loaded.insert(track_id);
+        let title = track.title.clone();
+        let artist = track.artist.clone();
+        let album = track.album.clone();
+        let duration_ms = track.duration_ms;
+        let tx = self.online_job_tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("x-music-local-lyrics".into())
+            .spawn(move || {
+                let query = match (title.trim().is_empty(), artist.trim().is_empty()) {
+                    (false, false) => format!("{} {}", title.trim(), artist.trim()),
+                    (false, true) => title.trim().to_owned(),
+                    _ => String::new(),
+                };
+                let result = if query.is_empty() {
+                    Err(ProviderError::new(
+                        ProviderErrorCode::NotFound,
+                        "missing track metadata",
+                    ))
+                } else {
+                    let request = ProviderSearchRequest::new(query, 6);
+                    provider.search(&request).and_then(|page| {
+                        let candidate = select_best_lyric_candidate(
+                            &title,
+                            &artist,
+                            &album,
+                            duration_ms,
+                            &page.tracks,
+                        )
+                        .ok_or_else(|| {
+                            ProviderError::new(
+                                ProviderErrorCode::NotFound,
+                                "no matching online track",
+                            )
+                        })?;
+                        let info = ProviderTrackInfo::from(candidate);
+                        provider.fetch_lyrics_with_info(&candidate.id, &info)
+                    })
+                };
+                let _ = tx.send(OnlineJobOutcome::LyricsReady { track_id, result });
+            });
+        if spawned.is_err() {
+            self.local_lyrics_loaded.remove(&track_id);
+        }
+    }
+
     fn start_online_metadata_jobs(&mut self, track_id: TrackId, meta: &OnlineTrackMeta) {
         let Some(provider) = self
             .providers
@@ -1845,20 +1954,76 @@ impl XMusicApp {
                     }
                 }
                 OnlineJobOutcome::LyricsReady { track_id, result } => {
-                    if let Ok(lyrics) = result {
-                        if let Some(track) = self
-                            .state
-                            .library
-                            .tracks
-                            .iter_mut()
-                            .find(|track| track.id == track_id)
-                        {
-                            let duration_ms = track.duration_ms;
-                            track.lyrics = convert_online_lyrics(lyrics, duration_ms);
+                    let local_track = self.state.library.is_local_source_track(track_id);
+                    match result {
+                        Ok(lyrics) => {
+                            let Some(duration_ms) = self
+                                .state
+                                .library
+                                .track(track_id)
+                                .map(|track| track.duration_ms)
+                            else {
+                                if local_track {
+                                    self.local_lyrics_loaded.remove(&track_id);
+                                } else {
+                                    self.online_lyrics_loaded.remove(&track_id);
+                                }
+                                continue;
+                            };
+                            let converted = convert_online_lyrics(lyrics.clone(), duration_ms);
+                            if converted.is_empty() {
+                                if local_track {
+                                    self.local_lyrics_loaded.remove(&track_id);
+                                } else {
+                                    self.online_lyrics_loaded.remove(&track_id);
+                                }
+                                continue;
+                            }
+                            if local_track {
+                                if let Some((path, start_ms)) = self
+                                    .state
+                                    .library
+                                    .local_sources
+                                    .iter()
+                                    .find(|source| source.track_id == track_id)
+                                    .map(|source| (source.path.clone(), source.start_ms))
+                                {
+                                    let _ = storage::save_cached_lyrics(
+                                        Path::new(&path),
+                                        start_ms,
+                                        &lyrics.lyric,
+                                        lyrics.translation.as_deref(),
+                                    );
+                                }
+                                if let Some(track) = self
+                                    .state
+                                    .library
+                                    .tracks
+                                    .iter_mut()
+                                    .find(|track| track.id == track_id)
+                                    && track.lyrics.is_empty()
+                                {
+                                    track.lyrics = converted;
+                                }
+                                self.local_lyrics_loaded.remove(&track_id);
+                            } else if let Some(track) = self
+                                .state
+                                .library
+                                .tracks
+                                .iter_mut()
+                                .find(|track| track.id == track_id)
+                            {
+                                track.lyrics = converted;
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
-                    } else {
-                        self.online_lyrics_loaded.remove(&track_id);
+                        Err(_) => {
+                            if local_track {
+                                self.local_lyrics_loaded.remove(&track_id);
+                            } else {
+                                self.online_lyrics_loaded.remove(&track_id);
+                            }
+                        }
                     }
                 }
                 OnlineJobOutcome::CoverReady { track_id, result } => {
@@ -2204,6 +2369,7 @@ impl XMusicApp {
                 self.online_tracks.remove(id);
                 self.online_pending_audio.remove(id);
                 self.online_lyrics_loaded.remove(id);
+                self.local_lyrics_loaded.remove(id);
                 self.online_cover_loaded.remove(id);
             }
             self.online_track_lookup
@@ -2362,6 +2528,7 @@ impl XMusicApp {
             self.missing_tracks.remove(&id);
             self.local_covers.remove(&id);
             self.online_covers.remove(&id);
+            self.local_lyrics_loaded.remove(&id);
             self.selected_track_ids.retain(|selected| *selected != id);
             if self.selection_anchor == Some(id) {
                 self.selection_anchor = None;
@@ -3412,6 +3579,9 @@ impl XMusicApp {
         if open {
             self.queue_open = false;
             self.invalidate_queue_focus_restore();
+            if let Some(id) = self.state.playback.current_id() {
+                self.ensure_local_lyrics(id, cx);
+            }
         }
         cx.notify();
     }
@@ -3448,6 +3618,7 @@ impl XMusicApp {
     pub fn set_lyrics_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
         self.lyrics_follow = follow;
         if follow {
+            self.lyrics_last_track = self.state.playback.current_id();
             if let Some(track) = self.state.current_track() {
                 self.lyrics_last_active = track.active_lyric_index(self.state.playback.position_ms);
             }
@@ -4516,15 +4687,102 @@ fn convert_engine_lyrics(lyrics: TrackLyrics, duration_ms: u32) -> Vec<LyricLine
     Vec::new()
 }
 
-fn convert_online_lyrics(lyrics: ProviderLyrics, duration_ms: u32) -> Vec<LyricLine> {
-    let parsed_original = parse_lyrics_text(&lyrics.lyric);
+fn normalize_match_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn local_lyric_candidate_score(
+    local_title: &str,
+    local_artist: &str,
+    local_album: &str,
+    local_duration_ms: u32,
+    candidate: &ProviderTrack,
+) -> i32 {
+    let title = normalize_match_text(local_title);
+    let candidate_title = normalize_match_text(&candidate.title);
+    if title.is_empty() || candidate_title.is_empty() {
+        return 0;
+    }
+    let mut score = if candidate_title == title {
+        120
+    } else if candidate_title.contains(&title) || title.contains(&candidate_title) {
+        60
+    } else {
+        return 0;
+    };
+    let artist = normalize_match_text(local_artist);
+    let candidate_artist = normalize_match_text(&candidate.artist);
+    if !artist.is_empty() && !candidate_artist.is_empty() {
+        if artist == candidate_artist {
+            score += 40;
+        } else if artist.contains(&candidate_artist) || candidate_artist.contains(&artist) {
+            score += 20;
+        } else {
+            score -= 30;
+        }
+    }
+    let album = normalize_match_text(local_album);
+    let candidate_album = normalize_match_text(&candidate.album);
+    if !album.is_empty() && album == candidate_album {
+        score += 15;
+    }
+    if local_duration_ms > 0 && candidate.duration_ms > 0 {
+        let diff = candidate.duration_ms.abs_diff(u64::from(local_duration_ms));
+        if diff <= 3_000 {
+            score += 15;
+        } else if diff <= 10_000 {
+            score += 5;
+        } else if diff > 60_000 {
+            score -= 10;
+        }
+    }
+    score
+}
+
+fn select_best_lyric_candidate<'a>(
+    title: &str,
+    artist: &str,
+    album: &str,
+    duration_ms: u32,
+    candidates: &'a [ProviderTrack],
+) -> Option<&'a ProviderTrack> {
+    let mut best: Option<(i32, &'a ProviderTrack)> = None;
+    for candidate in candidates {
+        let score = local_lyric_candidate_score(
+            title,
+            artist,
+            album,
+            duration_ms,
+            candidate,
+        );
+        if score >= 60 && best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, candidate));
+        }
+    }
+    best.map(|(_, candidate)| candidate)
+}
+
+fn cached_local_lyrics(path: &str, start_ms: u32, duration_ms: u32) -> Vec<LyricLine> {
+    storage::load_cached_lyrics(Path::new(path), start_ms)
+        .map(|(lyric, translation)| {
+            convert_lyric_texts(&lyric, translation.as_deref(), duration_ms)
+        })
+        .unwrap_or_default()
+}
+
+fn convert_lyric_texts(
+    lyric: &str,
+    translation: Option<&str>,
+    duration_ms: u32,
+) -> Vec<LyricLine> {
+    let parsed_original = parse_lyrics_text(lyric);
     let mut synced = parsed_original.synced;
     let unsynced = parsed_original.unsynced;
-    if let Some(translation) = lyrics
-        .translation
-        .as_deref()
-        .filter(|text| !text.trim().is_empty())
-    {
+    if let Some(translation) = translation.filter(|text| !text.trim().is_empty()) {
         let parsed_translation = parse_lyrics_text(translation);
         if !parsed_translation.synced.is_empty() {
             merge_translations(&mut synced, &parsed_translation.synced);
@@ -4536,6 +4794,10 @@ fn convert_online_lyrics(lyrics: ProviderLyrics, duration_ms: u32) -> Vec<LyricL
         source: LyricsSource::Embedded,
     };
     convert_engine_lyrics(parsed, duration_ms)
+}
+
+fn convert_online_lyrics(lyrics: ProviderLyrics, duration_ms: u32) -> Vec<LyricLine> {
+    convert_lyric_texts(&lyrics.lyric, lyrics.translation.as_deref(), duration_ms)
 }
 
 fn provider_error_message(locale: Locale, code: ProviderErrorCode) -> String {
@@ -4649,7 +4911,14 @@ fn convert_engine_track(
         .as_ref()
         .and_then(|cover| save_cover_to_cache(cover, cover_cache_dir));
     let duration_ms = u32::try_from(track.duration_ms).unwrap_or(u32::MAX);
-    let lyrics = convert_engine_lyrics(track.lyrics, duration_ms);
+    let source_start_ms = u32::try_from(track.source_start_ms).unwrap_or(u32::MAX);
+    let mut lyrics = convert_engine_lyrics(track.lyrics, duration_ms);
+    if lyrics.is_empty()
+        && let Some((lyric, translation)) =
+            storage::load_cached_lyrics(Path::new(&path), source_start_ms)
+    {
+        lyrics = convert_lyric_texts(&lyric, translation.as_deref(), duration_ms);
+    }
     let title = if track.title.trim().is_empty() {
         track
             .path
@@ -4665,7 +4934,7 @@ fn convert_engine_track(
         artist: track.artist,
         album: track.album,
         duration_ms,
-        source_start_ms: u32::try_from(track.source_start_ms).unwrap_or(u32::MAX),
+        source_start_ms,
         format: convert_engine_format(track.format),
         bit_depth: track.bit_depth,
         sample_rate_khz: track.sample_rate_hz.and_then(|hz| {
@@ -5034,11 +5303,12 @@ mod tests {
     use super::{
         ListFocusMove, cached_audio_ready, convert_engine_lyrics, list_focus_move_for_key,
         list_focus_target, next_modal_focus_index, queue_focus_blocked_by_lyrics,
-        save_cover_to_cache, should_restore_queue_focus, sync_recent_view_snapshot,
+        save_cover_to_cache, select_best_lyric_candidate, should_restore_queue_focus,
+        sync_recent_view_snapshot,
     };
     use gpui::Modifiers;
     use x_music_core::{LyricLine, Route, TrackId};
-    use x_music_engine::{CoverArt, TrackLyrics};
+    use x_music_engine::{CoverArt, ProviderTrack, TrackLyrics};
 
     #[test]
     fn modal_focus_cycle_empty_list_has_no_target() {
@@ -5287,6 +5557,29 @@ mod tests {
             source: x_music_engine::LyricsSource::SidecarTxt,
         };
         assert!(convert_engine_lyrics(empty, 3_000).is_empty());
+    }
+
+    #[test]
+    fn local_lyric_candidate_prefers_matching_title_and_artist() {
+        let candidate = |id: &str, title: &str, artist: &str, duration_ms: u64| ProviderTrack {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            album: "叶惠美".to_owned(),
+            duration_ms,
+            cover_url: None,
+            available_qualities: Vec::new(),
+            explicit: false,
+        };
+        let candidates = vec![
+            candidate("other", "Another Song", "周杰伦", 260_000),
+            candidate("wrong-artist", "晴天", "Other Artist", 260_000),
+            candidate("live", "晴天 (Live)", "周杰伦", 261_000),
+        ];
+        let picked = select_best_lyric_candidate("晴天", "周杰伦", "叶惠美", 260_000, &candidates)
+            .expect("matching candidate");
+        assert_eq!(picked.id, "live");
+        assert!(select_best_lyric_candidate("不存在", "周杰伦", "", 260_000, &candidates).is_none());
     }
 
     #[test]

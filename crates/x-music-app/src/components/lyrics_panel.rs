@@ -104,12 +104,21 @@ pub fn render(
     let has_track = track.is_some();
 
     // Keep the active line in view while the user has not scrolled manually.
+    let current_track_id = track.as_ref().map(|track| track.id);
+    let track_changed = app.lyrics_last_track != current_track_id;
     if let Some(track) = track.as_ref() {
         let active = track.active_lyric_index(position_ms);
-        if app.lyrics_follow && active != app.lyrics_last_active {
+        if app.lyrics_follow && (track_changed || active != app.lyrics_last_active) {
+            app.lyrics_last_track = current_track_id;
             app.lyrics_last_active = active;
             app.lyrics_scroll.scroll_to_item(active);
+        } else if track_changed {
+            app.lyrics_last_track = current_track_id;
+            app.lyrics_last_active = active;
         }
+    } else if app.lyrics_last_track.is_some() {
+        app.lyrics_last_track = None;
+        app.lyrics_last_active = 0;
     }
 
     let header = div()
@@ -398,27 +407,24 @@ pub fn render(
         body = body.child(toolbar);
     }
     let lyrics_scroll_area = div()
-            .id("lyrics-panel-scroll")
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .track_scroll(&lyrics_scroll)
-            .on_scroll(cx.listener(|app, _, _, cx| {
-                if app.lyrics_follow {
-                    app.lyrics_follow = false;
-                    cx.notify();
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .px(px(8.0))
-                    .pt(px(4.0))
-                    .pb(px(24.0))
-                    .children(lyrics_lines),
-            );
+        .id("lyrics-panel-scroll")
+        .flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex_col()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .pt(px(4.0))
+        .pb(px(24.0))
+        .overflow_y_scroll()
+        .track_scroll(&lyrics_scroll)
+        .on_scroll(cx.listener(|app, _, _, cx| {
+            if app.lyrics_follow {
+                app.lyrics_follow = false;
+                cx.notify();
+            }
+        }))
+        .children(lyrics_lines);
     let body = body.child(
         div()
             .relative()

@@ -64,6 +64,7 @@ x-music/
   - 默认状态：`%APPDATA%\X-MUSIC\state.json`（schema v1）。
   - 封面缓存：`%APPDATA%\X-MUSIC\covers\`。
   - 在线歌曲缓存：默认 `%APPDATA%\X-MUSIC\online\`，可在设置中修改、查看占用空间与清除。
+  - 本地歌曲歌词缓存：`%APPDATA%\X-MUSIC\lyrics\`，本地歌词（侧车/内嵌）优先，缺失时按标题/艺人/专辑自动匹配在线歌词并缓存。
 - Windows 集成：发布构建启用 `Local\X-MUSIC-SingleInstance` 单实例互斥量、托盘、媒体键与任务栏缩略图工具栏（上一曲/播放暂停/下一曲/随机，`ITaskbarList3::ThumbBarAddButtons` + 主窗口子类化接收 `WM_COMMAND`）；调试构建保留多实例能力。
 
 ## 4. 本地开发
@@ -86,7 +87,7 @@ cargo run -p x-music-app
 - `cargo fmt --all -- --check` 仍因历史未格式化源码失败；未经明确同意不做全仓格式化。
 - 当前残余 dead-code/unused 警告属于既有基线，不要用删除功能或空实现换取“零警告”。
 
-当前自动测试基线：`cargo test --workspace --quiet` 209 项通过（app 88、core 49、engine 62、i18n 10）。
+当前自动测试基线：`cargo test --workspace --quiet` 211 项通过（app 90、core 49、engine 62、i18n 10）。
 
 ## 5. 工程约束
 
