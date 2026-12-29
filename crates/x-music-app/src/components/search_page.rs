@@ -12,7 +12,7 @@ use crate::{
     a11y::FocusKey,
     app::{OnlineSearchStatus, SearchSource, XMusicApp},
     components::{
-        A11yState, AccessibleControl, row_play_requested,
+        A11yState, AccessibleControl, row_play_requested, spinner_icon,
         pages::{self, TrackPlayContext},
     },
     icons,
@@ -804,7 +804,12 @@ fn render_queryless_tracks(
         ))
 }
 
-fn online_status_panel(theme: &Theme, text: String) -> Div {
+fn status_panel(theme: &Theme, text: String, loading: bool) -> Div {
+    let icon: gpui::AnyElement = if loading {
+        spinner_icon(16.0, theme.accent).into_any_element()
+    } else {
+        icons::icon(icons::DISC, 16.0, theme.accent).into_any_element()
+    };
     div()
         .w_full()
         .min_w(px(0.0))
@@ -816,7 +821,7 @@ fn online_status_panel(theme: &Theme, text: String) -> Div {
         .border_1()
         .border_color(theme.border)
         .bg(theme.panel)
-        .child(icons::icon(icons::DISC, 16.0, theme.accent))
+        .child(icon)
         .child(
             div()
                 .flex()
@@ -827,6 +832,14 @@ fn online_status_panel(theme: &Theme, text: String) -> Div {
                 .text_color(theme.text_muted)
                 .child(text),
         )
+}
+
+fn online_status_panel(theme: &Theme, text: String) -> Div {
+    status_panel(theme, text, false)
+}
+
+fn online_loading_panel(theme: &Theme, text: String) -> Div {
+    status_panel(theme, text, true)
 }
 
 fn track_meta_text(locale: Locale, artist: &str, album: &str) -> String {
@@ -946,7 +959,11 @@ fn search_track_row(
                 .border_1()
                 .border_color(row_border)
                 .bg(theme.panel)
-                .child(icons::icon(icon_data, 14.0, icon_color)),
+                .child(if loading {
+                    spinner_icon(14.0, icon_color).into_any_element()
+                } else {
+                    icons::icon(icon_data, 14.0, icon_color).into_any_element()
+                }),
         )
         .child(
             div()
@@ -1101,7 +1118,7 @@ fn render_online_results_panel(
     }
     let status = app.online_status().clone();
     match status {
-        OnlineSearchStatus::Idle | OnlineSearchStatus::Loading => online_status_panel(
+        OnlineSearchStatus::Idle | OnlineSearchStatus::Loading => online_loading_panel(
             theme,
             tr(locale, MessageKey::SearchOnlineLoading).to_owned(),
         ),

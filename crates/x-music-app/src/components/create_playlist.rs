@@ -7,7 +7,7 @@ use x_music_i18n::{MessageKey, format_number, format_total_duration, tr, trf};
 use crate::{
     a11y::is_activation_key,
     app::{ModalFocusKey, XMusicApp, list_focus_move_for_key, list_focus_target},
-    components::{AccessibleControl, icon_button, pages, scrollbar},
+    components::{AccessibleControl, enter_fade, enter_rise, icon_button, pages, scrollbar},
     covers, icons,
 };
 
@@ -1172,7 +1172,9 @@ pub fn render(
         .children(error_banner)
         .child(footer);
 
-    div()
+    let modal = enter_rise("create-playlist-modal-enter", modal, 8.0, 180);
+
+    let backdrop = div()
         .id("create-playlist-backdrop")
         .absolute()
         .inset_0()
@@ -1185,7 +1187,8 @@ pub fn render(
         .on_click(cx.listener(|app, _, window, cx| {
             app.close_create_playlist(window, cx);
         }))
-        .child(modal)
+        .child(modal);
+    enter_fade("create-playlist-backdrop-enter", backdrop, 160)
 }
 
 #[cfg(test)]

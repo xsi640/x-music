@@ -331,9 +331,6 @@ fn sanitize_playlist(playlist: &mut crate::Playlist, track_ids: &HashSet<TrackId
 }
 
 fn sanitize_settings(settings: &mut Settings) {
-    settings.region = canonical_region(&settings.region)
-        .unwrap_or("zh-CN")
-        .to_owned();
     settings.interface_locale = settings
         .interface_locale
         .as_deref()
@@ -362,15 +359,6 @@ fn sanitize_settings(settings: &mut Settings) {
         })
         .take(64)
         .collect();
-}
-
-fn canonical_region(value: &str) -> Option<&'static str> {
-    match value.trim().replace('_', "-").to_ascii_lowercase().as_str() {
-        "zh-cn" | "zh-hans-cn" => Some("zh-CN"),
-        "en-us" => Some("en-US"),
-        "en-gb" => Some("en-GB"),
-        _ => None,
-    }
 }
 
 fn canonical_locale(value: &str) -> Option<&'static str> {
@@ -521,8 +509,6 @@ mod tests {
         state.library.settings = Settings {
             theme: ThemeId::EditorialMono,
             interface_locale: Some("en-US".to_owned()),
-            region: "en-GB".to_owned(),
-            use_24_hour_clock: false,
             follow_system_locale: false,
             reduce_motion: true,
             crossfade_ms: 2_000,
@@ -657,7 +643,6 @@ mod tests {
         assert_eq!(restored.library.tracks[0].title, "Partial");
         assert_eq!(restored.library.tracks[0].duration_ms, 0);
         assert_eq!(restored.library.settings.theme, ThemeId::AuroraGlass);
-        assert_eq!(restored.library.settings.region, "zh-CN");
         assert_eq!(restored.library.settings.interface_locale, None);
         assert_eq!(restored.playback, PlaybackSession::default());
         assert_eq!(restored.route, Route::Discover);
@@ -894,7 +879,6 @@ mod tests {
                     "settings": {
                         "theme": "NotATheme",
                         "interface_locale": "fr-FR",
-                        "region": "xx-YY",
                         "crossfade_ms": 99999
                     }
                 }
@@ -904,7 +888,6 @@ mod tests {
         let settings = &restored.library.settings;
         assert_eq!(settings.theme, ThemeId::AuroraGlass);
         assert_eq!(settings.interface_locale, None);
-        assert_eq!(settings.region, "zh-CN");
         assert_eq!(settings.crossfade_ms, MAX_CROSSFADE_MS);
         assert_eq!(settings.online_cache_dir, None);
 
@@ -930,7 +913,6 @@ mod tests {
                     "settings": {
                         "theme": "neon-pulse",
                         "interface_locale": "en_gb",
-                        "region": "en_gb",
                         "crossfade_ms": 3000
                     }
                 }
@@ -939,10 +921,13 @@ mod tests {
         let restored = restore_state(normalized).expect("recognized aliases should restore");
         assert_eq!(restored.library.settings.theme, ThemeId::NeonPulse);
         assert_eq!(
-            restored.library.settings.interface_locale.as_deref(),
+            restored
+                .library
+                .settings
+                .interface_locale
+                .as_deref(),
             Some("en-US")
         );
-        assert_eq!(restored.library.settings.region, "en-GB");
         assert_eq!(restored.library.settings.crossfade_ms, 3_000);
 
         let cache_dir = r#"{

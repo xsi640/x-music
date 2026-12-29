@@ -59,6 +59,20 @@ fn sync_recent_view_snapshot(
     }
 }
 
+fn route_page_animation_id(route: Route) -> &'static str {
+    match route {
+        Route::Discover => "page-discover",
+        Route::Search => "page-search",
+        Route::Library => "page-library",
+        Route::Playlists => "page-playlists",
+        Route::Playlist => "page-playlist",
+        Route::Recent => "page-recent",
+        Route::Favorites => "page-favorites",
+        Route::Local => "page-local",
+        Route::Settings => "page-settings",
+    }
+}
+
 actions!(
     xmusic,
     [
@@ -862,13 +876,7 @@ impl XMusicApp {
     }
 
     pub fn region(&self) -> Region {
-        Region::from_tag(&self.state.library.settings.region).unwrap_or_else(|| {
-            if self.locale == Locale::ZhHansCn {
-                Region::ZhCn
-            } else {
-                Region::EnUs
-            }
-        })
+        Region::EnUs
     }
 
     pub fn current_track(&self) -> Option<&Track> {
@@ -3483,16 +3491,6 @@ impl XMusicApp {
         }
     }
 
-    pub fn set_region(&mut self, region: Region, cx: &mut Context<Self>) {
-        self.state.library.settings.region = region.tag().to_owned();
-        cx.notify();
-    }
-
-    pub fn cycle_region(&mut self, cx: &mut Context<Self>) {
-        let next = self.region().next();
-        self.set_region(next, cx);
-    }
-
     /// Open the create-playlist dialog, keeping an unfinished draft intact.
     ///
     /// A draft is only discarded after a successful submission; closing with
@@ -4952,6 +4950,17 @@ impl Render for XMusicApp {
             .overflow_hidden()
             .child(components::sidebar::render(self, window, cx));
 
+        let page = div()
+            .id("xmusic-page")
+            .w_full()
+            .min_w(px(0.0))
+            .child(components::pages::render(self, window, cx));
+        let page = components::enter_rise(
+            route_page_animation_id(self.state.route),
+            page,
+            4.0,
+            140,
+        );
         let content_scroll_area = div()
             .id("xmusic-content-scroll")
             .flex_1()
@@ -4962,7 +4971,7 @@ impl Render for XMusicApp {
             .overflow_y_scroll()
             .track_scroll(&content_scroll)
             .on_scroll(cx.listener(|_app, _event, _window, cx| cx.notify()))
-            .child(components::pages::render(self, window, cx));
+            .child(page);
         let content = div()
             .relative()
             .flex()

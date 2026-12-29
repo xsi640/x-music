@@ -1,8 +1,8 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    Context, Div, Entity, KeyDownEvent, MouseButton, Role, Stateful, Window, anchored, deferred,
-    div, prelude::*, px,
+    Animation, AnimationExt, Context, Div, Entity, KeyDownEvent, MouseButton, Role, Stateful,
+    Window, anchored, deferred, div, ease_out_quint, prelude::*, px,
 };
 use x_music_core::{CoverId, Playlist, PlaylistId, Route, Track, TrackId};
 use x_music_i18n::{
@@ -16,8 +16,8 @@ use crate::{
         list_focus_target,
     },
     components::{
-        A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, icon_button, pages,
-        row_play_requested, scrollbar, text_tooltip,
+        A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, enter_fade, enter_rise,
+        icon_button, pages, row_play_requested, scrollbar, spinner_icon, text_tooltip,
     },
     covers, icons,
     operations::{OperationActivity, OperationKind, operation_segments},
@@ -89,16 +89,6 @@ fn operation_label_key(kind: OperationKind, scanning_cancelling: bool) -> Messag
     }
 }
 
-fn operation_icon(kind: OperationKind) -> &'static [u8] {
-    match kind {
-        OperationKind::Scan => icons::FOLDER,
-        OperationKind::OnlineSearch => icons::SEARCH,
-        OperationKind::OnlineAudio(_) => icons::DISC,
-        OperationKind::Favorite => icons::HEART,
-        OperationKind::Playlist => icons::DISC,
-    }
-}
-
 fn operations_card(
     theme: &Theme,
     locale: Locale,
@@ -109,7 +99,7 @@ fn operations_card(
     raised: bool,
     toast_offset: f32,
     scanning_cancelling: bool,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let mut rows = Vec::with_capacity(activities.len().min(4));
     for (index, activity) in activities.iter().take(4).enumerate() {
         let label = tr(locale, operation_label_key(activity.kind, scanning_cancelling));
@@ -154,7 +144,7 @@ fn operations_card(
                             .border_1()
                             .border_color(theme.accent_border)
                             .bg(theme.accent_soft)
-                            .child(icons::icon(operation_icon(activity.kind), 14.0, theme.accent)),
+                            .child(spinner_icon(14.0, theme.accent)),
                     )
                     .child(
                         div()
@@ -196,7 +186,7 @@ fn operations_card(
         + 14.0
         + toast_offset
         + if raised { 112.0 } else { 0.0 };
-    div()
+    let card = div()
         .id("xmusic-operation-progress")
         .absolute()
         .right(px(right))
@@ -216,7 +206,16 @@ fn operations_card(
         .role(Role::Status)
         .accessibility_id("xmusic-operation-progress")
         .aria_label(first_label)
-        .children(rows)
+        .children(rows);
+    card.with_animation(
+        "xmusic-operations-enter",
+        Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()),
+        move |el, delta| {
+            let progress = delta.clamp(0.0, 1.0);
+            el.opacity(progress)
+                .bottom(px(bottom - 6.0 * (1.0 - progress)))
+        },
+    )
 }
 
 fn compact_empty_state(
@@ -280,7 +279,7 @@ fn queue_drawer(
     active_track_id: Option<TrackId>,
     is_playing: bool,
     queue_scroll: gpui::ScrollHandle,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let queue_track_ids = Rc::new(
         queue_tracks
             .iter()
@@ -696,14 +695,24 @@ fn queue_drawer(
         .child(header)
         .child(body);
 
-    div()
+    let drawer = drawer.with_animation(
+        "queue-drawer-enter",
+        Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+        move |el, delta| {
+            let progress = delta.clamp(0.0, 1.0);
+            el.right(px(12.0 - 22.0 * (1.0 - progress)))
+        },
+    );
+
+    let backdrop = div()
         .id("queue-backdrop")
         .absolute()
         .inset_0()
         .occlude()
         .bg(theme.overlay)
         .on_click(cx.listener(|app, _, window, cx| app.close_queue(window, cx)))
-        .child(drawer)
+        .child(drawer);
+    enter_fade("queue-backdrop-enter", backdrop, 150)
 }
 
 fn add_to_playlist_modal(
@@ -1272,7 +1281,7 @@ fn toast_card(
     cx: &mut Context<XMusicApp>,
     right: f32,
     raised: bool,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let (icon, tone, tone_soft, tone_border) = match kind {
         ToastKind::Info => (
             icons::INFO,
@@ -1296,7 +1305,7 @@ fn toast_card(
     let bottom = PLAYER_DOCK_HEIGHT
         + 14.0
         + if raised { 112.0 } else { 0.0 };
-    div()
+    let card = div()
         .id("xmusic-toast")
         .absolute()
         .right(px(right))
@@ -1365,7 +1374,16 @@ fn toast_card(
                 )
                 .accessibility_id("toast-dismiss")
                 .a11y_activate(cx, |app, _window, cx| app.dismiss_toast(cx)),
-        )
+        );
+    card.with_animation(
+        "xmusic-toast-enter",
+        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+        move |el, delta| {
+            let progress = delta.clamp(0.0, 1.0);
+            el.opacity(progress)
+                .bottom(px(bottom - 8.0 * (1.0 - progress)))
+        },
+    )
 }
 
 fn selection_action_button(
@@ -1469,7 +1487,7 @@ fn confirmation_dialog(
     region: Region,
     width: f32,
     action: ConfirmAction,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let cancel_label = tr(locale, MessageKey::CommonCancel).to_owned();
     let (title, message, confirm_label) = match &action {
         ConfirmAction::DeleteLocalTracks(ids) => {
@@ -1683,7 +1701,7 @@ fn confirmation_dialog(
             app.confirm_pending_action(window, cx);
         }));
 
-    div()
+    let dialog = div()
         .id("confirm-dialog")
         .track_focus(&container_focus)
         .tab_stop(false)
@@ -1750,7 +1768,8 @@ fn confirmation_dialog(
                 .gap(px(8.0))
                 .child(cancel)
                 .child(accept),
-        )
+        );
+    enter_rise("confirm-dialog-enter", dialog, 6.0, 180)
 }
 
 /// Root-level overlay layer for the queue drawer, add-to-playlist dialog, and toast.
@@ -1897,18 +1916,18 @@ pub fn render(
                 cx.stop_propagation();
             }
         }));
+        let modal = enter_rise("add-playlist-modal-enter", modal, 8.0, 180);
+        let backdrop = div()
+            .id("add-playlist-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme.overlay)
+            .on_click(cx.listener(|app, _, window, cx| {
+                app.close_add_to_playlist(window, cx);
+            }));
         layer = layer
-            .child(
-                div()
-                    .id("add-playlist-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(theme.overlay)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.close_add_to_playlist(window, cx);
-                    })),
-            )
+            .child(enter_fade("add-playlist-backdrop-enter", backdrop, 150))
             .child(
                 div()
                     .id("add-playlist-layer")
@@ -2035,7 +2054,7 @@ pub fn render(
                 .justify_center()
                 .px(px(20.0))
                 .occlude()
-                .child(toolbar),
+                .child(enter_rise("selection-toolbar-enter", toolbar, 6.0, 170)),
         );
     }
 
@@ -2205,6 +2224,7 @@ pub fn render(
                     .on_mouse_down(MouseButton::Right, cx.listener(|app, _, _, cx| {
                         app.close_track_context_menu(cx);
                     }));
+                let panel = enter_rise("context-menu-enter", panel, 4.0, 140);
                 let anchored_menu = deferred(anchored().position(menu.position).child(panel));
                 layer = layer.child(backdrop).child(anchored_menu);
             }
@@ -2254,18 +2274,17 @@ pub fn render(
             modal_width,
             action,
         );
+        let backdrop = div()
+            .id("confirm-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme.overlay)
+            .on_click(cx.listener(|app, _, window, cx| {
+                app.cancel_pending_action(window, cx);
+            }));
         layer = layer
-            .child(
-                div()
-                    .id("confirm-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(theme.overlay)
-                    .on_click(cx.listener(|app, _, window, cx| {
-                        app.cancel_pending_action(window, cx);
-                    })),
-            )
+            .child(enter_fade("confirm-backdrop-enter", backdrop, 150))
             .child(
                 div()
                     .id("confirm-layer")

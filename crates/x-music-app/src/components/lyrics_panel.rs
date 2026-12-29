@@ -1,13 +1,17 @@
 use gpui::{
-    AnyElement, Context, KeyDownEvent, Modifiers, Role, Window, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, Context, KeyDownEvent, Modifiers, Role, Window, div,
+    ease_out_quint, prelude::*, px,
 };
+use std::time::Duration;
 use x_music_core::Track;
 use x_music_i18n::{Locale, MessageKey, Region, format_number, tr, trf};
 
 use crate::{
     a11y::FocusKey,
     app::XMusicApp,
-    components::{A11yState, AccessibleControl, empty_state, icon_button, pill_button, scrollbar},
+    components::{
+        A11yState, AccessibleControl, empty_state, enter_fade, icon_button, pill_button, scrollbar,
+    },
     covers, icons,
 };
 
@@ -502,45 +506,52 @@ pub fn render(
     );
 
     if metrics.lyrics_as_drawer {
+        let backdrop = div()
+            .id("lyrics-drawer-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(theme.overlay)
+            .on_click(cx.listener(|app, _, window, cx| app.close_lyrics(window, cx)));
+        let drawer = div()
+            .id("lyrics-drawer")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(metrics.lyrics_width))
+            .h_full()
+            .bg(theme.panel_solid)
+            .border_l_1()
+            .border_color(theme.border_strong)
+            .shadow(theme.soft_shadow())
+            .overflow_hidden()
+            .occlude()
+            .role(Role::Dialog)
+            .aria_label(tr(locale, MessageKey::PlayerLyrics))
+            .accessibility_id("lyrics-drawer")
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(body);
+        let drawer = drawer.with_animation(
+            "lyrics-drawer-enter",
+            Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
+            move |el, delta| {
+                let progress = delta.clamp(0.0, 1.0);
+                el.opacity(progress)
+                    .left(px(metrics.lyrics_width * (1.0 - progress)))
+            },
+        );
         div()
             .id("lyrics-drawer-layer")
             .absolute()
             .inset_0()
             .flex()
             .justify_end()
-            .child(
-                div()
-                    .id("lyrics-drawer-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(theme.overlay)
-                    .on_click(cx.listener(|app, _, window, cx| app.close_lyrics(window, cx))),
-            )
-            .child(
-                div()
-                    .id("lyrics-drawer")
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(px(metrics.lyrics_width))
-                    .h_full()
-                    .bg(theme.panel_solid)
-                    .border_l_1()
-                    .border_color(theme.border_strong)
-                    .shadow(theme.soft_shadow())
-                    .overflow_hidden()
-                    .occlude()
-                    .role(Role::Dialog)
-                    .aria_label(tr(locale, MessageKey::PlayerLyrics))
-                    .accessibility_id("lyrics-drawer")
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(body),
-            )
+            .child(enter_fade("lyrics-drawer-backdrop-enter", backdrop, 150))
+            .child(drawer)
             .into_any_element()
     } else {
-        div()
+        let panel = div()
             .id("lyrics-panel")
             .flex()
             .flex_none()
@@ -553,8 +564,8 @@ pub fn render(
             .role(Role::Dialog)
             .aria_label(tr(locale, MessageKey::PlayerLyrics))
             .accessibility_id("lyrics-panel")
-            .child(body)
-            .into_any_element()
+            .child(body);
+        enter_fade("lyrics-panel-enter", panel, 160).into_any_element()
     }
 }
 

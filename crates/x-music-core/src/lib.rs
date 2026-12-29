@@ -203,8 +203,6 @@ pub struct Settings {
     #[serde(deserialize_with = "crate::persistence::deserialize_theme_or_default")]
     pub theme: ThemeId,
     pub interface_locale: Option<String>,
-    pub region: String,
-    pub use_24_hour_clock: bool,
     pub follow_system_locale: bool,
     pub reduce_motion: bool,
     #[serde(deserialize_with = "crate::persistence::deserialize_crossfade_ms")]
@@ -220,8 +218,6 @@ impl Default for Settings {
         Self {
             theme: ThemeId::AuroraGlass,
             interface_locale: None,
-            region: "zh-CN".into(),
-            use_24_hour_clock: true,
             follow_system_locale: true,
             reduce_motion: false,
             crossfade_ms: 0,

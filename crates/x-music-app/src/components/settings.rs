@@ -1,14 +1,13 @@
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
 use x_music_core::ThemeId;
 use x_music_i18n::{
-    Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number,
-    format_storage_size, tr, trf,
+    Locale, MessageKey, format_number, format_storage_size, tr, trf,
 };
 
 use crate::{
     a11y::FocusKey,
     app::{SettingsSection, XMusicApp},
-    components::{AccessibleControl, A11yState, pages, text_tooltip},
+    components::{AccessibleControl, A11yState, enter_rise, pages, text_tooltip},
     icons,
     storage,
     theme::Theme,
@@ -41,18 +40,6 @@ fn theme_focus_key(id: ThemeId) -> FocusKey {
 
 fn locale_focus_key(candidate: Locale) -> FocusKey {
     FocusKey::scoped("settings.locale", candidate.tag())
-}
-
-fn region_focus_key(candidate: Region) -> FocusKey {
-    FocusKey::scoped("settings.region", candidate.tag())
-}
-
-fn time_focus_key(is_24_hour: bool) -> FocusKey {
-    FocusKey::named(if is_24_hour {
-        "settings.time.24"
-    } else {
-        "settings.time.12"
-    })
 }
 
 fn crossfade_focus_key(preset: u16) -> FocusKey {
@@ -94,6 +81,17 @@ fn settings_section_icon(section: SettingsSection) -> &'static [u8] {
 
 fn settings_section_focus_key(section: SettingsSection) -> FocusKey {
     FocusKey::scoped("settings.section", settings_section_slug(section))
+}
+
+fn settings_section_animation_id(section: SettingsSection) -> &'static str {
+    match section {
+        SettingsSection::Appearance => "settings-panel-appearance",
+        SettingsSection::Language => "settings-panel-language",
+        SettingsSection::Playback => "settings-panel-playback",
+        SettingsSection::Online => "settings-panel-online",
+        SettingsSection::Cache => "settings-panel-cache",
+        SettingsSection::About => "settings-panel-about",
+    }
 }
 
 fn settings_nav(
@@ -879,6 +877,12 @@ pub fn render(
         SettingsSection::Cache => cache_card(app, cx, &theme, locale, panel_width),
         SettingsSection::About => about_card(app, cx, &theme, locale, panel_width),
     };
+    let panel = enter_rise(
+        settings_section_animation_id(current_section),
+        panel,
+        4.0,
+        140,
+    );
     let body = if vertical_nav {
         div()
             .w_full()
@@ -986,8 +990,6 @@ fn language_card(
     inner_width: f32,
 ) -> Div {
     let active_locale = app.locale;
-    let active_region = app.region();
-    let use_24_hour = app.state.library.settings.use_24_hour_clock;
     let follow_system = app.state.library.settings.follow_system_locale;
     let available = (inner_width - 36.0).max(200.0);
     let locale_columns = if available >= 560.0 { 2 } else { 1 };
@@ -1125,55 +1127,6 @@ fn language_card(
             follow_system,
         ));
 
-    let region_columns = if available >= 520.0 { 3 } else { 1 };
-    let region_gap = 10.0;
-    let region_width = ((available - region_gap * (region_columns as f32 - 1.0))
-        / region_columns as f32)
-        .max(140.0);
-    let mut region_rows = Vec::new();
-    for chunk in Region::ALL.chunks(region_columns) {
-        let mut row = div().w_full().min_w(px(0.0)).flex().gap(px(region_gap));
-        for candidate in chunk {
-            row = row.child(region_option(
-                app,
-                theme,
-                active_region == *candidate,
-                *candidate,
-                region_width,
-                cx,
-            ));
-        }
-        region_rows.push(row);
-    }
-
-    let time_gap = 10.0;
-    let time_width = ((available - time_gap) / 2.0).max(100.0);
-    let time_row = div()
-        .id("settings-time-group")
-        .w_full()
-        .flex()
-        .gap(px(time_gap))
-        .role(Role::RadioGroup)
-        .aria_label(tr(locale, MessageKey::SettingsTimeFormat))
-        .child(time_option(
-            app,
-            theme,
-            locale,
-            true,
-            use_24_hour,
-            time_width,
-            cx,
-        ))
-        .child(time_option(
-            app,
-            theme,
-            locale,
-            false,
-            !use_24_hour,
-            time_width,
-            cx,
-        ));
-
     let notes = div()
         .w_full()
         .flex()
@@ -1214,28 +1167,6 @@ fn language_card(
         )
         .child(follow_row)
         .child(div().w_full().h(px(1.0)).bg(theme.divider))
-        .child(sub_label(
-            theme,
-            tr(locale, MessageKey::SettingsRegionFormat).to_owned(),
-        ))
-        .child(
-            div()
-                .id("settings-region-group")
-                .w_full()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(region_gap))
-                .role(Role::RadioGroup)
-                .aria_label(tr(locale, MessageKey::SettingsRegionFormat))
-                .children(region_rows),
-        )
-        .child(div().w_full().h(px(1.0)).bg(theme.divider))
-        .child(sub_label(
-            theme,
-            tr(locale, MessageKey::SettingsTimeFormat).to_owned(),
-        ))
-        .child(time_row)
         .child(notes)
 }
 
@@ -1403,265 +1334,6 @@ fn locale_option(
                 ),
         )
         .child(right)
-}
-
-fn region_option(
-    app: &mut XMusicApp,
-    theme: &Theme,
-    selected: bool,
-    candidate: Region,
-    width: f32,
-    cx: &mut Context<XMusicApp>,
-) -> Stateful<Div> {
-    let current_index = Region::ALL
-        .iter()
-        .position(|entry| *entry == candidate)
-        .unwrap_or(0);
-    let hover_bg = if selected {
-        theme.accent_soft
-    } else {
-        theme.panel_hover
-    };
-    let hover_border = if selected {
-        theme.accent_border
-    } else {
-        theme.border_strong
-    };
-    let active_bg = theme.panel_active;
-    div()
-        .id(format!("settings-region-{}", candidate.tag()))
-        .w(px(width))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .min_h(px(52.0))
-        .px(px(12.0))
-        .py(px(7.0))
-        .rounded(px(theme.radius_md))
-        .border_1()
-        .border_color(if selected {
-            theme.accent_border
-        } else {
-            theme.border
-        })
-        .bg(if selected {
-            theme.accent_soft
-        } else {
-            theme.panel
-        })
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
-        .active(move |style| style.bg(active_bg))
-        .a11y(
-            app,
-            cx,
-            region_focus_key(candidate),
-            Role::RadioButton,
-            candidate.native_name(),
-            A11yState::Selected(selected),
-        )
-        .accessibility_id(format!("settings-region-{}", candidate.tag()))
-        .a11y_activate(cx, move |app, _window, cx| app.set_region(candidate, cx))
-        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
-            if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
-                return;
-            }
-            let Some(next_index) =
-                radio_option_step(current_index, &event.keystroke.key, Region::ALL.len())
-            else {
-                return;
-            };
-            let next_region = Region::ALL[next_index];
-            window.prevent_default();
-            cx.stop_propagation();
-            let next_handle = app.focus_handle(region_focus_key(next_region), cx);
-            window.focus(&next_handle, cx);
-            app.set_region(next_region, cx);
-        }))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(1.0))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.5))
-                        .line_height(px(17.0))
-                        .font(theme.ui_font(if selected { 650.0 } else { 550.0 }))
-                        .text_color(if selected { theme.accent } else { theme.text })
-                        .child(candidate.native_name()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.0))
-                        .font(theme.mono_font(500.0))
-                        .text_color(theme.text_tertiary)
-                        .child(candidate.tag()),
-                ),
-        )
-        .child(if selected {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(20.0))
-                .rounded_full()
-                .bg(theme.accent)
-                .child(icons::icon(icons::CHECK, 12.0, theme.accent_ink))
-        } else {
-            div()
-                .flex_none()
-                .size(px(20.0))
-                .rounded_full()
-                .border_1()
-                .border_color(theme.border_strong)
-        })
-}
-
-fn time_option(
-    app: &mut XMusicApp,
-    theme: &Theme,
-    locale: Locale,
-    is_24_hour: bool,
-    selected: bool,
-    width: f32,
-    cx: &mut Context<XMusicApp>,
-) -> Stateful<Div> {
-    const SAMPLE_MS: u32 = 13 * 3_600_000 + 45 * 60_000;
-    let current_index = if is_24_hour { 0 } else { 1 };
-    let preview = if is_24_hour {
-        format_clock_24h(SAMPLE_MS)
-    } else {
-        format_clock_12h(locale, SAMPLE_MS)
-    };
-    let label = tr(
-        locale,
-        if is_24_hour {
-            MessageKey::Settings24Hour
-        } else {
-            MessageKey::Settings12Hour
-        },
-    )
-    .to_owned();
-    let hover_bg = if selected {
-        theme.accent_soft
-    } else {
-        theme.panel_hover
-    };
-    let hover_border = if selected {
-        theme.accent_border
-    } else {
-        theme.border_strong
-    };
-    let active_bg = theme.panel_active;
-    div()
-        .id(if is_24_hour {
-            "settings-clock-24"
-        } else {
-            "settings-clock-12"
-        })
-        .w(px(width))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .p(px(12.0))
-        .rounded(px(theme.radius_md))
-        .border_1()
-        .border_color(if selected {
-            theme.accent_border
-        } else {
-            theme.border
-        })
-        .bg(if selected {
-            theme.accent_soft
-        } else {
-            theme.panel
-        })
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
-        .active(move |style| style.bg(active_bg))
-        .a11y(
-            app,
-            cx,
-            time_focus_key(is_24_hour),
-            Role::RadioButton,
-            label.clone(),
-            A11yState::Selected(selected),
-        )
-        .accessibility_id(if is_24_hour {
-            "settings-time-24"
-        } else {
-            "settings-time-12"
-        })
-        .aria_description(preview.clone())
-        .a11y_activate(cx, move |app, _window, cx| {
-            app.state.library.settings.use_24_hour_clock = is_24_hour;
-            cx.notify();
-        })
-        .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
-            if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
-                return;
-            }
-            let Some(next_index) = radio_option_step(current_index, &event.keystroke.key, 2) else {
-                return;
-            };
-            let next_is_24 = next_index == 0;
-            window.prevent_default();
-            cx.stop_propagation();
-            let next_handle = app.focus_handle(time_focus_key(next_is_24), cx);
-            window.focus(&next_handle, cx);
-            app.state.library.settings.use_24_hour_clock = next_is_24;
-            cx.notify();
-        }))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .font(theme.ui_font(if selected { 650.0 } else { 550.0 }))
-                        .text_color(if selected { theme.accent } else { theme.text })
-                        .child(label),
-                )
-                .when(selected, |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(18.0))
-                            .rounded_full()
-                            .bg(theme.accent)
-                            .child(icons::icon(icons::CHECK, 11.0, theme.accent_ink)),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .w_full()
-                .text_size(px(17.0))
-                .line_height(px(22.0))
-                .font(theme.mono_font(650.0))
-                .text_color(if selected { theme.accent } else { theme.text_muted })
-                .child(preview),
-        )
 }
 
 fn online_services_card(
@@ -2529,10 +2201,6 @@ mod tests {
             .iter()
             .map(|locale| locale_focus_key(*locale))
             .collect();
-        let region_keys: Vec<_> = Region::ALL
-            .iter()
-            .map(|region| region_focus_key(*region))
-            .collect();
         let section_keys: Vec<_> = SettingsSection::ALL
             .iter()
             .map(|section| settings_section_focus_key(*section))
@@ -2540,25 +2208,18 @@ mod tests {
         let unique: HashSet<_> = theme_keys
             .iter()
             .chain(locale_keys.iter())
-            .chain(region_keys.iter())
             .chain(section_keys.iter())
             .cloned()
             .collect();
-        let expected = theme_keys.len()
-            + locale_keys.len()
-            + region_keys.len()
-            + section_keys.len();
+        let expected = theme_keys.len() + locale_keys.len() + section_keys.len();
         assert_eq!(theme_keys.len(), 4);
         assert_eq!(locale_keys.len(), 2);
-        assert_eq!(region_keys.len(), 3);
         assert_eq!(section_keys.len(), 6);
         assert_eq!(unique.len(), expected);
         assert_eq!(
             theme_focus_key(ThemeId::AuroraGlass),
             FocusKey::scoped("settings.theme", "aurora")
         );
-        assert_eq!(time_focus_key(true), FocusKey::named("settings.time.24"));
-        assert_ne!(time_focus_key(true), time_focus_key(false));
         assert_eq!(
             crossfade_focus_key(500),
             FocusKey::scoped("settings.crossfade", "500")

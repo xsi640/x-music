@@ -15,11 +15,12 @@ pub mod sidebar;
 pub mod scrollbar;
 pub mod titlebar;
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    AnyView, App, ClickEvent, Context, Div, ElementId, KeyDownEvent, Modifiers, Render, Role,
-    SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    Animation, AnimationExt, AnyView, App, ClickEvent, Context, Div, ElementId, Hsla, KeyDownEvent,
+    Modifiers, Render, Role, SharedString, Stateful, Styled, Svg, TimedTransformation, Toggled,
+    Transformation, Window, div, ease_out_quint, prelude::*, px,
 };
 
 use crate::{a11y::{FocusKey, is_activation_key}, app::XMusicApp, icons, theme::Theme};
@@ -46,6 +47,56 @@ pub(crate) fn row_play_requested(click_count: Option<usize>) -> bool {
         None => true,
         Some(count) => count >= 2,
     }
+}
+
+/// Rotating loading indicator driven by GPUI's scene clock. It automatically
+/// stops when reduce-motion is enabled.
+pub(crate) fn spinner_icon(size: f32, color: Hsla) -> Svg {
+    icons::icon(icons::SPINNER, size, color).with_timed_transformation(
+        TimedTransformation::rotation(Duration::from_millis(900), Transformation::default())
+            .with_max_fps(60.0),
+    )
+}
+
+/// Fade an element in over a short ease-out transition. GPUI renders the final
+/// state directly when reduce-motion is active.
+pub(crate) fn enter_fade<E>(
+    id: &'static str,
+    element: E,
+    duration_ms: u64,
+) -> impl IntoElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    element.with_animation(
+        id,
+        Animation::new(Duration::from_millis(duration_ms)).with_easing(ease_out_quint()),
+        |element, delta| element.opacity(delta.clamp(0.0, 1.0)),
+    )
+}
+
+/// Fade and rise a flex child into place. The offset is visual only and does
+/// not affect layout or hit testing.
+pub(crate) fn enter_rise<E>(
+    id: &'static str,
+    element: E,
+    offset_px: f32,
+    duration_ms: u64,
+) -> impl IntoElement
+where
+    E: IntoElement + Styled + 'static,
+{
+    element.with_animation(
+        id,
+        Animation::new(Duration::from_millis(duration_ms)).with_easing(ease_out_quint()),
+        move |element, delta| {
+            let progress = delta.clamp(0.0, 1.0);
+            element
+                .opacity(progress)
+                .relative()
+                .top(px(offset_px * (1.0 - progress)))
+        },
+    )
 }
 
 /// Theme-aware text tooltip used for truncation and icon-only controls.
