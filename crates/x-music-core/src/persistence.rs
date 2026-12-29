@@ -328,6 +328,13 @@ fn sanitize_settings(settings: &mut Settings) {
         .and_then(canonical_locale)
         .map(str::to_owned);
     settings.crossfade_ms = settings.crossfade_ms.min(MAX_CROSSFADE_MS);
+    settings.online_cache_dir = settings
+        .online_cache_dir
+        .take()
+        .map(|path| path.trim().to_owned())
+        .filter(|path| {
+            !path.is_empty() && path.len() <= 1024 && !path.chars().any(char::is_control)
+        });
     let preferences = std::mem::take(&mut settings.provider_preferences);
     settings.provider_preferences = preferences
         .into_iter()
@@ -507,6 +514,7 @@ mod tests {
             follow_system_locale: false,
             reduce_motion: true,
             crossfade_ms: 2_000,
+            online_cache_dir: Some("D:/Music/X-MUSIC-Cache".to_owned()),
             provider_preferences: Default::default(),
         };
         state.route = Route::Settings;
@@ -886,6 +894,7 @@ mod tests {
         assert_eq!(settings.interface_locale, None);
         assert_eq!(settings.region, "zh-CN");
         assert_eq!(settings.crossfade_ms, MAX_CROSSFADE_MS);
+        assert_eq!(settings.online_cache_dir, None);
 
         let wrong_types = r#"{
             "schema_version": 1,
@@ -923,6 +932,34 @@ mod tests {
         );
         assert_eq!(restored.library.settings.region, "en-GB");
         assert_eq!(restored.library.settings.crossfade_ms, 3_000);
+
+        let cache_dir = r#"{
+            "schema_version": 1,
+            "state": {
+                "library": {
+                    "settings": {
+                        "online_cache_dir": "  D:/Cache/Online  "
+                    }
+                }
+            }
+        }"#;
+        let restored = restore_state(cache_dir).expect("cache dir should restore");
+        assert_eq!(
+            restored.library.settings.online_cache_dir.as_deref(),
+            Some("D:/Cache/Online")
+        );
+        let invalid_cache_dir = r#"{
+            "schema_version": 1,
+            "state": {
+                "library": {
+                    "settings": {
+                        "online_cache_dir": "   "
+                    }
+                }
+            }
+        }"#;
+        let restored = restore_state(invalid_cache_dir).expect("blank cache dir should sanitize");
+        assert_eq!(restored.library.settings.online_cache_dir, None);
     }
 
     #[test]

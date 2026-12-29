@@ -209,6 +209,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     #[serde(deserialize_with = "crate::persistence::deserialize_crossfade_ms")]
     pub crossfade_ms: u16,
+    /// Optional custom directory for downloaded online audio cache.
+    pub online_cache_dir: Option<String>,
     /// Explicit opt-in map for optional online providers, keyed by stable provider id.
     pub provider_preferences: BTreeMap<String, bool>,
 }
@@ -223,6 +225,7 @@ impl Default for Settings {
             follow_system_locale: true,
             reduce_motion: false,
             crossfade_ms: 0,
+            online_cache_dir: None,
             provider_preferences: BTreeMap::new(),
         }
     }
@@ -892,6 +895,103 @@ impl AppState {
             }
         }
         outcome
+    }
+
+    fn remove_tracks_and_references(&mut self, removed: &HashSet<TrackId>) {
+        if removed.is_empty() {
+            return;
+        }
+        let old_current = self.playback.current_id();
+        let current_removed = old_current.is_some_and(|id| removed.contains(&id));
+        self.library
+            .local_sources
+            .retain(|source| !removed.contains(&source.track_id));
+        self.library.tracks.retain(|track| !removed.contains(&track.id));
+        for playlist in &mut self.library.playlists {
+            playlist.track_ids.retain(|id| !removed.contains(id));
+        }
+        self.library.recent_ids.retain(|id| !removed.contains(id));
+
+        let old_index = self.playback.queue_index;
+        let old_queue = std::mem::take(&mut self.playback.queue);
+        let mut new_index = None;
+        for (index, id) in old_queue.into_iter().enumerate() {
+            if removed.contains(&id) {
+                continue;
+            }
+            if index == old_index {
+                new_index = Some(self.playback.queue.len());
+            }
+            self.playback.queue.push(id);
+        }
+        if self.playback.queue.is_empty() {
+            self.playback.queue_index = 0;
+            self.playback.position_ms = 0;
+            self.playback.is_playing = false;
+            self.playback.context_playlist = None;
+        } else if let Some(index) = new_index {
+            self.playback.queue_index = index;
+            if current_removed {
+                self.playback.position_ms = 0;
+            }
+        } else {
+            self.playback.queue_index = old_index.min(self.playback.queue.len() - 1);
+            self.playback.position_ms = 0;
+        }
+        if current_removed {
+            self.playback.is_playing = false;
+        }
+        self.playback.shuffle_history.clear();
+        if self.playback.shuffle && !self.playback.queue.is_empty() {
+            self.playback.seed_shuffle();
+        }
+    }
+
+    /// Remove cached online sources whose files no longer exist, together with
+    /// their tracks, playlist/recent references and playback queue entries.
+    pub fn purge_missing_cached_sources(&mut self) -> Vec<TrackId> {
+        let removed: HashSet<TrackId> = self
+            .library
+            .local_sources
+            .iter()
+            .filter(|source| source.cached && !std::path::Path::new(&source.path).is_file())
+            .map(|source| source.track_id)
+            .collect();
+        self.remove_tracks_and_references(&removed);
+        let mut ids: Vec<TrackId> = removed.into_iter().collect();
+        ids.sort_by_key(|id| id.0);
+        ids
+    }
+
+    /// Remove a local source entry and its track/references after the file was
+    /// deleted from disk.
+    pub fn remove_local_source(&mut self, track_id: TrackId) -> bool {
+        let exists = self
+            .library
+            .local_sources
+            .iter()
+            .any(|source| source.track_id == track_id);
+        if !exists {
+            return false;
+        }
+        let removed: HashSet<TrackId> = std::iter::once(track_id).collect();
+        self.remove_tracks_and_references(&removed);
+        true
+    }
+
+    /// Delete a playlist without touching its tracks or local files.
+    pub fn delete_playlist(&mut self, id: &PlaylistId) -> bool {
+        let Some(index) = self.library.playlists.iter().position(|p| &p.id == id) else {
+            return false;
+        };
+        self.library.playlists.remove(index);
+        if self.selected_playlist.as_ref() == Some(id) {
+            self.selected_playlist = None;
+        }
+        if self.playback.context_playlist.as_ref() == Some(id) {
+            self.playback.context_playlist = None;
+        }
+        true
     }
 
     pub fn current_source_path(&self) -> Option<&str> {
@@ -2048,5 +2148,117 @@ mod tests {
         let outcome = library.sync_local_tracks(Vec::new(), Vec::new());
         assert!(outcome.removed_track_ids.len() == 1);
         assert!(library.track(cached_id).is_some());
+    }
+
+    #[test]
+    fn purge_missing_cached_sources_cleans_library_playlists_and_queue() {
+        let mut state = test_state();
+        let dir = std::env::temp_dir().join(format!(
+            "x-music-core-cache-purge-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing_path = dir.join("online-existing.mp3");
+        std::fs::write(&existing_path, b"data").unwrap();
+        let missing_path = dir.join("online-missing.mp3");
+        let existing_id = TrackId(101);
+        let missing_id = TrackId(102);
+        for (id, title, path) in [
+            (existing_id, "Existing Cache", existing_path),
+            (missing_id, "Missing Cache", missing_path),
+        ] {
+            state.library.tracks.push(Track {
+                id,
+                title: title.to_owned(),
+                local: true,
+                ..Track::default()
+            });
+            state.library.local_sources.push(LocalSource {
+                track_id: id,
+                path: path.to_string_lossy().into_owned(),
+                start_ms: 0,
+                cached: true,
+                provider_id: "gd-studio".to_owned(),
+                remote_id: id.0.to_string(),
+                cover_path: None,
+            });
+        }
+        state.library.playlists[0].track_ids = vec![existing_id, missing_id, TrackId(1)];
+        state.library.recent_ids = vec![missing_id, existing_id];
+        state
+            .playback
+            .set_queue(vec![TrackId(1), missing_id, existing_id], 1, None);
+
+        let removed = state.purge_missing_cached_sources();
+        assert_eq!(removed, vec![missing_id]);
+        assert!(state.library.track(existing_id).is_some());
+        assert!(state.library.track(missing_id).is_none());
+        assert!(
+            !state
+                .library
+                .local_sources
+                .iter()
+                .any(|source| source.track_id == missing_id)
+        );
+        assert!(!state.library.playlists[0].track_ids.contains(&missing_id));
+        assert!(!state.library.recent_ids.contains(&missing_id));
+        assert!(!state.playback.queue.contains(&missing_id));
+        assert!(!state.playback.is_playing);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_local_source_cleans_track_references_and_queue() {
+        let mut state = test_state();
+        let local_id = TrackId(201);
+        state.library.tracks.push(Track {
+            id: local_id,
+            title: "Delete Me".to_owned(),
+            local: true,
+            ..Track::default()
+        });
+        state.library.local_sources.push(LocalSource {
+            track_id: local_id,
+            path: "C:/Music/delete-me.flac".to_owned(),
+            start_ms: 0,
+            cached: false,
+            provider_id: String::new(),
+            remote_id: String::new(),
+            cover_path: None,
+        });
+        state.library.playlists[0].track_ids.push(local_id);
+        state.library.recent_ids.push(local_id);
+        state
+            .playback
+            .set_queue(vec![local_id, TrackId(2)], 0, None);
+
+        assert!(state.remove_local_source(local_id));
+        assert!(!state.remove_local_source(local_id));
+        assert!(state.library.track(local_id).is_none());
+        assert!(!state.library.is_local_source_track(local_id));
+        assert!(!state.library.playlists[0].track_ids.contains(&local_id));
+        assert!(!state.library.recent_ids.contains(&local_id));
+        assert_eq!(state.playback.queue, vec![TrackId(2)]);
+        assert_eq!(state.playback.current_id(), Some(TrackId(2)));
+        assert!(!state.playback.is_playing);
+    }
+
+    #[test]
+    fn delete_playlist_keeps_tracks_and_clears_context() {
+        let mut state = test_state();
+        let playlist_id = playlist_id("mix-night");
+        let original_tracks = state.library.tracks.clone();
+        state.route = Route::Playlist;
+        state.selected_playlist = Some(playlist_id.clone());
+        state.playback.context_playlist = Some(playlist_id.clone());
+
+        assert!(state.delete_playlist(&playlist_id));
+        assert!(!state.delete_playlist(&playlist_id));
+        assert!(state.playlist(&playlist_id).is_none());
+        assert_eq!(state.selected_playlist, None);
+        assert_eq!(state.playback.context_playlist, None);
+        assert_eq!(state.library.tracks, original_tracks);
+        assert_eq!(state.library.playlists.len(), 1);
     }
 }

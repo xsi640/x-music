@@ -1682,6 +1682,13 @@ pub fn render(
                     icons::HEART
                 };
                 let batch_mode = selected_count > 1;
+                let is_local_file = app
+                    .state
+                    .library
+                    .local_sources
+                    .iter()
+                    .any(|source| source.track_id == track_id);
+                let delete_armed = app.pending_delete_track == Some(track_id);
                 let remove_playlist_id = menu.playlist_id.clone();
                 let mut panel = div()
                     .id("track-context-menu")
@@ -1761,6 +1768,56 @@ pub fn render(
                             app.remove_selected_from_playlist(playlist_id.clone(), cx)
                         },
                     ));
+                }
+                if is_local_file {
+                    if delete_armed {
+                        panel = panel.child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(theme.danger)
+                                .child(tr(locale, MessageKey::ContextDeleteLocalHint)),
+                        );
+                        panel = panel.child(context_menu_button(
+                            app,
+                            cx,
+                            "context-delete-local-confirm",
+                            FocusKey::named("context.delete.confirm"),
+                            icons::CLOSE,
+                            tr(locale, MessageKey::ContextDeleteLocalConfirm).to_owned(),
+                            true,
+                            move |app, _, cx| app.delete_local_track(track_id, cx),
+                        ));
+                        panel = panel.child(context_menu_button(
+                            app,
+                            cx,
+                            "context-delete-local-cancel",
+                            FocusKey::named("context.delete.cancel"),
+                            icons::CLOSE,
+                            tr(locale, MessageKey::CommonCancel).to_owned(),
+                            false,
+                            move |app, _, cx| {
+                                app.pending_delete_track = None;
+                                cx.notify();
+                            },
+                        ));
+                    } else {
+                        panel = panel.child(context_menu_button(
+                            app,
+                            cx,
+                            "context-delete-local",
+                            FocusKey::named("context.delete"),
+                            icons::CLOSE,
+                            tr(locale, MessageKey::ContextDeleteLocalFile).to_owned(),
+                            true,
+                            move |app, _, cx| {
+                                app.pending_delete_track = Some(track_id);
+                                cx.notify();
+                            },
+                        ));
+                    }
                 }
                 panel = panel.child(context_menu_button(
                     app,

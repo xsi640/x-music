@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-29（Asia/Shanghai）
 >
-> 当前状态：`main` 与 `origin/main` 已同步，`v0.0.1` tag 指向 `183bf66`；GitHub Actions Release（run `52429593439`）全部步骤成功，`v0.0.1` Release 已上传 `x-music-v0.0.1-windows-x64.zip`（12,388,463 bytes，内含 `x-music-app.exe` + `README.txt`）和 `x-music-app.exe`（32,907,776 bytes），说明包含 Changelog + 下载/构建信息。本地 `cargo test --workspace --quiet` 198 项通过；发布阻塞已解除。
+> 当前状态：`main` 与 `origin/main` 已同步至 `5870477`，`v0.0.1` tag 指向 `183bf66`；GitHub Actions Release（run `52429593439`）全部步骤成功，`v0.0.1` Release 已上传 `x-music-v0.0.1-windows-x64.zip`（12,388,463 bytes，内含 `x-music-app.exe` + `README.txt`）和 `x-music-app.exe`（32,907,776 bytes），说明包含 Changelog + 下载/构建信息。工作区现有未提交的播放爆音修复、在线缓存设置，以及边下边播/自动跳过/本地文件删除/歌单删除；本地 `cargo test --workspace --quiet` 207 项通过；发布阻塞已解除。
 
 ## 1. 当前任务目标
 
@@ -62,6 +62,21 @@
 - 根因：cpal 0.15.3 的 Windows WASAPI 后端把 `IMMDeviceEnumerator` 存在进程级 `OnceLock` 中，而 COM 对象绑定创建线程的 STA；每个 `PlaybackEngine` 都新建管理器线程，因此在无音频设备 runner（以及应用重试音频输出时重建引擎）第二次调用 `default_output_device()` 会跨线程访问 COM 指针导致崩溃。
 - 修复：`crates/x-music-engine/src/playback/output.rs` 增加进程级 `x-music-audio-host` 线程，所有 cpal 流统一在该线程创建/播放/保存，`OutputDevice` 仅持有 `info` 与 `stream_id`，Drop 时通过 channel 请求宿主线程释放；多引擎/多线程请求串行化到同一 COM 线程。
 - 新增单测 `output_requests_from_multiple_threads_share_one_audio_host`，从 3 个线程并发请求输出流并接受真实设备成功或无设备 `Audio` 错误，不依赖 CI 音频硬件。
+- 播放爆音修复（工作区未提交）：`SharedOutput` 增加 20ms 主增益线性渐变（`OUTPUT_FADE_MS`）；起播/恢复/切歌/seek 从 0 淡入到配置音量，暂停/停止先淡出到 0 再冻结/清理传输，音量调节也走同一渐变；`fill_output` 按帧推进并在无采样且目标为 0 时安全归零。新增 `master_gain_ramps_up_to_volume_and_back_down_to_silence`、`zero_volume_still_consumes_frames_and_advances_playback`、`pause_and_stop_fade_gain_out_before_silencing` 回归测试。
+
+### 在线歌曲缓存设置（工作区未提交）
+- `Settings` 新增持久化字段 `online_cache_dir: Option<String>`（默认 `None`，schema v1 兼容；`sanitize_settings` 去空白/控制字符并限制 1024 字符）。
+- `storage` 新增 `online_cache_dir(configured)`、`online_cache_size(dir)`、`clear_online_cache(dir) -> OnlineCacheClearReport`；下载/既有缓存查找均改为使用当前配置目录（默认仍为 `%APPDATA%\X-MUSIC\online`）。清缓存只删除 X-MUSIC 命名的 `online-<8/16位十六进制>.*`（含 `.part-*` 临时下载），不碰同目录其他文件。
+- 设置页“数据与恢复”新增在线歌曲缓存块：显示当前路径与占用空间、更改目录（系统文件夹选择器）、恢复默认；清除采用内联二次确认，完成后刷新大小。
+- 清除后调用 `AppState::purge_missing_cached_sources()` 移除文件已缺失的缓存来源及其曲目、歌单/最近/队列引用；删除失败的文件保留条目并在 Toast 提示部分失败。
+- 新增/更新测试：`online_cache_size_and_clear_only_touch_cache_files`、`online_cache_path_is_stable_per_provider_and_remote_track`、`purge_missing_cached_sources_cleans_library_playlists_and_queue`、settings `online_cache_dir` 持久化清洗、`format_storage_size` 本地化格式。
+
+### 在线边下边播与删除交互（工作区未提交）
+- 边下边播：`download_url_to_file_streaming` 直接写入最终缓存路径 + `.downloading` 标记，每 64KB 回传进度；首次达到 128KB 且 `can_probe_audio` 成功时发送 `AudioStreaming` 事件，引擎用 `GrowingSource` 在读到文件尾部时等待下载追加，完成后无缝继续播放。失败时清理部分文件并 `StreamWait.fail()`，引擎报错后自动跳下一首。
+- 清理缓存后重新播放在线歌曲会重新走流式下载；`cached_audio_ready` 拒绝仍带 `.downloading` 标记的文件。
+- 自动跳过：`AppState`/`XMusicApp` 增加 `auto_skip_track`，本地文件缺失、在线解析/下载失败或流式解码失败时自动推进下一首，循环用完则停止并提示 `ToastNoPlayableTrack`；`auto_skipped_tracks` 防无限循环。
+- 本地文件删除：右键菜单“删除本地文件”需二次确认；确认后先停止占用引擎（若正在播放/被引用），删除磁盘文件并移除曲库/歌单/最近/队列引用（`AppState::remove_local_source`），支持同路径 CUE 多条目。
+- 歌单删除：用户歌单详情页“删除歌单”内联确认，`AppState::delete_playlist` 只移除歌单本身，不删歌曲/源文件；若正在查看该歌单则回到歌单列表，播放队列不受影响。
 
 ### 发布工程
 - 新增 `.github/workflows/release.yml`：
@@ -72,8 +87,8 @@
 
 ## 4. 验证基线
 
-- 本地自动检查（当前 HEAD `183bf66` 代码 + 本文档提交）：
-  - `cargo test --workspace --quiet`：198 通过（app 86、core 44、engine 58 = lib 48 + integration 10、i18n 10）。
+- 本地自动检查（当前工作区，含未提交播放增益渐变与在线缓存设置）：
+  - `cargo test --workspace --quiet`：207 通过（app 88、core 47、engine 62 = lib 52 + integration 10、i18n 10）。
   - `cargo check --workspace`：通过，仍有既有 dead-code/unused 警告（约 18–22 条）。
   - `git diff --check`：通过。
   - `cargo fmt --all -- --check`：仍因历史未格式化源码失败；未经用户同意不做全仓格式化。
@@ -81,7 +96,7 @@
   - `Validate workspace` 成功（同一 runner 上此前的 `STATUS_ACCESS_VIOLATION` 已消失；诊断分支也先在 windows-latest 上跑通 `cargo test -p x-music-engine --quiet` 与 `multiformat --test-threads=1`）。
   - `cargo build --release -p x-music-app`、打包、`releases/generate-notes`、`softprops/action-gh-release@v2` 均成功。
   - 已通过 API 核对 Release 附件与说明，并下载 zip 执行 `unzip -t` 与 `unzip -l`：`x-music-app.exe` + `README.txt` 均 OK。
-- 仓库级自动检查与 Release 资产已验证；单实例置前、真实桌面听音/主题/IME 等人工验收仍未完成，**不等于完成全部验收**。
+- 仓库级自动检查与 Release 资产已验证；播放增益渐变与在线缓存设置已有自动测试，但真实桌面听音、设置页在四主题/中英文/三断点下的视觉与文件夹选择器/清除交互尚未人工验收；单实例置前、主题/IME 等人工验收仍未完成，**不等于完成全部验收**。
 
 ## 5. 修改过的主要文件及目的
 
@@ -133,6 +148,6 @@
 - 当前工作区应保持干净；新临时脚本/截图放 `target/tmp/`（被忽略），不要提交 `target/`、`.serena/`、日志。
 - 四个主题背景资源与字体是已跟踪资产，不要删除或覆盖成临时文件；修改背景需运行 `design/tools/export-backgrounds.mjs` 重新导出并同步资源。
 - 单实例逻辑只应在 release 构建生效（`cfg!(debug_assertions)` 为 false），开发调试必须保持多实例；单实例检查必须在 `storage::load()` 和引擎/托盘初始化之前。
-- 测试命令过滤输出：`cargo test --workspace --quiet` 当前本地应为 198 通过；修改后先目标 crate 再 workspace。
+- 测试命令过滤输出：`cargo test --workspace --quiet` 当前本地应为 207 通过；修改后先目标 crate 再 workspace。
 - `v0.0.1` Release 已成功且资产已验证（zip 含 exe + README.txt）；后续改动不要破坏 `release.yml` 的测试/打包/发布步骤。
 - 音频输出必须继续经 `x-music-audio-host` 单线程处理 cpal 流，不要在 PlaybackEngine 线程直接调用 cpal 默认设备枚举。

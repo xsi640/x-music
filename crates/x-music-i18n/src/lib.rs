@@ -298,6 +298,23 @@ message_keys! {
     SettingsFollowSystem => "settings.follow_system",
     SettingsData => "settings.data",
     SettingsDataDescription => "settings.data_description",
+    SettingsOnlineCache => "settings.online_cache",
+    SettingsOnlineCacheDescription => "settings.online_cache_description",
+    SettingsCacheUsage => "settings.cache_usage",
+    SettingsCachePath => "settings.cache_path",
+    SettingsCacheDefault => "settings.cache_default",
+    SettingsCacheChange => "settings.cache_change",
+    SettingsCacheReset => "settings.cache_reset",
+    SettingsCacheClear => "settings.cache_clear",
+    SettingsCacheClearConfirm => "settings.cache_clear_confirm",
+    SettingsCacheClearCancel => "settings.cache_clear_cancel",
+    SettingsCacheClearHint => "settings.cache_clear_hint",
+    ToastOnlineCacheDirChanged => "toast.online_cache_dir_changed",
+    ToastOnlineCacheDirFailed => "toast.online_cache_dir_failed",
+    ToastOnlineCachePickerFailed => "toast.online_cache_picker_failed",
+    ToastOnlineCacheClearFailed => "toast.online_cache_clear_failed",
+    ToastOnlineCacheCleared => "toast.online_cache_cleared",
+    ToastOnlineCacheClearPartial => "toast.online_cache_clear_partial",
     SettingsProviders => "settings.providers",
     SettingsProvidersDescription => "settings.providers_description",
     SettingsProvidersEmpty => "settings.providers_empty",
@@ -399,6 +416,7 @@ message_keys! {
     CommonClose => "common.close",
     CommonEdit => "common.edit",
     CommonSave => "common.save",
+    CommonCancel => "common.cancel",
     CommonSelected => "common.selected",
     A11yPlayTrack => "a11y.play_track",
     A11yPauseTrack => "a11y.pause_track",
@@ -423,6 +441,11 @@ message_keys! {
     A11yCrossfadePreset => "a11y.crossfade_preset",
     UnitMilliseconds => "unit.milliseconds",
     UnitKilohertz => "unit.kilohertz",
+    UnitBytes => "unit.bytes",
+    UnitKilobytes => "unit.kilobytes",
+    UnitMegabytes => "unit.megabytes",
+    UnitGigabytes => "unit.gigabytes",
+    UnitTerabytes => "unit.terabytes",
     LyricsAudioDepth => "lyrics.audio_depth",
     LyricsEmptyTitle => "lyrics.empty_title",
     LyricsEmptyBody => "lyrics.empty_body",
@@ -449,6 +472,16 @@ message_keys! {
     ToastAddedTracksToPlaylist => "toast.added_tracks_to_playlist",
     ToastRemovedTracks => "toast.removed_tracks",
     ToastPlaylistCreatedWithTracks => "toast.playlist_created_with_tracks",
+    ContextDeleteLocalFile => "context.delete_local_file",
+    ContextDeleteLocalConfirm => "context.delete_local_confirm",
+    ContextDeleteLocalHint => "context.delete_local_hint",
+    PlaylistDelete => "playlist.delete",
+    PlaylistDeleteConfirm => "playlist.delete_confirm",
+    PlaylistDeleteHint => "playlist.delete_hint",
+    ToastPlaylistDeleted => "toast.playlist_deleted",
+    ToastNoPlayableTrack => "toast.no_playable_track",
+    ToastLocalFileDeleted => "toast.local_file_deleted",
+    ToastLocalFileDeleteFailed => "toast.local_file_delete_failed",
 }
 
 impl MessageKey {
@@ -628,6 +661,47 @@ impl MessageKey {
             Self::SettingsFollowSystem => ("跟随 Windows 显示语言", "Follow Windows display language"),
             Self::SettingsData => ("数据与恢复", "Data & recovery"),
             Self::SettingsDataDescription => ("本地优先 · 自动保存与本地曲库", "Local-first · Autosave and local library"),
+            Self::SettingsOnlineCache => ("在线歌曲缓存", "Online audio cache"),
+            Self::SettingsOnlineCacheDescription => (
+                "在线播放时下载的歌曲保存在此目录，可随时清除。",
+                "Online tracks downloaded for playback are stored here and can be cleared anytime.",
+            ),
+            Self::SettingsCacheUsage => ("占用空间", "Space used"),
+            Self::SettingsCachePath => ("存储位置", "Storage location"),
+            Self::SettingsCacheDefault => ("默认", "Default"),
+            Self::SettingsCacheChange => ("更改目录", "Change folder"),
+            Self::SettingsCacheReset => ("恢复默认", "Reset to default"),
+            Self::SettingsCacheClear => ("清除缓存", "Clear cache"),
+            Self::SettingsCacheClearConfirm => ("确认清除", "Confirm clear"),
+            Self::SettingsCacheClearCancel => ("取消", "Cancel"),
+            Self::SettingsCacheClearHint => (
+                "将删除已下载的在线歌曲文件，并移除对应的缓存条目。",
+                "Deletes downloaded online audio files and removes their cached entries.",
+            ),
+            Self::ToastOnlineCacheDirChanged => (
+                "在线歌曲缓存目录已更新",
+                "Online audio cache folder updated",
+            ),
+            Self::ToastOnlineCacheDirFailed => (
+                "无法使用该缓存目录",
+                "Couldn't use that cache folder",
+            ),
+            Self::ToastOnlineCachePickerFailed => (
+                "无法打开文件夹选择器",
+                "Couldn't open the folder picker",
+            ),
+            Self::ToastOnlineCacheClearFailed => (
+                "清除在线歌曲缓存失败",
+                "Couldn't clear the online audio cache",
+            ),
+            Self::ToastOnlineCacheCleared => (
+                "已清除在线歌曲缓存，释放 {size}",
+                "Cleared online audio cache, freed {size}",
+            ),
+            Self::ToastOnlineCacheClearPartial => (
+                "已释放 {size}，但有 {failed} 个文件未能删除",
+                "Freed {size}, but {failed} files couldn't be removed",
+            ),
             Self::SettingsProviders => ("在线服务", "Online services"),
             Self::SettingsProvidersDescription => (
                 "可选音乐来源；仅在你启用后才会用于搜索与播放。",
@@ -750,6 +824,7 @@ impl MessageKey {
             Self::CommonClose => ("关闭", "Close"),
             Self::CommonEdit => ("编辑", "Edit"),
             Self::CommonSave => ("保存", "Save"),
+            Self::CommonCancel => ("取消", "Cancel"),
             Self::CommonSelected => ("已选择", "Selected"),
             Self::A11yPlayTrack => ("播放 {title}", "Play {title}"),
             Self::A11yPauseTrack => ("暂停 {title}", "Pause {title}"),
@@ -780,6 +855,11 @@ impl MessageKey {
             Self::A11yCrossfadePreset => ("{value} 毫秒交叉淡入淡出", "{value} ms crossfade"),
             Self::UnitMilliseconds => ("{value} 毫秒", "{value} ms"),
             Self::UnitKilohertz => ("{value} 千赫兹", "{value} kHz"),
+            Self::UnitBytes => ("{value} B", "{value} B"),
+            Self::UnitKilobytes => ("{value} KB", "{value} KB"),
+            Self::UnitMegabytes => ("{value} MB", "{value} MB"),
+            Self::UnitGigabytes => ("{value} GB", "{value} GB"),
+            Self::UnitTerabytes => ("{value} TB", "{value} TB"),
             Self::LyricsAudioDepth => ("{depth} 位", "{depth}-bit"),
             Self::LyricsEmptyTitle => ("暂无歌词", "No lyrics"),
             Self::LyricsEmptyBody => ("当前曲目暂无可用歌词", "No lyrics available for this track"),
@@ -811,6 +891,28 @@ impl MessageKey {
             Self::ToastPlaylistCreatedWithTracks => (
                 "已创建「{name}」并添加 {count} 首歌曲",
                 "Created “{name}” with {count} tracks",
+            ),
+            Self::ContextDeleteLocalFile => ("删除本地文件", "Delete local file"),
+            Self::ContextDeleteLocalConfirm => ("确认删除本地文件", "Delete local file"),
+            Self::ContextDeleteLocalHint => (
+                "将删除磁盘上的文件并从曲库移除，无法撤销。",
+                "Deletes the file from disk and removes it from your library; this can't be undone.",
+            ),
+            Self::PlaylistDelete => ("删除歌单", "Delete playlist"),
+            Self::PlaylistDeleteConfirm => ("确认删除歌单", "Delete playlist"),
+            Self::PlaylistDeleteHint => (
+                "只删除歌单，不会删除歌曲或本地文件。",
+                "Only the playlist is deleted; tracks and local files are kept.",
+            ),
+            Self::ToastPlaylistDeleted => ("歌单已删除", "Playlist deleted"),
+            Self::ToastNoPlayableTrack => (
+                "没有可播放的曲目，已停止播放",
+                "No playable tracks left; playback stopped",
+            ),
+            Self::ToastLocalFileDeleted => ("已删除本地文件", "Local file deleted"),
+            Self::ToastLocalFileDeleteFailed => (
+                "删除本地文件失败：{message}",
+                "Couldn't delete local file: {message}",
             ),
         };
         match locale {
@@ -846,6 +948,31 @@ pub fn format_number(region: Region, value: u64) -> String {
         out.push(ch);
     }
     out
+}
+
+/// Format a byte count using binary units for cache/storage summaries.
+pub fn format_storage_size(locale: Locale, region: Region, bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    const TB: f64 = GB * 1024.0;
+    if bytes < 1024 {
+        let value = format_number(region, bytes);
+        return trf(locale, MessageKey::UnitBytes, &[("value", &value)]);
+    }
+    let size = bytes as f64;
+    let (scaled, key) = if size < MB {
+        (size / KB, MessageKey::UnitKilobytes)
+    } else if size < GB {
+        (size / MB, MessageKey::UnitMegabytes)
+    } else if size < TB {
+        (size / GB, MessageKey::UnitGigabytes)
+    } else {
+        (size / TB, MessageKey::UnitTerabytes)
+    };
+    let formatted = format!("{scaled:.1}");
+    let trimmed = formatted.strip_suffix(".0").unwrap_or(&formatted);
+    trf(locale, key, &[("value", trimmed)])
 }
 
 /// Format a media position or duration as `m:ss` / `h:mm:ss`.
@@ -1215,6 +1342,15 @@ mod tests {
         assert_eq!(format_total_duration(Locale::EnUs, 15_120_000), "4 hr 12 min");
         assert_eq!(format_total_duration(Locale::ZhHansCn, 15_120_000), "4 小时 12 分钟");
         assert_eq!(format_number(Region::EnUs, 1_284), "1,284");
+        assert_eq!(format_storage_size(Locale::ZhHansCn, Region::ZhCn, 512), "512 B");
+        assert_eq!(
+            format_storage_size(Locale::EnUs, Region::EnUs, 1_536),
+            "1.5 KB"
+        );
+        assert_eq!(
+            format_storage_size(Locale::EnUs, Region::EnUs, 12 * 1024 * 1024),
+            "12 MB"
+        );
     }
 
     #[test]

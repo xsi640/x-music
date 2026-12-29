@@ -96,14 +96,26 @@ pub fn default_online_cache_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("online"))
 }
 
+/// Resolve the configured online cache directory, falling back to the
+/// default location when no custom directory has been saved.
+pub fn online_cache_dir(configured: Option<&str>) -> PathBuf {
+    configured
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(default_online_cache_dir)
+}
+
 /// Stable cache path for an online track. The key intentionally excludes the
 /// runtime `TrackId` so the same provider/remote track keeps hitting the same
 /// local file across restarts and library rescans.
-pub fn online_cache_path(provider_id: &str, remote_id: &str) -> PathBuf {
-    online_cache_path_with_extension(provider_id, remote_id, "mp3")
+#[cfg(test)]
+pub fn online_cache_path(cache_dir: &Path, provider_id: &str, remote_id: &str) -> PathBuf {
+    online_cache_path_with_extension(cache_dir, provider_id, remote_id, "mp3")
 }
 
 pub fn online_cache_path_with_extension(
+    cache_dir: &Path,
     provider_id: &str,
     remote_id: &str,
     extension: &str,
@@ -128,35 +140,114 @@ pub fn online_cache_path_with_extension(
     } else {
         extension.as_str()
     };
-    default_online_cache_dir().join(format!("online-{hash:016x}.{extension}"))
+    cache_dir.join(format!("online-{hash:016x}.{extension}"))
 }
 
 /// Previous cache naming scheme, derived from the 32-bit online track id.
 /// Kept as a read-only fallback so files downloaded before the stable cache
 /// key migration are reused without touching the network again.
-fn legacy_online_cache_path(provider_id: &str, remote_id: &str) -> PathBuf {
+fn legacy_online_cache_path(cache_dir: &Path, provider_id: &str, remote_id: &str) -> PathBuf {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in format!("online:{provider_id}:{remote_id}").bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x1000_0000_01b3);
     }
     let track_id = (hash as u32).max(1);
-    default_online_cache_dir().join(format!("online-{track_id:08x}.mp3"))
+    cache_dir.join(format!("online-{track_id:08x}.mp3"))
 }
 
 /// Return an existing cache file for this online track, preferring the stable
 /// path and falling back to a legacy cache entry when present.
-pub fn existing_online_cache_path(provider_id: &str, remote_id: &str) -> Option<PathBuf> {
+pub fn existing_online_cache_path(
+    cache_dir: &Path,
+    provider_id: &str,
+    remote_id: &str,
+) -> Option<PathBuf> {
     for extension in [
         "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wv", "mpc", "mka", "mp1", "mp2",
     ] {
-        let stable = online_cache_path_with_extension(provider_id, remote_id, extension);
+        let stable =
+            online_cache_path_with_extension(cache_dir, provider_id, remote_id, extension);
         if stable.is_file() {
             return Some(stable);
         }
     }
-    let legacy = legacy_online_cache_path(provider_id, remote_id);
+    let legacy = legacy_online_cache_path(cache_dir, provider_id, remote_id);
     legacy.is_file().then_some(legacy)
+}
+
+fn is_online_cache_file(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    let Some(rest) = name.strip_prefix("online-") else {
+        return false;
+    };
+    let stem = rest.split('.').next().unwrap_or(rest);
+    (stem.len() == 8 || stem.len() == 16)
+        && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Sum the X-MUSIC-owned cache files in `cache_dir` without touching unrelated
+/// files that may share a user-selected directory.
+pub fn online_cache_size(cache_dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        if !is_online_cache_file(&entry.file_name()) {
+            continue;
+        }
+        if let Ok(metadata) = entry.metadata()
+            && metadata.is_file()
+        {
+            total = total.saturating_add(metadata.len());
+        }
+    }
+    total
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OnlineCacheClearReport {
+    pub removed_files: u64,
+    pub failed_files: u64,
+    pub freed_bytes: u64,
+}
+
+/// Remove X-MUSIC-owned online cache files from `cache_dir` (including stale
+/// `.part-*` downloads). Unrelated files are never touched.
+pub fn clear_online_cache(cache_dir: &Path) -> io::Result<OnlineCacheClearReport> {
+    let entries = match fs::read_dir(cache_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(OnlineCacheClearReport::default());
+        }
+        Err(error) => return Err(error),
+    };
+    let mut report = OnlineCacheClearReport::default();
+    for entry in entries.flatten() {
+        if !is_online_cache_file(&entry.file_name()) {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            report.failed_files = report.failed_files.saturating_add(1);
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        match fs::remove_file(entry.path()) {
+            Ok(()) => {
+                report.removed_files = report.removed_files.saturating_add(1);
+                report.freed_bytes = report.freed_bytes.saturating_add(metadata.len());
+            }
+            Err(_) => {
+                report.failed_files = report.failed_files.saturating_add(1);
+            }
+        }
+    }
+    Ok(report)
 }
 
 pub fn load() -> LoadResult {
@@ -928,27 +1019,30 @@ mod tests {
 
     #[test]
     fn online_cache_path_is_stable_per_provider_and_remote_track() {
-        let first = online_cache_path("gd-studio", "track-123");
-        let second = online_cache_path("gd-studio", "track-123");
+        let cache_dir = default_online_cache_dir();
+        let first = online_cache_path(&cache_dir, "gd-studio", "track-123");
+        let second = online_cache_path(&cache_dir, "gd-studio", "track-123");
         assert_eq!(first, second);
         assert_eq!(
             first.extension().and_then(|ext| ext.to_str()),
             Some("mp3")
         );
-        assert_ne!(first, online_cache_path("gd-studio", "track-124"));
-        assert_ne!(first, online_cache_path("other-provider", "track-123"));
-        assert_eq!(
-            first.parent(),
-            Some(default_online_cache_dir().as_path())
+        assert_ne!(first, online_cache_path(&cache_dir, "gd-studio", "track-124"));
+        assert_ne!(
+            first,
+            online_cache_path(&cache_dir, "other-provider", "track-123")
         );
-        let flac = online_cache_path_with_extension("gd-studio", "track-123", "flac");
+        assert_eq!(first.parent(), Some(cache_dir.as_path()));
+        let flac =
+            online_cache_path_with_extension(&cache_dir, "gd-studio", "track-123", "flac");
         assert_eq!(flac.extension().and_then(|ext| ext.to_str()), Some("flac"));
         assert_eq!(first.with_extension("flac"), flac);
     }
 
     #[test]
     fn legacy_online_cache_path_matches_old_track_id_scheme() {
-        let legacy = legacy_online_cache_path("gd-studio", "track-123");
+        let cache_dir = default_online_cache_dir();
+        let legacy = legacy_online_cache_path(&cache_dir, "gd-studio", "track-123");
         let name = legacy.file_name().unwrap().to_string_lossy();
         let expected_hash = {
             let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -959,6 +1053,42 @@ mod tests {
             (hash as u32).max(1)
         };
         assert_eq!(name, format!("online-{expected_hash:08x}.mp3"));
-        assert_ne!(legacy, online_cache_path("gd-studio", "track-123"));
+        assert_ne!(
+            legacy,
+            online_cache_path(&cache_dir, "gd-studio", "track-123")
+        );
+    }
+
+    #[test]
+    fn online_cache_size_and_clear_only_touch_cache_files() {
+        let dir = temp_dir("cache-clear");
+        fs::write(dir.join("online-0123456789abcdef.mp3"), vec![1_u8; 100]).unwrap();
+        fs::write(dir.join("online-12345678.part-42"), vec![2_u8; 50]).unwrap();
+        fs::write(dir.join("keep.txt"), vec![3_u8; 70]).unwrap();
+        fs::write(dir.join("online-song.mp3"), vec![4_u8; 40]).unwrap();
+        assert_eq!(online_cache_size(&dir), 150);
+
+        let report = clear_online_cache(&dir).expect("cache clear");
+        assert_eq!(
+            report,
+            OnlineCacheClearReport {
+                removed_files: 2,
+                failed_files: 0,
+                freed_bytes: 150,
+            }
+        );
+        assert_eq!(online_cache_size(&dir), 0);
+        assert!(dir.join("keep.txt").is_file());
+        assert!(dir.join("online-song.mp3").is_file());
+        assert!(!dir.join("online-0123456789abcdef.mp3").exists());
+        assert!(!dir.join("online-12345678.part-42").exists());
+
+        assert_eq!(online_cache_dir(Some("  ")), default_online_cache_dir());
+        let custom = dir.join("nested");
+        assert_eq!(
+            online_cache_dir(Some(custom.to_string_lossy().as_ref())),
+            custom
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

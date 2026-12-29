@@ -16,6 +16,8 @@ use std::{
     time::Duration,
 };
 
+use crate::stream::{StreamWait, streaming_marker_path};
+
 const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_SECS: u64 = 180;
 
@@ -114,6 +116,106 @@ pub fn download_url_to_file(url: &str, dest: &Path) -> ProviderResult<PathBuf> {
         ProviderErrorCode::Unknown,
         format!("move download into place: {message}"),
     ))
+}
+
+/// Download a provider-resolved media URL directly into its final cache path
+/// while publishing progress, allowing playback to begin before completion.
+///
+/// A sidecar `.downloading` marker exists until the transfer finishes or is
+/// removed on failure, so partial files are never mistaken for completed cache
+/// entries.
+pub fn download_url_to_file_streaming(
+    url: &str,
+    dest: &Path,
+    stream: &StreamWait,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> ProviderResult<PathBuf> {
+    let marker = streaming_marker_path(dest);
+    let result = (|| -> ProviderResult<PathBuf> {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                ProviderError::new(
+                    ProviderErrorCode::Unknown,
+                    format!("create cache directory: {error}"),
+                )
+            })?;
+        }
+        std::fs::write(&marker, b"").map_err(|error| {
+            ProviderError::new(
+                ProviderErrorCode::Unknown,
+                format!("create download marker: {error}"),
+            )
+        })?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS)))
+            .proxy(ureq::Proxy::try_from_env())
+            .build()
+            .into();
+        let mut response = agent
+            .get(url)
+            .header("User-Agent", "X-MUSIC/0.1")
+            .call()
+            .map_err(map_download_error)?;
+        let total = response.body().content_length();
+        let mut reader = response.body_mut().as_reader();
+        let mut file = std::fs::File::create(dest).map_err(|error| {
+            ProviderError::new(
+                ProviderErrorCode::Unknown,
+                format!("create download file: {error}"),
+            )
+        })?;
+        let mut buffer = [0u8; 64 * 1024];
+        let mut written: u64 = 0;
+        loop {
+            let read = reader.read(&mut buffer).map_err(|error| {
+                ProviderError::new(ProviderErrorCode::NetworkUnavailable, error.to_string())
+            })?;
+            if read == 0 {
+                break;
+            }
+            written = written.saturating_add(read as u64);
+            if written > MAX_DOWNLOAD_BYTES {
+                return Err(ProviderError::new(
+                    ProviderErrorCode::InvalidResponse,
+                    "download exceeds size limit",
+                ));
+            }
+            file.write_all(&buffer[..read]).map_err(|error| {
+                ProviderError::new(
+                    ProviderErrorCode::Unknown,
+                    format!("write download file: {error}"),
+                )
+            })?;
+            file.flush().map_err(|error| {
+                ProviderError::new(
+                    ProviderErrorCode::Unknown,
+                    format!("flush download file: {error}"),
+                )
+            })?;
+            on_progress(written, total);
+        }
+        file.flush().map_err(|error| {
+            ProviderError::new(
+                ProviderErrorCode::Unknown,
+                format!("flush download file: {error}"),
+            )
+        })?;
+        drop(file);
+        Ok(dest.to_path_buf())
+    })();
+    match result {
+        Ok(path) => {
+            stream.complete();
+            let _ = std::fs::remove_file(&marker);
+            Ok(path)
+        }
+        Err(error) => {
+            stream.fail();
+            let _ = std::fs::remove_file(dest);
+            let _ = std::fs::remove_file(&marker);
+            Err(error)
+        }
+    }
 }
 
 fn map_download_error(error: ureq::Error) -> ProviderError {

@@ -13,8 +13,14 @@ use crate::error::{EngineError, Result};
 pub(crate) struct SharedOutput {
     pub paused: AtomicBool,
     pub active: AtomicBool,
-    /// Output volume stored as `f32` bits (0.0..=1.0).
-    volume_bits: AtomicU32,
+    /// Current master gain (0.0..=1.0) written by the realtime callback.
+    gain_bits: AtomicU32,
+    /// Target master gain: configured volume while playing, 0 when paused/stopped.
+    gain_target_bits: AtomicU32,
+    /// Full-scale fade length in frames (0 disables the master gain ramp).
+    gain_ramp_frames: AtomicU64,
+    /// True while pausing/stopping: stop consuming samples after fading to zero.
+    fade_out_pending: AtomicBool,
     /// Frames consumed by the output callback since the last transport reset.
     pub played_frames: AtomicU64,
     /// Absolute frame offset of the current transport start.
@@ -34,10 +40,14 @@ pub(crate) struct SharedOutput {
 
 impl SharedOutput {
     pub fn new(volume: f32) -> Self {
+        let gain = normalize_gain(volume).to_bits();
         Self {
             paused: AtomicBool::new(false),
             active: AtomicBool::new(false),
-            volume_bits: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()),
+            gain_bits: AtomicU32::new(gain),
+            gain_target_bits: AtomicU32::new(gain),
+            gain_ramp_frames: AtomicU64::new(0),
+            fade_out_pending: AtomicBool::new(false),
             played_frames: AtomicU64::new(0),
             base_frames: AtomicU64::new(0),
             duration_frames: AtomicU64::new(0),
@@ -50,8 +60,17 @@ impl SharedOutput {
         }
     }
 
-    pub fn volume(&self) -> f32 {
-        f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    pub fn gain(&self) -> f32 {
+        f32::from_bits(self.gain_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn gain_target(&self) -> f32 {
+        f32::from_bits(self.gain_target_bits.load(Ordering::Acquire))
+    }
+
+    pub fn configure_gain_fade(&self, sample_rate: u32, milliseconds: u64) {
+        let frames = u64::from(sample_rate).saturating_mul(milliseconds) / 1000;
+        self.gain_ramp_frames.store(frames, Ordering::Relaxed);
     }
 
     pub fn configure_timing(&self, base_frames: u64, duration_frames: u64, fade_frames: u64) {
@@ -60,13 +79,16 @@ impl SharedOutput {
         self.fade_frames.store(fade_frames, Ordering::Relaxed);
     }
 
-    pub fn set_volume(&self, volume: f32) {
-        let clamped = if volume.is_finite() {
-            volume.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        self.volume_bits.store(clamped.to_bits(), Ordering::Relaxed);
+    pub fn set_gain_target(&self, gain: f32) {
+        self.fade_out_pending.store(false, Ordering::Release);
+        self.gain_target_bits
+            .store(normalize_gain(gain).to_bits(), Ordering::Release);
+    }
+
+    pub fn begin_fade_out(&self) {
+        self.fade_out_pending.store(true, Ordering::Release);
+        self.gain_target_bits
+            .store(0.0_f32.to_bits(), Ordering::Release);
     }
 
     pub fn report_error(&self, message: impl Into<String>) {
@@ -92,6 +114,9 @@ impl SharedOutput {
             buffer.clear();
         }
         self.played_frames.store(0, Ordering::Relaxed);
+        self.gain_bits.store(0, Ordering::Relaxed);
+        self.gain_target_bits.store(0, Ordering::Release);
+        self.fade_out_pending.store(false, Ordering::Release);
         self.decoder_eof.store(false, Ordering::Release);
         self.finished.store(false, Ordering::Release);
         self.paused.store(false, Ordering::Relaxed);
@@ -100,6 +125,17 @@ impl SharedOutput {
         }
     }
 }
+
+fn normalize_gain(gain: f32) -> f32 {
+    if gain.is_finite() {
+        gain.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Short master fade used to avoid clicks when transport starts/stops/pauses.
+pub(crate) const OUTPUT_FADE_MS: u64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OutputInfo {
@@ -215,6 +251,7 @@ fn build_output_stream_on_host(shared: Arc<SharedOutput>) -> Result<(OutputInfo,
             "audio output reported an invalid sample rate or channel count".into(),
         ));
     }
+    shared.configure_gain_fade(info.sample_rate, OUTPUT_FADE_MS);
 
     let stream = match sample_format {
         cpal::SampleFormat::I8 => build_typed::<i8>(&device, &config, shared, info.channels)?,
@@ -281,9 +318,20 @@ where
         return;
     }
     let generation = shared.generation.load(Ordering::Acquire);
-    let volume = shared.volume();
     let frames = data.len() / channels;
     if frames == 0 {
+        return;
+    }
+    let mut gain = shared.gain();
+    let target_gain = shared.gain_target();
+    let stop_when_silent = shared.fade_out_pending.load(Ordering::Acquire);
+    let ramp_frames = shared.gain_ramp_frames.load(Ordering::Relaxed);
+    let gain_step = if ramp_frames > 0 {
+        1.0 / ramp_frames as f32
+    } else {
+        1.0
+    };
+    if stop_when_silent && gain <= 0.0 && target_gain <= 0.0 {
         return;
     }
     let base_frames = shared.base_frames.load(Ordering::Relaxed);
@@ -300,31 +348,49 @@ where
         if buffer.len() < channels {
             break;
         }
-        let mut gain = volume;
+        let next_gain = if ramp_frames == 0 {
+            target_gain
+        } else if gain < target_gain {
+            (gain + gain_step).min(target_gain)
+        } else if gain > target_gain {
+            (gain - gain_step).max(target_gain)
+        } else {
+            gain
+        };
+        if stop_when_silent && next_gain <= 0.0 && target_gain <= 0.0 {
+            gain = 0.0;
+            break;
+        }
+        gain = next_gain;
+        let mut frame_gain = gain;
         if fade_frames > 0 {
             let position = base_frames
                 .saturating_add(already_played)
                 .saturating_add(consumed);
             if position < fade_frames {
                 let t = position as f32 / fade_frames as f32;
-                gain *= t * t * (3.0 - 2.0 * t);
+                frame_gain *= t * t * (3.0 - 2.0 * t);
             }
             if duration_frames > 0 {
                 let fade_start = duration_frames.saturating_sub(fade_frames);
                 if position >= fade_start {
                     let remaining = duration_frames.saturating_sub(position);
                     let t = (remaining as f32 / fade_frames as f32).clamp(0.0, 1.0);
-                    gain *= t * t * (3.0 - 2.0 * t);
+                    frame_gain *= t * t * (3.0 - 2.0 * t);
                 }
             }
         }
         for channel in 0..channels {
-            let value = buffer.pop_front().unwrap_or(0.0) * gain;
+            let value = buffer.pop_front().unwrap_or(0.0) * frame_gain;
             data[offset + channel] = <T as cpal::FromSample<f32>>::from_sample_(value);
         }
         offset += channels;
         consumed += 1;
     }
+    if consumed == 0 && target_gain <= 0.0 {
+        gain = 0.0;
+    }
+    shared.gain_bits.store(gain.to_bits(), Ordering::Relaxed);
     let empty = buffer.is_empty();
     drop(buffer);
 
@@ -430,6 +496,55 @@ mod tests {
         fill_output(&mut data, 1, &shared);
         assert!(data[0] > 0.0 && data[0] < 1.0);
         assert!(data[1] < data[0]);
+    }
+
+    #[test]
+    fn master_gain_ramps_up_to_volume_and_back_down_to_silence() {
+        let shared = SharedOutput::new(0.6);
+        shared.configure_gain_fade(1_000, 4);
+        shared.reset_transport();
+        shared.set_gain_target(0.6);
+        shared.active.store(true, Ordering::Release);
+        shared.buffer.lock().unwrap().extend([1.0_f32; 8]);
+
+        let mut fade_in = [0.0_f32; 8];
+        fill_output(&mut fade_in, 1, &shared);
+        assert!(fade_in[0] > 0.0 && fade_in[0] < 0.6);
+        for pair in fade_in[..4].windows(2) {
+            assert!(pair[1] >= pair[0]);
+        }
+        assert!((fade_in[3] - 0.6).abs() < 1e-6);
+        assert!((fade_in[7] - 0.6).abs() < 1e-6);
+
+        shared.begin_fade_out();
+        shared.buffer.lock().unwrap().extend([1.0_f32; 8]);
+        let mut fade_out = [0.0_f32; 8];
+        fill_output(&mut fade_out, 1, &shared);
+        assert!(fade_out[0] > 0.0 && fade_out[0] < 0.6);
+        for pair in fade_out.windows(2) {
+            assert!(pair[1] <= pair[0]);
+        }
+        assert!(fade_out[7].abs() < 1e-6);
+        assert!(shared.gain().abs() < 1e-6);
+        assert_eq!(shared.buffer.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn zero_volume_still_consumes_frames_and_advances_playback() {
+        let shared = SharedOutput::new(0.0);
+        shared.reset_transport();
+        shared.set_gain_target(0.0);
+        shared.active.store(true, Ordering::Release);
+        shared.decoder_eof.store(true, Ordering::Release);
+        shared.buffer.lock().unwrap().extend([0.8_f32; 4]);
+
+        let mut data = [1.0_f32; 4];
+        fill_output(&mut data, 1, &shared);
+
+        assert_eq!(data, [0.0; 4]);
+        assert!(shared.buffer.lock().unwrap().is_empty());
+        assert_eq!(shared.played_frames.load(Ordering::Relaxed), 4);
+        assert!(shared.finished.load(Ordering::Acquire));
     }
 
     #[test]

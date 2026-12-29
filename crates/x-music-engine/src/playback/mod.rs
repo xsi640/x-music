@@ -9,17 +9,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use decoder::probe_audio_info;
 pub(crate) use decoder::{probe_audio_info as probe_audio_stream_info, probe_symphonia_info};
-use output::{build_output_stream, OutputDevice, OutputInfo, SharedOutput};
+use output::{OUTPUT_FADE_MS, OutputDevice, OutputInfo, SharedOutput, build_output_stream};
 use queue::QueueState;
 
 use crate::error::{EngineError, Result};
+use crate::stream::StreamWait;
 
 const DEFAULT_VOLUME: f32 = 0.8;
 const TICK_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Whether enough of a (possibly growing) file exists to probe playback.
+pub fn can_probe_audio(path: &Path) -> bool {
+    probe_audio_info(path).is_ok()
+}
+const OUTPUT_FADE_TIMEOUT_MS: u64 = OUTPUT_FADE_MS + 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -75,6 +82,10 @@ pub enum PlayerCommand {
         autoplay: bool,
     },
     PlayPath(PathBuf),
+    PlayPathStreaming {
+        path: PathBuf,
+        stream: StreamWait,
+    },
     PlayPathRange {
         path: PathBuf,
         start_ms: u64,
@@ -159,6 +170,13 @@ impl PlaybackEngine {
 
     pub fn play_path(&self, path: impl Into<PathBuf>) {
         self.send(PlayerCommand::PlayPath(path.into()));
+    }
+
+    pub fn play_path_streaming(&self, path: impl Into<PathBuf>, stream: StreamWait) {
+        self.send(PlayerCommand::PlayPathStreaming {
+            path: path.into(),
+            stream,
+        });
     }
 
     pub fn play_path_range(
@@ -288,6 +306,8 @@ struct PlaybackManager {
     crossfade_ms: u32,
     output: Option<OutputDevice>,
     worker: Option<WorkerHandle>,
+    stream: Option<StreamWait>,
+    pending_stream: Option<StreamWait>,
     clip_start_ms: u64,
     current_duration_ms: u64,
     base_ms: u64,
@@ -305,6 +325,8 @@ impl PlaybackManager {
             crossfade_ms: 0,
             output: None,
             worker: None,
+            stream: None,
+            pending_stream: None,
             clip_start_ms: 0,
             current_duration_ms: 0,
             base_ms: 0,
@@ -339,7 +361,14 @@ impl PlaybackManager {
                 start_index,
                 autoplay,
             } => self.set_queue(paths, start_index, autoplay),
-            PlayerCommand::PlayPath(path) => self.play_path(path),
+            PlayerCommand::PlayPath(path) => {
+                self.pending_stream = None;
+                self.play_path(path);
+            }
+            PlayerCommand::PlayPathStreaming { path, stream } => {
+                self.pending_stream = Some(stream);
+                self.play_path(path);
+            }
             PlayerCommand::PlayPathRange {
                 path,
                 start_ms,
@@ -376,6 +405,7 @@ impl PlaybackManager {
 impl PlaybackManager {
     fn set_queue(&mut self, paths: Vec<PathBuf>, start_index: usize, autoplay: bool) {
         let previous = self.state;
+        self.pending_stream = None;
         self.halt_transport();
         self.queue.set_items(paths, start_index);
         self.current_duration_ms = 0;
@@ -412,6 +442,7 @@ impl PlaybackManager {
     }
 
     fn play_path_range(&mut self, path: PathBuf, start_ms: u64, duration_ms: Option<u64>) {
+        self.pending_stream = None;
         self.halt_transport();
         self.queue.set_items(vec![path], 0);
         self.current_duration_ms = 0;
@@ -432,6 +463,8 @@ impl PlaybackManager {
 
     fn clear_queue(&mut self) {
         let previous = self.state;
+        self.pending_stream = None;
+        self.stream = None;
         self.halt_transport();
         self.queue.clear();
         self.clip_start_ms = 0;
@@ -448,6 +481,8 @@ impl PlaybackManager {
         if self.state != PlaybackState::Playing {
             return;
         }
+        self.shared.begin_fade_out();
+        self.wait_for_output_silence();
         self.state = PlaybackState::Paused;
         self.shared.paused.store(true, Ordering::Release);
         self.emit(PlayerEvent::StateChanged(self.state));
@@ -458,6 +493,7 @@ impl PlaybackManager {
         match self.state {
             PlaybackState::Playing => {}
             PlaybackState::Paused => {
+                self.shared.set_gain_target(self.volume);
                 self.shared.paused.store(false, Ordering::Release);
                 self.state = PlaybackState::Playing;
                 self.emit(PlayerEvent::StateChanged(self.state));
@@ -494,6 +530,8 @@ impl PlaybackManager {
 
     fn stop(&mut self) {
         let previous = self.state;
+        self.pending_stream = None;
+        self.stream = None;
         self.halt_transport();
         self.state = PlaybackState::Stopped;
         if previous != PlaybackState::Stopped {
@@ -587,6 +625,11 @@ impl PlaybackManager {
                     self.publish();
                     return;
                 }
+                if state == PlaybackState::Playing {
+                    self.shared.set_gain_target(self.volume);
+                } else {
+                    self.shared.set_gain_target(0.0);
+                }
                 self.shared.paused.store(state == PlaybackState::Paused, Ordering::Release);
                 self.shared.active.store(true, Ordering::Release);
                 self.state = state;
@@ -605,7 +648,11 @@ impl PlaybackManager {
             0.0
         };
         self.volume = clamped;
-        self.shared.set_volume(clamped);
+        if self.state == PlaybackState::Playing {
+            self.shared.set_gain_target(clamped);
+        } else {
+            self.shared.set_gain_target(0.0);
+        }
         self.emit(PlayerEvent::VolumeChanged(clamped));
         self.publish();
     }
@@ -645,7 +692,9 @@ impl PlaybackManager {
             return;
         }
         let previous_state = self.state;
+        let stream = self.pending_stream.take();
         self.halt_transport();
+        self.stream = stream;
         self.queue.jump_to(index);
         let Some(path) = self.queue.current_path().cloned() else {
             return;
@@ -698,6 +747,7 @@ impl PlaybackManager {
             self.publish();
             return;
         }
+        self.shared.set_gain_target(self.volume);
         self.shared.active.store(true, Ordering::Release);
         self.emit(PlayerEvent::TrackChanged {
             path,
@@ -715,10 +765,12 @@ impl PlaybackManager {
             if self.state != PlaybackState::Stopped || self.worker.is_some() {
                 let previous = self.state;
                 self.emit_error(message);
-                self.halt_transport();
                 // A stream error usually means the device disappeared or the
                 // endpoint changed. Do not keep the dead cpal stream cached.
                 self.output = None;
+                self.pending_stream = None;
+                self.stream = None;
+                self.halt_transport();
                 self.state = PlaybackState::Stopped;
                 if previous != PlaybackState::Stopped {
                     self.emit(PlayerEvent::StateChanged(self.state));
@@ -786,6 +838,7 @@ impl PlaybackManager {
             max_frames,
             self.shared.clone(),
             stop.clone(),
+            self.stream.clone(),
         )
         .map_err(|err| EngineError::Audio(format!("failed to start decoder thread: {err}")))?;
         self.worker = Some(WorkerHandle {
@@ -805,11 +858,30 @@ impl PlaybackManager {
     }
 
     fn halt_transport(&mut self) {
+        self.fade_out_transport();
         self.stop_worker();
         self.shared.active.store(false, Ordering::Release);
         self.shared.generation.fetch_add(1, Ordering::AcqRel);
         self.shared.reset_transport();
         self.base_ms = 0;
+    }
+
+    fn fade_out_transport(&mut self) {
+        self.shared.begin_fade_out();
+        if self.output.is_none() || !self.shared.active.load(Ordering::Acquire) {
+            return;
+        }
+        self.wait_for_output_silence();
+    }
+
+    fn wait_for_output_silence(&self) {
+        if self.output.is_none() {
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_millis(OUTPUT_FADE_TIMEOUT_MS);
+        while self.shared.gain() > 0.001 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn position_ms(&self) -> u64 {
@@ -931,6 +1003,32 @@ mod tests {
         assert_eq!(snapshot.state, PlaybackState::Stopped);
         assert_eq!(snapshot.current_path.as_deref(), Some(missing.as_path()));
         engine.shutdown();
+    }
+
+    #[test]
+    fn pause_and_stop_fade_gain_out_before_silencing() {
+        let snapshot = Arc::new(RwLock::new(PlayerSnapshot::initial(DEFAULT_VOLUME)));
+        let (events, _receiver) = mpsc::channel();
+        let mut manager = PlaybackManager::new(events, snapshot);
+
+        manager.shared.set_gain_target(0.6);
+        manager.state = PlaybackState::Playing;
+        manager.pause();
+        assert_eq!(manager.state, PlaybackState::Paused);
+        assert!(manager.shared.paused.load(Ordering::Acquire));
+        assert_eq!(manager.shared.gain_target(), 0.0);
+
+        manager.resume();
+        assert_eq!(manager.state, PlaybackState::Playing);
+        assert!(!manager.shared.paused.load(Ordering::Acquire));
+        assert!((manager.shared.gain_target() - manager.volume).abs() < 1e-6);
+
+        manager.state = PlaybackState::Playing;
+        manager.shared.set_gain_target(0.6);
+        manager.stop();
+        assert_eq!(manager.state, PlaybackState::Stopped);
+        assert_eq!(manager.shared.gain_target(), 0.0);
+        assert_eq!(manager.shared.gain(), 0.0);
     }
 
     fn write_short_wav(path: &Path, seconds: f32, sample_rate: u32, channels: u16) {

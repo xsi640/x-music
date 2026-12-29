@@ -506,6 +506,80 @@ pub fn render(
             app.toggle_playlist_like(like_id.clone(), cx);
         }),
     );
+    if is_user {
+        let delete_armed = app.pending_delete_playlist.as_ref() == Some(&playlist_id);
+        if delete_armed {
+            let confirm_id = playlist_id.clone();
+            actions = actions.child(
+                pages::secondary_button(
+                    "playlist-delete-confirm",
+                    tr(locale, MessageKey::PlaylistDeleteConfirm),
+                    Some(icons::CLOSE),
+                    &theme,
+                )
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.delete.confirm", playlist_id.0.clone()),
+                    Role::Button,
+                    tr(locale, MessageKey::PlaylistDeleteConfirm),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, move |app, _, cx| {
+                    app.delete_playlist(confirm_id.clone(), cx);
+                }),
+            );
+            actions = actions.child(
+                pages::secondary_button(
+                    "playlist-delete-cancel",
+                    tr(locale, MessageKey::CommonCancel),
+                    None,
+                    &theme,
+                )
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.delete.cancel", playlist_id.0.clone()),
+                    Role::Button,
+                    tr(locale, MessageKey::CommonCancel),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| {
+                    app.pending_delete_playlist = None;
+                    cx.notify();
+                }),
+            );
+            info = info.child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
+                    .text_color(theme.danger)
+                    .child(tr(locale, MessageKey::PlaylistDeleteHint)),
+            );
+        } else {
+            let delete_id = playlist_id.clone();
+            actions = actions.child(
+                pages::secondary_button(
+                    "playlist-delete",
+                    tr(locale, MessageKey::PlaylistDelete),
+                    Some(icons::CLOSE),
+                    &theme,
+                )
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::scoped("playlist.delete", playlist_id.0.clone()),
+                    Role::Button,
+                    tr(locale, MessageKey::PlaylistDelete),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, move |app, _, cx| {
+                    app.pending_delete_playlist = Some(delete_id.clone());
+                    cx.notify();
+                }),
+            );
+        }
+    }
     info = info.child(actions);
 
     let cover_wrap = div()

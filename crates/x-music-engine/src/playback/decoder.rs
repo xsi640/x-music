@@ -17,6 +17,7 @@ use super::output::SharedOutput;
 use crate::error::{EngineError, Result};
 use crate::library::MediaFormat;
 use crate::media_probe;
+use crate::stream::StreamWait;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AudioInfo {
@@ -147,6 +148,7 @@ pub(crate) fn spawn_decoder(
     max_buffered_frames: usize,
     shared: Arc<SharedOutput>,
     stop: Arc<AtomicBool>,
+    stream: Option<StreamWait>,
 ) -> std::io::Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("x-music-decoder".into())
@@ -158,6 +160,7 @@ pub(crate) fn spawn_decoder(
                 target_rate,
                 target_channels,
                 max_buffered_frames,
+                stream,
                 &shared,
                 &stop,
             );
@@ -178,40 +181,55 @@ fn decode_into_shared(
     target_rate: u32,
     target_channels: u16,
     max_buffered_frames: usize,
+    stream: Option<StreamWait>,
     shared: &SharedOutput,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<()> {
     match MediaFormat::from_path(path) {
-        Some(MediaFormat::Ape) => decode_ape_into_shared(
-            path,
-            start_ms,
-            play_duration_ms,
-            target_rate,
-            target_channels,
-            max_buffered_frames,
-            shared,
-            stop,
-        ),
-        Some(MediaFormat::WavPack) => decode_wavpack_into_shared(
-            path,
-            start_ms,
-            play_duration_ms,
-            target_rate,
-            target_channels,
-            max_buffered_frames,
-            shared,
-            stop,
-        ),
-        Some(MediaFormat::Musepack) => decode_musepack_into_shared(
-            path,
-            start_ms,
-            play_duration_ms,
-            target_rate,
-            target_channels,
-            max_buffered_frames,
-            shared,
-            stop,
-        ),
+        Some(MediaFormat::Ape)
+        | Some(MediaFormat::WavPack)
+        | Some(MediaFormat::Musepack) => {
+            if let Some(stream) = &stream {
+                if !stream.wait_until_finished(stop.as_ref()) {
+                    if stream.is_failed() {
+                        return Err(EngineError::Decode("audio download failed".into()));
+                    }
+                    return Ok(());
+                }
+            }
+            match MediaFormat::from_path(path) {
+                Some(MediaFormat::Ape) => decode_ape_into_shared(
+                    path,
+                    start_ms,
+                    play_duration_ms,
+                    target_rate,
+                    target_channels,
+                    max_buffered_frames,
+                    shared,
+                    stop.as_ref(),
+                ),
+                Some(MediaFormat::WavPack) => decode_wavpack_into_shared(
+                    path,
+                    start_ms,
+                    play_duration_ms,
+                    target_rate,
+                    target_channels,
+                    max_buffered_frames,
+                    shared,
+                    stop.as_ref(),
+                ),
+                _ => decode_musepack_into_shared(
+                    path,
+                    start_ms,
+                    play_duration_ms,
+                    target_rate,
+                    target_channels,
+                    max_buffered_frames,
+                    shared,
+                    stop.as_ref(),
+                ),
+            }
+        }
         _ => decode_symphonia_into_shared(
             path,
             start_ms,
@@ -219,6 +237,7 @@ fn decode_into_shared(
             target_rate,
             target_channels,
             max_buffered_frames,
+            stream,
             shared,
             stop,
         ),
@@ -232,10 +251,14 @@ fn decode_symphonia_into_shared(
     target_rate: u32,
     target_channels: u16,
     max_buffered_frames: usize,
+    stream: Option<StreamWait>,
     shared: &SharedOutput,
-    stop: &AtomicBool,
+    stop: &Arc<AtomicBool>,
 ) -> Result<()> {
-    let mut format = media_probe::open_symphonia_format(path)?;
+    let mut format = match stream {
+        Some(stream) => media_probe::open_symphonia_format_streaming(path, stream, stop.clone())?,
+        None => media_probe::open_symphonia_format(path)?,
+    };
     let track_info = media_probe::inspect_symphonia_track(format.as_ref())?;
     let track_id = track_info.track_id;
     let track_time_base = track_info.time_base;
@@ -941,6 +964,7 @@ mod tests {
             48_000 * 4,
             shared.clone(),
             stop,
+            None,
         )
         .unwrap();
         for _ in 0..300 {
@@ -955,6 +979,59 @@ mod tests {
         // 0.25s stereo at 48 kHz = 24_000 samples (allow edge interpolation loss).
         assert!(samples.len() > 22_000 && samples.len() <= 24_100, "len={}", samples.len());
         assert!(samples.iter().any(|sample| sample.abs() > 0.01));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn streaming_decoder_waits_for_growing_file_to_complete() {
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "x-music-engine-streaming-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let full_path = dir.join("full.wav");
+        write_wav(&full_path, 0.5, 8_000, 1);
+        let full = fs::read(&full_path).unwrap();
+        let split = 44 + (full.len() - 44) / 2;
+        let path = dir.join("stream.wav");
+        fs::write(&path, &full[..split]).unwrap();
+
+        let stream = StreamWait::new();
+        let shared = Arc::new(SharedOutput::new(1.0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_decoder(
+            path.clone(),
+            0,
+            None,
+            48_000,
+            2,
+            48_000 * 4,
+            shared.clone(),
+            stop,
+            Some(stream.clone()),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!shared.decoder_eof.load(Ordering::Acquire));
+
+        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(&full[split..]).unwrap();
+        file.flush().unwrap();
+        drop(file);
+        stream.complete();
+        for _ in 0..500 {
+            if shared.decoder_eof.load(Ordering::Acquire) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        handle.join().unwrap();
+        assert!(shared.take_error().is_none());
+        let samples = shared.buffer.lock().unwrap().len();
+        assert!(samples > 45_000 && samples <= 48_100, "len={samples}");
         let _ = fs::remove_dir_all(&dir);
     }
 

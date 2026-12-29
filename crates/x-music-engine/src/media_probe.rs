@@ -1,13 +1,19 @@
 use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
 
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::common::Tier;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
+
+use crate::stream::StreamWait;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Duration, Time, TimeBase};
 
@@ -25,7 +31,29 @@ pub(crate) fn open_symphonia_format(path: &Path) -> Result<Box<dyn FormatReader>
     let file = File::open(path).map_err(|err| {
         EngineError::Decode(format!("failed to open '{}': {err}", path.display()))
     })?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    probe_symphonia_stream(path, MediaSourceStream::new(Box::new(file), Default::default()))
+}
+
+pub(crate) fn open_symphonia_format_streaming(
+    path: &Path,
+    wait: StreamWait,
+    stop: Arc<AtomicBool>,
+) -> Result<Box<dyn FormatReader>> {
+    let file = File::open(path).map_err(|err| {
+        EngineError::Decode(format!("failed to open '{}': {err}", path.display()))
+    })?;
+    let source = GrowingSource {
+        file,
+        wait,
+        stop,
+    };
+    probe_symphonia_stream(path, MediaSourceStream::new(Box::new(source), Default::default()))
+}
+
+fn probe_symphonia_stream(
+    path: &Path,
+    stream: MediaSourceStream<'static>,
+) -> Result<Box<dyn FormatReader>> {
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
         hint.with_extension(extension);
@@ -33,6 +61,58 @@ pub(crate) fn open_symphonia_format(path: &Path) -> Result<Box<dyn FormatReader>
     symphonia::default::get_probe()
         .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
         .map_err(|err| EngineError::Decode(format!("failed to probe audio: {err}")))
+}
+
+/// File source that waits for a progressive download to append more bytes
+/// whenever the decoder catches up with the growing file.
+struct GrowingSource {
+    file: File,
+    wait: StreamWait,
+    stop: Arc<AtomicBool>,
+}
+
+impl Read for GrowingSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Ok(0);
+            }
+            let read = self.file.read(buf)?;
+            if read > 0 {
+                return Ok(read);
+            }
+            if self.wait.is_failed() {
+                return Err(io::Error::other("audio download failed"));
+            }
+            if self.wait.is_complete() {
+                return Ok(0);
+            }
+            std::thread::sleep(StdDuration::from_millis(10));
+        }
+    }
+}
+
+impl Seek for GrowingSource {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
+
+impl MediaSource for GrowingSource {
+    fn is_seekable(&self) -> bool {
+        self.wait.is_complete()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        if self.wait.is_complete() {
+            self.file.metadata().ok().map(|metadata| metadata.len())
+        } else {
+            None
+        }
+    }
 }
 
 pub(crate) fn symphonia_codecs() -> &'static CodecRegistry {

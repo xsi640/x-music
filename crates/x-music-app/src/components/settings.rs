@@ -2,13 +2,14 @@ use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, 
 use x_music_core::ThemeId;
 use x_music_engine::ProviderCapabilities;
 use x_music_i18n::{
-    Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number, tr, trf,
+    Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number,
+    format_storage_size, tr, trf,
 };
 
 use crate::{
     a11y::FocusKey,
     app::XMusicApp,
-    components::{AccessibleControl, A11yState, pages},
+    components::{AccessibleControl, A11yState, pages, text_tooltip},
     icons,
     theme::Theme,
 };
@@ -668,7 +669,7 @@ pub fn render(
     let appearance = appearance_card(app, cx, &theme, locale, inner_width);
     let language = language_card(app, cx, &theme, locale, inner_width);
     let playback = playback_card(app, cx, &theme, locale, inner_width);
-    let data = data_card(app, &theme, locale, inner_width);
+    let data = data_card(app, cx, &theme, locale, inner_width);
     let bottom_gap = 14.0;
     let bottom = if inner_width >= 760.0 {
         let card_w = (inner_width - bottom_gap) / 2.0;
@@ -2018,7 +2019,68 @@ fn playback_card(
         .child(crossfade_block)
 }
 
-fn data_card(app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -> Div {
+fn cache_action_button(
+    id: &'static str,
+    label: String,
+    icon_data: Option<&'static [u8]>,
+    danger: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let color = if danger { theme.danger } else { theme.text };
+    let border = if danger {
+        theme.danger.opacity(0.55)
+    } else {
+        theme.border
+    };
+    let bg = if danger {
+        theme.danger.opacity(0.10)
+    } else {
+        theme.panel
+    };
+    let hover_bg = if danger {
+        theme.danger.opacity(0.18)
+    } else {
+        theme.panel_hover
+    };
+    let hover_border = if danger {
+        theme.danger
+    } else {
+        theme.border_strong
+    };
+    let active_bg = theme.panel_active;
+    let mut button = div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .h(px(32.0))
+        .px(px(11.0))
+        .rounded(px(theme.radius_sm))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .text_size(px(12.0))
+        .font(theme.ui_font(600.0))
+        .text_color(color)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .active(move |style| style.bg(active_bg));
+    if let Some(icon_data) = icon_data {
+        button = button.child(icons::icon(icon_data, 14.0, color));
+    }
+    button.child(label)
+}
+
+fn data_card(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    inner_width: f32,
+) -> Div {
     let brand = "X-MUSIC";
     let version = env!("CARGO_PKG_VERSION");
     let empty_label = tr(locale, MessageKey::LibraryEmptyBadge).to_owned();
@@ -2044,6 +2106,256 @@ fn data_card(app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -
     if app.audio_error.is_some() {
         status_pills =
             status_pills.child(pages::pill_badge(audio_unavailable_label, false, None, theme));
+    }
+
+    let cache_dir = app.online_cache_dir();
+    let cache_dir_label = cache_dir.to_string_lossy().into_owned();
+    let using_default = app.state.library.settings.online_cache_dir.is_none();
+    let cache_size_label = format_storage_size(locale, app.region(), app.online_cache_bytes);
+    let cache_clear_armed = app.online_cache_clear_armed;
+    let cache_title = tr(locale, MessageKey::SettingsOnlineCache).to_owned();
+    let cache_description = tr(locale, MessageKey::SettingsOnlineCacheDescription).to_owned();
+    let cache_usage_label = tr(locale, MessageKey::SettingsCacheUsage).to_owned();
+    let cache_path_label = tr(locale, MessageKey::SettingsCachePath).to_owned();
+    let cache_default_label = tr(locale, MessageKey::SettingsCacheDefault).to_owned();
+    let cache_change_label = tr(locale, MessageKey::SettingsCacheChange).to_owned();
+    let cache_reset_label = tr(locale, MessageKey::SettingsCacheReset).to_owned();
+    let cache_clear_label = tr(locale, MessageKey::SettingsCacheClear).to_owned();
+    let cache_confirm_label = tr(locale, MessageKey::SettingsCacheClearConfirm).to_owned();
+    let cache_cancel_label = tr(locale, MessageKey::SettingsCacheClearCancel).to_owned();
+    let cache_clear_hint = tr(locale, MessageKey::SettingsCacheClearHint).to_owned();
+
+    let change_button = cache_action_button(
+        "settings-cache-change",
+        cache_change_label.clone(),
+        Some(icons::FOLDER),
+        false,
+        theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("settings.cache.change"),
+        Role::Button,
+        cache_change_label,
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, window, cx| {
+        app.choose_online_cache_folder(window, cx);
+    });
+    let reset_button = (!using_default).then(|| {
+        cache_action_button(
+            "settings-cache-reset",
+            cache_reset_label.clone(),
+            Some(icons::CLOSE),
+            false,
+            theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.cache.reset"),
+            Role::Button,
+            cache_reset_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _window, cx| {
+            app.set_online_cache_dir(None, cx);
+        })
+    });
+    let armed_controls = cache_clear_armed.then(|| {
+        let confirm = cache_action_button(
+            "settings-cache-clear-confirm",
+            cache_confirm_label.clone(),
+            Some(icons::CHECK),
+            true,
+            theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.cache.clear-confirm"),
+            Role::Button,
+            cache_confirm_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _window, cx| app.clear_online_cache(cx));
+        let cancel = cache_action_button(
+            "settings-cache-clear-cancel",
+            cache_cancel_label.clone(),
+            Some(icons::CLOSE),
+            false,
+            theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.cache.clear-cancel"),
+            Role::Button,
+            cache_cancel_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _window, cx| {
+            app.online_cache_clear_armed = false;
+            cx.notify();
+        });
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(7.0))
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(11.0))
+                    .line_height(px(15.0))
+                    .text_color(theme.danger)
+                    .child(cache_clear_hint),
+            )
+            .child(div().flex().flex_wrap().gap(px(8.0)).child(confirm).child(cancel))
+    });
+    let clear_button = (!cache_clear_armed).then(|| {
+        cache_action_button(
+            "settings-cache-clear",
+            cache_clear_label.clone(),
+            Some(icons::DOWNLOAD),
+            false,
+            theme,
+        )
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.cache.clear"),
+            Role::Button,
+            cache_clear_label,
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, _window, cx| {
+            app.online_cache_clear_armed = true;
+            cx.notify();
+        })
+    });
+
+    let mut cache_path_header = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(sub_label(theme, cache_path_label));
+    if using_default {
+        cache_path_header =
+            cache_path_header.child(pages::pill_badge(cache_default_label, true, None, theme));
+    }
+    let cache_path_row = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(cache_path_header)
+        .child(
+            div()
+                .id("settings-cache-path")
+                .w_full()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.5))
+                .line_height(px(16.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_muted)
+                .child(cache_dir_label.clone())
+                .tooltip(text_tooltip(cache_dir_label, theme)),
+        );
+    let cache_usage_row = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .child(sub_label(theme, cache_usage_label))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .line_height(px(17.0))
+                .font(theme.mono_font(600.0))
+                .text_color(theme.accent)
+                .child(cache_size_label),
+        );
+    let cache_header = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(30.0))
+                .rounded(px(theme.radius_sm))
+                .border_1()
+                .border_color(theme.accent_border)
+                .bg(theme.accent_soft)
+                .child(icons::icon(icons::DOWNLOAD, 14.0, theme.accent)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(17.0))
+                        .font(theme.ui_font(600.0))
+                        .text_color(theme.text)
+                        .child(cache_title),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .line_height(px(15.0))
+                        .text_color(theme.text_muted)
+                        .child(cache_description),
+                ),
+        );
+    let mut cache_actions = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(change_button);
+    if let Some(reset_button) = reset_button {
+        cache_actions = cache_actions.child(reset_button);
+    }
+    if let Some(clear_button) = clear_button {
+        cache_actions = cache_actions.child(clear_button);
+    }
+    let mut cache_block = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(12.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .child(cache_header)
+        .child(cache_path_row)
+        .child(cache_usage_row)
+        .child(cache_actions);
+    if let Some(armed_controls) = armed_controls {
+        cache_block = cache_block.child(armed_controls);
     }
 
     let identity = div()
@@ -2117,6 +2429,7 @@ fn data_card(app: &XMusicApp, theme: &Theme, locale: Locale, inner_width: f32) -
         ))
         .child(identity)
         .child(status_pills)
+        .child(cache_block)
 }
 
 #[cfg(test)]
