@@ -948,6 +948,13 @@ struct CueSheet {
     tracks: Vec<CueTrackSpec>,
 }
 
+/// Whether an audio file is expanded from a sibling `.cue` sheet (a CUE
+/// whole-disc image). Such images are shared by multiple logical tracks and
+/// are not deleted through individual track deletion.
+pub fn audio_file_has_cue_tracks(path: &Path) -> bool {
+    !find_cue_tracks_for_audio(path).is_empty()
+}
+
 /// Inspect an audio file and expand sibling CUE tracks when the file is a
 /// whole-disc image referenced by a `.cue` sheet.
 pub fn inspect_scanned_audio_file(path: &Path, options: &ScanOptions) -> Result<Vec<LibraryTrack>> {
@@ -1754,6 +1761,7 @@ mod tests {
                  INDEX 01 00:00:37\r\n",
         )
         .unwrap();
+        assert!(audio_file_has_cue_tracks(&image));
 
         let report = scan_roots(&[dir.clone()], &ScanOptions::default());
         assert!(report.issues.is_empty(), "issues: {:?}", report.issues);

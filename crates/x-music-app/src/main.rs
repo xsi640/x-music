@@ -62,14 +62,6 @@ fn main() {
             KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
             KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
             KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
-            // Keep single-letter and seek shortcuts from stealing text input.
-            KeyBinding::new("m", NoAction {}, Some("TextInput")),
-            KeyBinding::new("l", NoAction {}, Some("TextInput")),
-            KeyBinding::new("q", NoAction {}, Some("TextInput")),
-            KeyBinding::new("ctrl-left", NoAction {}, Some("TextInput")),
-            KeyBinding::new("ctrl-right", NoAction {}, Some("TextInput")),
-            KeyBinding::new("alt-left", NoAction {}, Some("TextInput")),
-            KeyBinding::new("alt-right", NoAction {}, Some("TextInput")),
             // Global shortcuts. Space playback is handled as a raw key event
             // so focused buttons and sliders keep their native Space behaviour.
             KeyBinding::new("m", ToggleMute, None),
@@ -84,6 +76,16 @@ fn main() {
             KeyBinding::new("ctrl-right", SeekForward, None),
             KeyBinding::new("escape", CloseModal, None),
             KeyBinding::new("ctrl-enter", SubmitModal, None),
+            // Keep single-letter and seek shortcuts from stealing text input.
+            // These must stay after the global bindings: GPUI gives later
+            // bindings higher precedence when context depth is equal.
+            KeyBinding::new("m", NoAction {}, Some("TextInput")),
+            KeyBinding::new("l", NoAction {}, Some("TextInput")),
+            KeyBinding::new("q", NoAction {}, Some("TextInput")),
+            KeyBinding::new("ctrl-left", NoAction {}, Some("TextInput")),
+            KeyBinding::new("ctrl-right", NoAction {}, Some("TextInput")),
+            KeyBinding::new("alt-left", NoAction {}, Some("TextInput")),
+            KeyBinding::new("alt-right", NoAction {}, Some("TextInput")),
         ]);
 
         let fonts = vec![

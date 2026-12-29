@@ -243,6 +243,7 @@ fn should_restore_queue_focus(
 struct ScanOutcome {
     roots: Vec<String>,
     report: ScanReport,
+    notify_completion: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -450,6 +451,7 @@ impl XMusicApp {
                 scan_tx.clone(),
                 scan_progress_tx.clone(),
                 cancel.clone(),
+                false,
             ) {
                 (true, Some(cancel))
             } else {
@@ -549,6 +551,9 @@ impl XMusicApp {
             let query = input.read(cx).content().to_string();
             if this.query != query {
                 this.query = query;
+                if this.state.route != Route::Search {
+                    this.navigate(Route::Search, cx);
+                }
                 this.schedule_online_search();
                 cx.notify();
             }
@@ -1340,6 +1345,56 @@ impl XMusicApp {
         cx.notify();
     }
 
+    /// Remove one visible row from the playback queue without touching any
+    /// source file or playlist. Removing the current row advances to the next
+    /// available queue item.
+    pub fn remove_queue_track(
+        &mut self,
+        track_id: TrackId,
+        visible_index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let queue = self.state.playback.queue.clone();
+        let raw_index = queue
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| {
+                self.state.library.is_track_visible(**id) && self.state.library.track(**id).is_some()
+            })
+            .nth(visible_index)
+            .and_then(|(raw_index, id)| (*id == track_id).then_some(raw_index));
+        let Some(raw_index) = raw_index else {
+            return;
+        };
+        let old_current = self.state.playback.current_id();
+        let was_playing = self.state.playback.is_playing;
+        if !self.state.playback.remove_queue_index(raw_index) {
+            return;
+        }
+        let new_current = self.state.playback.current_id();
+        if new_current != old_current {
+            if was_playing && self.state.playback.is_playing && new_current.is_some() {
+                self.auto_skipped_tracks.clear();
+                self.prepare_current_or_skip(cx);
+            } else {
+                self.apply_playback_to_engine();
+            }
+        } else if new_current.is_none() {
+            self.apply_playback_to_engine();
+        }
+        cx.notify();
+    }
+
+    pub fn clear_playback_queue(&mut self, cx: &mut Context<Self>) {
+        if self.state.playback.queue.is_empty() {
+            return;
+        }
+        self.state.playback.clear_queue();
+        self.auto_skipped_tracks.clear();
+        self.apply_playback_to_engine();
+        cx.notify();
+    }
+
     pub fn toggle_playback(&mut self, cx: &mut Context<Self>) {
         if !self.state.playback.is_playing {
             self.state.toggle_current_playback();
@@ -1959,6 +2014,29 @@ impl XMusicApp {
             .collect()
     }
 
+    pub(crate) fn is_cue_image_track(&self, id: TrackId) -> bool {
+        let Some(source) = self
+            .state
+            .library
+            .local_sources
+            .iter()
+            .find(|source| source.track_id == id)
+        else {
+            return false;
+        };
+        let path = Path::new(&source.path);
+        x_music_engine::audio_file_has_cue_tracks(path)
+            || source.start_ms > 0
+            || self
+                .state
+                .library
+                .local_sources
+                .iter()
+                .filter(|other| paths_equal(Path::new(&other.path), path))
+                .count()
+                > 1
+    }
+
     pub fn request_delete_local_tracks(
         &mut self,
         ids: Vec<TrackId>,
@@ -2136,90 +2214,110 @@ impl XMusicApp {
     }
 
     fn delete_local_tracks(&mut self, track_ids: &[TrackId], cx: &mut Context<Self>) {
-        let mut target_paths: Vec<PathBuf> = Vec::new();
+        let mut cue_selected: Vec<(TrackId, String, u32)> = Vec::new();
+        let mut normal_paths: Vec<PathBuf> = Vec::new();
         for id in track_ids {
-            if let Some(source) = self
+            let Some(source) = self
                 .state
                 .library
                 .local_sources
                 .iter()
                 .find(|source| source.track_id == *id)
-            {
+            else {
+                continue;
+            };
+            if self.is_cue_image_track(*id) {
+                cue_selected.push((*id, source.path.clone(), source.start_ms));
+            } else {
                 let path = PathBuf::from(&source.path);
-                if !target_paths
+                if !normal_paths
                     .iter()
                     .any(|existing| paths_equal(existing, &path))
                 {
-                    target_paths.push(path);
+                    normal_paths.push(path);
                 }
             }
         }
-        if target_paths.is_empty() {
+        if cue_selected.is_empty() && normal_paths.is_empty() {
             return;
         }
-        let affected_ids: Vec<TrackId> = self
-            .state
-            .library
-            .local_sources
-            .iter()
-            .filter(|source| {
-                target_paths
-                    .iter()
-                    .any(|path| paths_equal(Path::new(&source.path), path))
-            })
-            .map(|source| source.track_id)
-            .collect();
         let was_playing = self.state.playback.is_playing;
-        let current_affected = self
-            .state
-            .playback
-            .current_id()
-            .is_some_and(|id| affected_ids.contains(&id));
-        if current_affected {
-            if let Some(engine) = &self.playback_engine {
-                engine.stop();
+        let mut removed_ids: Vec<TrackId> = Vec::new();
+        for (id, path, start_ms) in &cue_selected {
+            self.state.library.ignore_local_track(path, *start_ms);
+            if self.state.remove_local_source(*id) {
+                removed_ids.push(*id);
             }
-            self.wait_for_engine_stop();
         }
+
         let mut removed_paths: Vec<PathBuf> = Vec::new();
         let mut last_error: Option<std::io::Error> = None;
-        for path in &target_paths {
-            match std::fs::remove_file(path) {
-                Ok(()) => removed_paths.push(path.clone()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    removed_paths.push(path.clone());
+        if !normal_paths.is_empty() {
+            let affected_ids: Vec<TrackId> = self
+                .state
+                .library
+                .local_sources
+                .iter()
+                .filter(|source| {
+                    normal_paths
+                        .iter()
+                        .any(|path| paths_equal(Path::new(&source.path), path))
+                })
+                .map(|source| source.track_id)
+                .collect();
+            let current_affected = self
+                .state
+                .playback
+                .current_id()
+                .is_some_and(|id| affected_ids.contains(&id));
+            if current_affected {
+                if let Some(engine) = &self.playback_engine {
+                    engine.stop();
                 }
-                Err(error) => last_error = Some(error),
+                self.wait_for_engine_stop();
+            }
+            for path in &normal_paths {
+                match std::fs::remove_file(path) {
+                    Ok(()) => removed_paths.push(path.clone()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        removed_paths.push(path.clone());
+                    }
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            if let Some(error) = &last_error {
+                self.notify_toast_kind(
+                    trf(
+                        self.locale,
+                        MessageKey::ToastLocalFileDeleteFailed,
+                        &[("message", &error.to_string())],
+                    ),
+                    ToastKind::Error,
+                    cx,
+                );
+            }
+            if !removed_paths.is_empty() {
+                let affected: Vec<TrackId> = self
+                    .state
+                    .library
+                    .local_sources
+                    .iter()
+                    .filter(|source| {
+                        removed_paths
+                            .iter()
+                            .any(|path| paths_equal(Path::new(&source.path), path))
+                    })
+                    .map(|source| source.track_id)
+                    .collect();
+                for id in affected {
+                    if self.state.remove_local_source(id) {
+                        removed_ids.push(id);
+                    }
+                }
             }
         }
-        if let Some(error) = &last_error {
-            self.notify_toast_kind(
-                trf(
-                    self.locale,
-                    MessageKey::ToastLocalFileDeleteFailed,
-                    &[("message", &error.to_string())],
-                ),
-                ToastKind::Error,
-                cx,
-            );
-        }
-        if removed_paths.is_empty() {
-            return;
-        }
-        let removed_ids: Vec<TrackId> = self
-            .state
-            .library
-            .local_sources
-            .iter()
-            .filter(|source| {
-                removed_paths
-                    .iter()
-                    .any(|path| paths_equal(Path::new(&source.path), path))
-            })
-            .map(|source| source.track_id)
-            .collect();
+
         for id in removed_ids {
-            self.state.remove_local_source(id);
             self.missing_tracks.remove(&id);
             self.local_covers.remove(&id);
             self.online_covers.remove(&id);
@@ -2236,8 +2334,20 @@ impl XMusicApp {
         } else {
             self.apply_playback_to_engine();
         }
+        let removed_cue = cue_selected
+            .iter()
+            .filter(|(id, _, _)| !self.state.library.is_local_source_track(*id))
+            .count();
         if last_error.is_none() {
-            if removed_paths.len() > 1 {
+            if removed_paths.is_empty() && removed_cue > 0 {
+                let count = format_number(self.region(), removed_cue as u64);
+                let message = trf(
+                    self.locale,
+                    MessageKey::ToastCueRemovedFromLibrary,
+                    &[("count", &count)],
+                );
+                self.notify_toast_kind(message, ToastKind::Success, cx);
+            } else if removed_paths.len() > 1 {
                 let count = format_number(self.region(), removed_paths.len() as u64);
                 let message = trf(
                     self.locale,
@@ -2245,7 +2355,7 @@ impl XMusicApp {
                     &[("count", &count)],
                 );
                 self.notify_toast_kind(message, ToastKind::Success, cx);
-            } else {
+            } else if !removed_paths.is_empty() {
                 self.notify_key_kind(MessageKey::ToastLocalFileDeleted, ToastKind::Success, cx);
             }
         }
@@ -2318,6 +2428,7 @@ impl XMusicApp {
             self.scan_tx.clone(),
             self.scan_progress_tx.clone(),
             cancel.clone(),
+            true,
         ) {
             self.scanning_local = true;
             self.scan_cancelling = false;
@@ -4033,11 +4144,13 @@ impl XMusicApp {
                     ("issues", &issues.to_string()),
                 ],
             );
-            self.toast = Some(Toast {
-                text,
-                remaining_ms: TOAST_DURATION_MS,
-                kind: ToastKind::Success,
-            });
+            if outcome.notify_completion {
+                self.toast = Some(Toast {
+                    text,
+                    remaining_ms: TOAST_DURATION_MS,
+                    kind: ToastKind::Success,
+                });
+            }
         }
     }
 
@@ -4250,6 +4363,7 @@ fn spawn_local_scan(
     tx: Sender<ScanOutcome>,
     progress_tx: Sender<ScanProgress>,
     cancel: Arc<AtomicBool>,
+    notify_completion: bool,
 ) -> bool {
     std::thread::Builder::new()
         .name("x-music-scan".to_owned())
@@ -4266,7 +4380,11 @@ fn spawn_local_scan(
                     let _ = progress_tx.send(progress);
                 },
             );
-            let _ = tx.send(ScanOutcome { roots, report });
+            let _ = tx.send(ScanOutcome {
+                roots,
+                report,
+                notify_completion,
+            });
         })
         .is_ok()
 }

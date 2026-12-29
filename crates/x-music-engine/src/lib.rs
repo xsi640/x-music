@@ -21,7 +21,7 @@ mod stream;
 pub use error::{EngineError, Result};
 pub use library::{
     CoverArt, Library, LibraryTrack, LyricsSource, MediaFormat, ScanIssue, ScanOptions,
-    ScanProgress, ScanReport, TrackLyrics,
+    ScanProgress, ScanReport, TrackLyrics, audio_file_has_cue_tracks,
 };
 pub use playback::{
     PlaybackEngine, PlayerCommand, PlayerEvent, PlayerSnapshot, PlaybackState, RepeatMode,

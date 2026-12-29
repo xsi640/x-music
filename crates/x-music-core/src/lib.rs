@@ -326,6 +326,42 @@ impl PlaybackSession {
         }
     }
 
+    pub fn remove_queue_index(&mut self, index: usize) -> bool {
+        if index >= self.queue.len() {
+            return false;
+        }
+        let was_current = index == self.queue_index;
+        self.queue.remove(index);
+        if self.queue.is_empty() {
+            self.queue_index = 0;
+            self.position_ms = 0;
+            self.is_playing = false;
+            self.context_playlist = None;
+            self.shuffle_history.clear();
+        } else {
+            if was_current {
+                self.queue_index = self.queue_index.min(self.queue.len() - 1);
+                self.position_ms = 0;
+            } else if index < self.queue_index {
+                self.queue_index -= 1;
+            }
+            self.shuffle_history.clear();
+            if self.shuffle {
+                self.seed_shuffle();
+            }
+        }
+        true
+    }
+
+    pub fn clear_queue(&mut self) {
+        self.queue.clear();
+        self.queue_index = 0;
+        self.position_ms = 0;
+        self.is_playing = false;
+        self.context_playlist = None;
+        self.shuffle_history.clear();
+    }
+
     pub fn play_track(&mut self, id: TrackId, tracks: &[Track]) -> bool {
         if !tracks.iter().any(|track| track.id == id) {
             return false;
@@ -549,6 +585,13 @@ pub struct LocalSource {
     pub cover_path: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IgnoredLocalTrack {
+    pub path: String,
+    pub start_ms: u32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalSyncOutcome {
     pub added: usize,
@@ -565,6 +608,8 @@ pub struct Library {
     pub settings: Settings,
     pub local_roots: Vec<String>,
     pub local_sources: Vec<LocalSource>,
+    /// Local/CUE tracks removed from the library view without deleting files.
+    pub ignored_local_tracks: Vec<IgnoredLocalTrack>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1237,6 +1282,30 @@ impl Library {
         self.local_sources.iter().any(|source| source.track_id == id)
     }
 
+    pub fn ignore_local_track(&mut self, path: &str, start_ms: u32) {
+        let path = path.trim();
+        if path.is_empty() {
+            return;
+        }
+        if !self.is_ignored_local_track(path, start_ms) {
+            self.ignored_local_tracks.push(IgnoredLocalTrack {
+                path: path.to_owned(),
+                start_ms,
+            });
+        }
+    }
+
+    pub fn is_ignored_local_track(&self, path: &str, start_ms: u32) -> bool {
+        let path = path.strip_prefix("\\\\?\\").unwrap_or(path);
+        self.ignored_local_tracks.iter().any(|ignored| {
+            let ignored_path = ignored
+                .path
+                .strip_prefix("\\\\?\\")
+                .unwrap_or(&ignored.path);
+            ignored.start_ms == start_ms && ignored_path.eq_ignore_ascii_case(path)
+        })
+    }
+
     /// Tracks that can actually be played: local files with a synced source and
     /// online tracks (which are `local == false`). Unlinked local rows are
     /// hidden so stale persisted data never appears as playable content.
@@ -1318,6 +1387,9 @@ impl Library {
         for (raw_path, mut track) in incoming {
             let path = raw_path.trim().to_string();
             let start_ms = track.source_start_ms;
+            if self.is_ignored_local_track(&path, start_ms) {
+                continue;
+            }
             let key = (path.clone(), start_ms);
             if path.is_empty() || !seen_sources.insert(key.clone()) {
                 continue;
@@ -2260,5 +2332,67 @@ mod tests {
         assert_eq!(state.playback.context_playlist, None);
         assert_eq!(state.library.tracks, original_tracks);
         assert_eq!(state.library.playlists.len(), 1);
+    }
+
+    #[test]
+    fn ignored_local_track_stays_hidden_after_resync() {
+        let mut library = Library::default();
+        library.ignore_local_track("C:/Music/album.ape", 500);
+        assert!(library.is_ignored_local_track("c:/music/album.ape", 500));
+
+        let mut first = local_track("First", 500);
+        first.source_start_ms = 0;
+        let mut second = local_track("Second", 500);
+        second.source_start_ms = 500;
+        let outcome = library.sync_local_tracks(
+            vec![
+                ("C:/Music/album.ape".to_owned(), first),
+                ("C:/Music/album.ape".to_owned(), second.clone()),
+            ],
+            vec!["C:/Music".to_owned()],
+        );
+        assert_eq!(outcome.added, 1);
+        assert_eq!(library.local_sources.len(), 1);
+        assert_eq!(library.local_sources[0].start_ms, 0);
+        assert!(library.visible_tracks().iter().all(|track| track.source_start_ms == 0));
+    }
+
+    #[test]
+    fn queue_removal_adjusts_current_and_clear_resets_playback() {
+        let mut state = test_state();
+        state.playback.set_queue(
+            vec![TrackId(1), TrackId(2), TrackId(3)],
+            1,
+            Some(playlist_id("mix-night")),
+        );
+        assert!(state.playback.remove_queue_index(0));
+        assert_eq!(state.playback.queue, vec![TrackId(2), TrackId(3)]);
+        assert_eq!(state.playback.queue_index, 0);
+        assert_eq!(state.playback.current_id(), Some(TrackId(2)));
+        assert!(state.playback.is_playing);
+
+        assert!(state.playback.remove_queue_index(0));
+        assert_eq!(state.playback.queue, vec![TrackId(3)]);
+        assert_eq!(state.playback.queue_index, 0);
+        assert_eq!(state.playback.current_id(), Some(TrackId(3)));
+        assert_eq!(state.playback.position_ms, 0);
+
+        state.playback.set_queue(
+            vec![TrackId(1), TrackId(2), TrackId(3)],
+            1,
+            Some(playlist_id("mix-night")),
+        );
+        assert!(state.playback.remove_queue_index(2));
+        assert_eq!(state.playback.queue, vec![TrackId(1), TrackId(2)]);
+        assert_eq!(state.playback.queue_index, 1);
+        assert_eq!(state.playback.current_id(), Some(TrackId(2)));
+        assert!(!state.playback.remove_queue_index(9));
+
+        state.playback.clear_queue();
+        assert!(state.playback.queue.is_empty());
+        assert_eq!(state.playback.queue_index, 0);
+        assert_eq!(state.playback.current_id(), None);
+        assert!(!state.playback.is_playing);
+        assert_eq!(state.playback.context_playlist, None);
     }
 }

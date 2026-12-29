@@ -261,6 +261,18 @@ fn sanitize_library(library: &mut Library) {
         }
     }
 
+    library.ignored_local_tracks.retain_mut(|ignored| {
+        trim_in_place(&mut ignored.path);
+        !ignored.path.is_empty()
+            && ignored.path.len() <= 2048
+            && !ignored.path.chars().any(char::is_control)
+    });
+    let mut seen_ignored = HashSet::new();
+    library.ignored_local_tracks.retain(|ignored| {
+        seen_ignored.insert((ignored.path.to_ascii_lowercase(), ignored.start_ms))
+    });
+    library.ignored_local_tracks.truncate(4096);
+
     // Only tracks backed by a persisted local source can be local tracks.
     // This also migrates away the former bundled demo rows, which were saved
     // as `local: true` without any source entry.

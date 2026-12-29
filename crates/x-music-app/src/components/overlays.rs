@@ -17,7 +17,7 @@ use crate::{
     },
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, icon_button, pages,
-        row_play_requested, scrollbar,
+        row_play_requested, scrollbar, text_tooltip,
     },
     covers, icons,
     operations::{OperationActivity, OperationKind, operation_segments},
@@ -316,7 +316,16 @@ fn queue_drawer(
         };
         let row_focus_key = queue_row_focus_key(track_id, index);
         let row_focus_key_for_click = row_focus_key.clone();
+        let remove_focus_key = FocusKey::scoped("queue.remove", format!("{}-{index}", track_id.0));
+        let remove_label = tr(locale, MessageKey::QueueRemove).to_owned();
+        let remove_aria = trf(
+            locale,
+            MessageKey::A11yRemoveFromQueue,
+            &[("title", title.as_str())],
+        );
         let row_hover = theme.panel_hover;
+        let remove_hover = theme.danger.opacity(0.16);
+        let remove_icon = theme.text_muted;
         let active_bg = theme.active_row_bg();
         let indicator = if active {
             div()
@@ -494,6 +503,32 @@ fn queue_drawer(
                                 .text_color(theme.text_tertiary)
                                 .child(duration),
                         ),
+                )
+                .child(
+                    div()
+                        .id(format!("queue-remove-{}-{index}", track_id.0))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.0))
+                        .rounded(px(theme.radius_sm))
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(remove_hover))
+                        .child(icons::icon(icons::CLOSE, 12.0, remove_icon))
+                        .a11y(
+                            app,
+                            cx,
+                            remove_focus_key,
+                            Role::Button,
+                            remove_aria,
+                            A11yState::None,
+                        )
+                        .aria_description(remove_label.clone())
+                        .tooltip(text_tooltip(remove_label, theme))
+                        .a11y_activate(cx, move |app, _, cx| {
+                            app.remove_queue_track(track_id, track_index, cx);
+                        }),
                 ),
         );
     }
@@ -600,19 +635,42 @@ fn queue_drawer(
                                 ),
                         ),
                 )
-                .child(
-                    icon_button("queue-close", icons::CLOSE, 15.0, 30.0, theme)
-                        .a11y(
-                            app,
-                            cx,
-                            FocusKey::named("queue.close"),
-                            Role::Button,
-                            tr(locale, MessageKey::A11yCloseQueue),
-                            A11yState::None,
-                        )
-                        .accessibility_id("queue-close")
-                        .a11y_activate(cx, |app, window, cx| app.close_queue(window, cx)),
-                ),
+                .child({
+                    let mut header_actions = div().flex().items_center().gap(px(4.0));
+                    if queue_count > 0 {
+                        header_actions = header_actions.child(
+                            pages::quiet_button(
+                                "queue-clear",
+                                tr(locale, MessageKey::QueueClear),
+                                None,
+                                None,
+                                theme,
+                            )
+                            .a11y(
+                                app,
+                                cx,
+                                FocusKey::named("queue.clear"),
+                                Role::Button,
+                                tr(locale, MessageKey::QueueClear),
+                                A11yState::None,
+                            )
+                            .a11y_activate(cx, |app, _, cx| app.clear_playback_queue(cx)),
+                        );
+                    }
+                    header_actions.child(
+                        icon_button("queue-close", icons::CLOSE, 15.0, 30.0, theme)
+                            .a11y(
+                                app,
+                                cx,
+                                FocusKey::named("queue.close"),
+                                Role::Button,
+                                tr(locale, MessageKey::A11yCloseQueue),
+                                A11yState::None,
+                            )
+                            .accessibility_id("queue-close")
+                            .a11y_activate(cx, |app, window, cx| app.close_queue(window, cx)),
+                    )
+                }),
         );
 
     let drawer = div()
@@ -1415,8 +1473,13 @@ fn confirmation_dialog(
     let cancel_label = tr(locale, MessageKey::CommonCancel).to_owned();
     let (title, message, confirm_label) = match &action {
         ConfirmAction::DeleteLocalTracks(ids) => {
+            let mut cue_ids: Vec<TrackId> = Vec::new();
             let mut paths: Vec<String> = Vec::new();
             for id in ids {
+                if app.is_cue_image_track(*id) {
+                    cue_ids.push(*id);
+                    continue;
+                }
                 if let Some(source) = app
                     .state
                     .library
@@ -1430,33 +1493,74 @@ fn confirmation_dialog(
                     paths.push(source.path.clone());
                 }
             }
-            let message = if paths.len() <= 1 {
-                let name = paths
-                    .first()
-                    .and_then(|path| {
-                        std::path::Path::new(path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                    })
-                    .unwrap_or_default();
-                trf(
-                    locale,
-                    MessageKey::ConfirmDeleteLocalSingle,
-                    &[("name", &name)],
+            if cue_ids.is_empty() {
+                let message = if paths.len() <= 1 {
+                    let name = paths
+                        .first()
+                        .and_then(|path| {
+                            std::path::Path::new(path)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                        })
+                        .unwrap_or_default();
+                    trf(
+                        locale,
+                        MessageKey::ConfirmDeleteLocalSingle,
+                        &[("name", &name)],
+                    )
+                } else {
+                    let count = format_number(region, paths.len() as u64);
+                    trf(
+                        locale,
+                        MessageKey::ConfirmDeleteLocalMultiple,
+                        &[("count", &count)],
+                    )
+                };
+                (
+                    tr(locale, MessageKey::ConfirmDeleteLocalTitle).to_owned(),
+                    message,
+                    tr(locale, MessageKey::CommonDelete).to_owned(),
+                )
+            } else if paths.is_empty() {
+                let message = if cue_ids.len() == 1 {
+                    let name = app
+                        .state
+                        .library
+                        .track(cue_ids[0])
+                        .map(|track| track.title.clone())
+                        .unwrap_or_default();
+                    trf(
+                        locale,
+                        MessageKey::ConfirmRemoveCueSingle,
+                        &[("name", &name)],
+                    )
+                } else {
+                    let count = format_number(region, cue_ids.len() as u64);
+                    trf(
+                        locale,
+                        MessageKey::ConfirmRemoveCueMultiple,
+                        &[("count", &count)],
+                    )
+                };
+                (
+                    tr(locale, MessageKey::ConfirmRemoveCueTitle).to_owned(),
+                    message,
+                    tr(locale, MessageKey::CommonRemove).to_owned(),
                 )
             } else {
-                let count = format_number(region, paths.len() as u64);
-                trf(
+                let files = format_number(region, paths.len() as u64);
+                let cue = format_number(region, cue_ids.len() as u64);
+                let message = trf(
                     locale,
-                    MessageKey::ConfirmDeleteLocalMultiple,
-                    &[("count", &count)],
+                    MessageKey::ConfirmDeleteMixedBody,
+                    &[("files", &files), ("cue", &cue)],
+                );
+                (
+                    tr(locale, MessageKey::ConfirmDeleteLocalTitle).to_owned(),
+                    message,
+                    tr(locale, MessageKey::CommonDelete).to_owned(),
                 )
-            };
-            (
-                tr(locale, MessageKey::ConfirmDeleteLocalTitle).to_owned(),
-                message,
-                tr(locale, MessageKey::CommonDelete).to_owned(),
-            )
+            }
         }
         ConfirmAction::DeletePlaylist(id) => {
             let name = app

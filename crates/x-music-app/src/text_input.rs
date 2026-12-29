@@ -57,8 +57,18 @@ pub struct TextInput {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    ime_snapshot: Option<ImeSnapshot>,
     is_selecting: bool,
     style: InputStyle,
+}
+
+#[derive(Clone, PartialEq)]
+struct ImeSnapshot {
+    text: SharedString,
+    line_width: Pixels,
+    selected_range: Range<usize>,
+    marked_range: Option<Range<usize>>,
+    bounds: Bounds<Pixels>,
 }
 
 impl TextInput {
@@ -88,6 +98,7 @@ impl TextInput {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            ime_snapshot: None,
             is_selecting: false,
             style,
         }
@@ -396,6 +407,61 @@ impl TextInput {
     fn next_boundary(&self, offset: usize) -> usize {
         next_boundary_in(&self.content, offset)
     }
+
+    fn shape_content(&self, window: &mut Window, text: SharedString) -> ShapedLine {
+        let runs = build_text_runs(
+            text.len(),
+            self.style.font.clone(),
+            self.style.text,
+            self.marked_range.as_ref(),
+        );
+        window
+            .text_system()
+            .shape_line(text, px(self.style.font_size), &runs, None)
+    }
+}
+
+fn build_text_runs(
+    len: usize,
+    font: gpui::Font,
+    color: Hsla,
+    marked_range: Option<&Range<usize>>,
+) -> Vec<TextRun> {
+    let run = TextRun {
+        len,
+        font,
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let Some(marked_range) = marked_range else {
+        return vec![run];
+    };
+    let start = marked_range.start.min(len);
+    let end = marked_range.end.min(len).max(start);
+    [
+        TextRun {
+            len: start,
+            ..run.clone()
+        },
+        TextRun {
+            len: end - start,
+            underline: Some(UnderlineStyle {
+                color: Some(color),
+                thickness: px(1.0),
+                wavy: false,
+            }),
+            ..run.clone()
+        },
+        TextRun {
+            len: len - end,
+            ..run
+        },
+    ]
+    .into_iter()
+    .filter(|run| run.len > 0)
+    .collect()
 }
 
 fn offset_from_utf16_in(text: &str, offset: usize) -> usize {
@@ -575,23 +641,38 @@ impl EntityInputHandler for TextInput {
         &mut self,
         range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
-            return None;
-        }
         let range = self.range_from_utf16(&range_utf16);
+        let shaped = if !self.content.is_empty()
+            && self
+                .last_layout
+                .as_ref()
+                .is_none_or(|layout| layout.text != self.content)
+        {
+            Some(self.shape_content(window, self.content.clone()))
+        } else {
+            None
+        };
+        let layout = if self.content.is_empty() {
+            None
+        } else {
+            self.last_layout
+                .as_ref()
+                .filter(|layout| layout.text == self.content)
+                .or(shaped.as_ref())
+        };
+        let (start_x, end_x) = match layout {
+            Some(layout) => (
+                layout.x_for_index(range.start),
+                layout.x_for_index(range.end),
+            ),
+            None => (px(0.0), px(0.0)),
+        };
         Some(Bounds::from_corners(
-            point(
-                bounds.left() + last_layout.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + last_layout.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+            point(bounds.left() + start_x, bounds.top()),
+            point(bounds.left() + end_x, bounds.bottom()),
         ))
     }
 
@@ -672,7 +753,6 @@ impl Element for TextElement {
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
         let cursor = input.cursor_offset();
-        let style = window.text_style();
         let input_style = input.style.clone();
 
         let (display_text, text_color) = if content.is_empty() {
@@ -681,42 +761,14 @@ impl Element for TextElement {
             (content, input_style.text)
         };
 
-        let run = TextRun {
-            len: display_text.len(),
-            font: style.font(),
-            color: text_color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let runs = if let Some(marked_range) = input.marked_range.as_ref() {
-            vec![
-                TextRun {
-                    len: marked_range.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked_range.end - marked_range.start,
-                    underline: Some(UnderlineStyle {
-                        color: Some(run.color),
-                        thickness: px(1.0),
-                        wavy: false,
-                    }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: display_text.len() - marked_range.end,
-                    ..run
-                },
-            ]
-            .into_iter()
-            .filter(|run| run.len > 0)
-            .collect()
-        } else {
-            vec![run]
-        };
-
-        let font_size = style.font_size.to_pixels(window.rem_size());
+        let text_style = window.text_style();
+        let runs = build_text_runs(
+            display_text.len(),
+            text_style.font(),
+            text_color,
+            input.marked_range.as_ref(),
+        );
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line = window
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
@@ -795,10 +847,31 @@ impl Element for TextElement {
             window.paint_quad(cursor);
         }
 
+        let ime_snapshot = {
+            let input = self.input.read(cx);
+            ImeSnapshot {
+                text: line.text.clone(),
+                line_width: line.width(),
+                selected_range: input.selected_range.clone(),
+                marked_range: input.marked_range.clone(),
+                bounds,
+            }
+        };
+        let ime_changed = cursor_visible
+            && self
+                .input
+                .read(cx)
+                .ime_snapshot
+                .as_ref()
+                .is_none_or(|snapshot| *snapshot != ime_snapshot);
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
+            input.ime_snapshot = cursor_visible.then_some(ime_snapshot);
         });
+        if ime_changed {
+            window.invalidate_character_coordinates();
+        }
     }
 }
 
