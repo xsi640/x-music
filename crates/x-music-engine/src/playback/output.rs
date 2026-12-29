@@ -1,6 +1,7 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::thread;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -107,11 +108,95 @@ pub(crate) struct OutputInfo {
 }
 
 pub(crate) struct OutputDevice {
-    pub _stream: cpal::Stream,
     pub info: OutputInfo,
+    stream_id: u64,
+}
+
+impl Drop for OutputDevice {
+    fn drop(&mut self) {
+        release_stream(self.stream_id);
+    }
+}
+
+enum AudioHostCommand {
+    Create {
+        shared: Arc<SharedOutput>,
+        reply: mpsc::Sender<Result<(OutputInfo, u64)>>,
+    },
+    Release {
+        stream_id: u64,
+    },
+}
+
+struct AudioHost {
+    commands: mpsc::Sender<AudioHostCommand>,
+}
+
+static AUDIO_HOST: OnceLock<std::result::Result<AudioHost, String>> = OnceLock::new();
+
+fn audio_host() -> Result<&'static AudioHost> {
+    match AUDIO_HOST.get_or_init(AudioHost::start) {
+        Ok(host) => Ok(host),
+        Err(message) => Err(EngineError::Audio(message.clone())),
+    }
+}
+
+impl AudioHost {
+    fn start() -> std::result::Result<Self, String> {
+        let (commands, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .name("x-music-audio-host".into())
+            .spawn(move || run_audio_host(receiver))
+            .map_err(|err| format!("failed to start audio host thread: {err}"))?;
+        Ok(Self { commands })
+    }
+}
+
+fn run_audio_host(receiver: mpsc::Receiver<AudioHostCommand>) {
+    let mut streams: HashMap<u64, cpal::Stream> = HashMap::new();
+    let mut next_stream_id = 1_u64;
+    while let Ok(command) = receiver.recv() {
+        match command {
+            AudioHostCommand::Create { shared, reply } => {
+                let result = build_output_stream_on_host(shared).map(|(info, stream)| {
+                    let stream_id = next_stream_id;
+                    next_stream_id = next_stream_id.wrapping_add(1);
+                    streams.insert(stream_id, stream);
+                    (info, stream_id)
+                });
+                let _ = reply.send(result);
+            }
+            AudioHostCommand::Release { stream_id } => {
+                streams.remove(&stream_id);
+            }
+        }
+    }
+}
+
+fn release_stream(stream_id: u64) {
+    if let Some(Ok(host)) = AUDIO_HOST.get() {
+        let _ = host
+            .commands
+            .send(AudioHostCommand::Release { stream_id });
+    }
 }
 
 pub(crate) fn build_output_stream(shared: Arc<SharedOutput>) -> Result<OutputDevice> {
+    let host = audio_host()?;
+    let (reply, response) = mpsc::channel();
+    host.commands
+        .send(AudioHostCommand::Create { shared, reply })
+        .map_err(|_| EngineError::Audio("audio host is unavailable".into()))?;
+    let (info, stream_id) = response
+        .recv()
+        .map_err(|_| EngineError::Audio("audio host stopped unexpectedly".into()))??;
+    Ok(OutputDevice { info, stream_id })
+}
+
+/// WASAPI COM objects are apartment-bound; create and release every cpal
+/// stream on one dedicated host thread so later engines never reuse an
+/// enumerator from a different thread.
+fn build_output_stream_on_host(shared: Arc<SharedOutput>) -> Result<(OutputInfo, cpal::Stream)> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -151,10 +236,7 @@ pub(crate) fn build_output_stream(shared: Arc<SharedOutput>) -> Result<OutputDev
     stream
         .play()
         .map_err(|err| EngineError::Audio(format!("failed to start audio output stream: {err}")))?;
-    Ok(OutputDevice {
-        _stream: stream,
-        info,
-    })
+    Ok((info, stream))
 }
 
 fn build_typed<T>(
@@ -261,6 +343,28 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_requests_from_multiple_threads_share_one_audio_host() {
+        let handles = (0..3)
+            .map(|_| {
+                thread::spawn(|| {
+                    let shared = Arc::new(SharedOutput::new(0.0));
+                    build_output_stream(shared).map(|device| device.info)
+                })
+            })
+            .collect::<Vec<_>>();
+        for handle in handles {
+            match handle.join().unwrap() {
+                Ok(info) => {
+                    assert!(info.sample_rate > 0);
+                    assert!(info.channels > 0);
+                }
+                Err(EngineError::Audio(message)) => assert!(!message.is_empty()),
+                Err(other) => panic!("unexpected audio output error: {other}"),
+            }
+        }
+    }
 
     #[test]
     fn inactive_output_is_silent() {
