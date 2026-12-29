@@ -1475,6 +1475,7 @@ fn confirmation_dialog(
         ConfirmAction::DeleteLocalTracks(ids) => {
             let mut cue_ids: Vec<TrackId> = Vec::new();
             let mut paths: Vec<String> = Vec::new();
+            let mut names: Vec<String> = Vec::new();
             for id in ids {
                 if app.is_cue_image_track(*id) {
                     cue_ids.push(*id);
@@ -1491,22 +1492,28 @@ fn confirmation_dialog(
                         .any(|path| path.eq_ignore_ascii_case(&source.path))
                 {
                     paths.push(source.path.clone());
+                    let title = app
+                        .state
+                        .library
+                        .track(*id)
+                        .map(|track| track.title.trim().to_owned())
+                        .filter(|title| !title.is_empty())
+                        .unwrap_or_else(|| {
+                            std::path::Path::new(&source.path)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        });
+                    names.push(title);
                 }
             }
             if cue_ids.is_empty() {
                 let message = if paths.len() <= 1 {
-                    let name = paths
-                        .first()
-                        .and_then(|path| {
-                            std::path::Path::new(path)
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                        })
-                        .unwrap_or_default();
+                    let name = names.first().map(String::as_str).unwrap_or_default();
                     trf(
                         locale,
                         MessageKey::ConfirmDeleteLocalSingle,
-                        &[("name", &name)],
+                        &[("name", name)],
                     )
                 } else {
                     let count = format_number(region, paths.len() as u64);

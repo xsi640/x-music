@@ -1,6 +1,5 @@
 use gpui::{Context, Div, KeyDownEvent, Role, Stateful, Window, div, prelude::*, px};
 use x_music_core::ThemeId;
-use x_music_engine::ProviderCapabilities;
 use x_music_i18n::{
     Locale, MessageKey, Region, format_clock_12h, format_clock_24h, format_number,
     format_storage_size, tr, trf,
@@ -8,9 +7,10 @@ use x_music_i18n::{
 
 use crate::{
     a11y::FocusKey,
-    app::XMusicApp,
+    app::{SettingsSection, XMusicApp},
     components::{AccessibleControl, A11yState, pages, text_tooltip},
     icons,
+    storage,
     theme::Theme,
 };
 
@@ -57,6 +57,185 @@ fn time_focus_key(is_24_hour: bool) -> FocusKey {
 
 fn crossfade_focus_key(preset: u16) -> FocusKey {
     FocusKey::scoped("settings.crossfade", preset.to_string())
+}
+
+fn settings_section_slug(section: SettingsSection) -> &'static str {
+    match section {
+        SettingsSection::Appearance => "appearance",
+        SettingsSection::Language => "language",
+        SettingsSection::Playback => "playback",
+        SettingsSection::Online => "online",
+        SettingsSection::Cache => "cache",
+        SettingsSection::About => "about",
+    }
+}
+
+fn settings_section_label(section: SettingsSection) -> MessageKey {
+    match section {
+        SettingsSection::Appearance => MessageKey::SettingsAppearance,
+        SettingsSection::Language => MessageKey::SettingsLanguage,
+        SettingsSection::Playback => MessageKey::SettingsPlayback,
+        SettingsSection::Online => MessageKey::SettingsProviders,
+        SettingsSection::Cache => MessageKey::SettingsCacheSection,
+        SettingsSection::About => MessageKey::SettingsAbout,
+    }
+}
+
+fn settings_section_icon(section: SettingsSection) -> &'static [u8] {
+    match section {
+        SettingsSection::Appearance => icons::PALETTE,
+        SettingsSection::Language => icons::TRANSLATE,
+        SettingsSection::Playback => icons::SLIDERS,
+        SettingsSection::Online => icons::DISC,
+        SettingsSection::Cache => icons::DOWNLOAD,
+        SettingsSection::About => icons::INFO,
+    }
+}
+
+fn settings_section_focus_key(section: SettingsSection) -> FocusKey {
+    FocusKey::scoped("settings.section", settings_section_slug(section))
+}
+
+fn settings_nav(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    active: SettingsSection,
+    width: f32,
+    vertical: bool,
+) -> Stateful<Div> {
+    let sections = SettingsSection::ALL;
+    let mut items = Vec::with_capacity(sections.len());
+    for (index, section) in sections.into_iter().enumerate() {
+        let selected = section == active;
+        let bg = if selected {
+            theme.accent_soft
+        } else {
+            theme.panel
+        };
+        let border = if selected {
+            theme.accent_border
+        } else {
+            theme.border
+        };
+        let text_color = if selected {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
+        let icon_color = if selected {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
+        let hover_bg = if selected {
+            theme.accent_soft
+        } else {
+            theme.panel_hover
+        };
+        let hover_border = if selected {
+            theme.accent_border
+        } else {
+            theme.border_strong
+        };
+        let active_bg = theme.panel_active;
+        let label = tr(locale, settings_section_label(section));
+        let item = div()
+            .id(format!("settings-section-{}", settings_section_slug(section)))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .h(px(38.0))
+            .px(px(10.0))
+            .rounded(px(theme.radius_md))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .cursor_pointer()
+            .when(vertical, |el| el.w_full())
+            .when(!vertical, |el| el.flex_none())
+            .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+            .active(move |style| style.bg(active_bg))
+            .a11y(
+                app,
+                cx,
+                settings_section_focus_key(section),
+                Role::Tab,
+                label,
+                A11yState::Selected(selected),
+            )
+            .a11y_activate(cx, move |app, _window, cx| {
+                app.set_settings_section(section, cx);
+            })
+            .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                if app.ime_is_composing(window, cx) || !navigation_modifiers_clear(event) {
+                    return;
+                }
+                let Some(next) =
+                    radio_option_step(index, &event.keystroke.key, sections.len())
+                else {
+                    return;
+                };
+                let next_section = sections[next];
+                window.prevent_default();
+                cx.stop_propagation();
+                let next_handle =
+                    app.focus_handle(settings_section_focus_key(next_section), cx);
+                window.focus(&next_handle, cx);
+                app.set_settings_section(next_section, cx);
+            }))
+            .child(icons::icon(
+                settings_section_icon(section),
+                15.0,
+                icon_color,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(12.5))
+                    .line_height(px(17.0))
+                    .font(theme.ui_font(if selected { 650.0 } else { 550.0 }))
+                    .text_color(text_color)
+                    .child(label),
+            );
+        items.push(item);
+    }
+
+    if vertical {
+        div()
+            .id("settings-section-tabs")
+            .role(Role::TabList)
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(4.0))
+            .w(px(width))
+            .p(px(10.0))
+            .rounded(px(theme.radius_lg))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel)
+            .children(items)
+    } else {
+        div()
+            .id("settings-section-tabs")
+            .role(Role::TabList)
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(6.0))
+            .p(px(8.0))
+            .rounded(px(theme.radius_lg))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.panel)
+            .children(items)
+    }
 }
 
 fn settings_card(theme: &Theme, width: f32) -> Div {
@@ -666,28 +845,58 @@ pub fn render(
                 ),
         );
 
-    let appearance = appearance_card(app, cx, &theme, locale, inner_width);
-    let language = language_card(app, cx, &theme, locale, inner_width);
-    let playback = playback_card(app, cx, &theme, locale, inner_width);
-    let data = data_card(app, cx, &theme, locale, inner_width);
-    let bottom_gap = 14.0;
-    let bottom = if inner_width >= 760.0 {
-        let card_w = (inner_width - bottom_gap) / 2.0;
+    let current_section = app.settings_section;
+    let vertical_nav = inner_width >= 760.0;
+    let nav_width = 196.0;
+    let nav_gap = 16.0;
+    let panel_width = if vertical_nav {
+        (inner_width - nav_width - nav_gap).max(320.0)
+    } else {
+        inner_width
+    };
+    let nav = settings_nav(
+        app,
+        cx,
+        &theme,
+        locale,
+        current_section,
+        nav_width,
+        vertical_nav,
+    );
+    let panel = match current_section {
+        SettingsSection::Appearance => {
+            appearance_card(app, cx, &theme, locale, panel_width)
+        }
+        SettingsSection::Language => {
+            language_card(app, cx, &theme, locale, panel_width)
+        }
+        SettingsSection::Playback => {
+            playback_card(app, cx, &theme, locale, panel_width)
+        }
+        SettingsSection::Online => {
+            online_services_card(app, cx, &theme, locale, panel_width)
+        }
+        SettingsSection::Cache => cache_card(app, cx, &theme, locale, panel_width),
+        SettingsSection::About => about_card(app, cx, &theme, locale, panel_width),
+    };
+    let body = if vertical_nav {
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .items_start()
-            .gap(px(bottom_gap))
-            .child(playback_card_with_width(playback, card_w))
-            .child(data_card_with_width(data, card_w))
+            .gap(px(nav_gap))
+            .child(nav)
+            .child(panel)
     } else {
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(bottom_gap))
-            .child(playback)
-            .child(data)
+            .gap(px(14.0))
+            .child(nav)
+            .child(panel)
     };
 
     div()
@@ -707,18 +916,8 @@ pub fn render(
                 .flex_col()
                 .gap(px(16.0))
                 .child(header)
-                .child(appearance)
-                .child(language)
-                .child(bottom),
+                .child(body),
         )
-}
-
-fn playback_card_with_width(card: Div, width: f32) -> Div {
-    card.w(px(width))
-}
-
-fn data_card_with_width(card: Div, width: f32) -> Div {
-    card.w(px(width))
 }
 
 fn appearance_card(
@@ -730,7 +929,7 @@ fn appearance_card(
 ) -> Div {
     let active_theme = app.state.library.settings.theme;
     let available = (inner_width - 36.0).max(200.0);
-    let columns = if available >= 780.0 {
+    let columns = if available >= 720.0 {
         4
     } else if available >= 420.0 {
         2
@@ -760,7 +959,7 @@ fn appearance_card(
             theme,
             icons::PALETTE,
             tr(locale, MessageKey::SettingsAppearance).to_owned(),
-            Some(tr(locale, MessageKey::SettingsTheme).to_owned()),
+            Some(tr(locale, MessageKey::SettingsAppearanceDescription).to_owned()),
             None,
         ))
         .child(
@@ -775,6 +974,8 @@ fn appearance_card(
                 .aria_label(tr(locale, MessageKey::SettingsTheme))
                 .children(rows),
         )
+        .child(div().w_full().h(px(1.0)).bg(theme.divider))
+        .child(reduce_motion_control(app, cx, theme, locale))
 }
 
 fn language_card(
@@ -1463,102 +1664,94 @@ fn time_option(
         )
 }
 
-fn provider_capability_labels(capabilities: &ProviderCapabilities, locale: Locale) -> Vec<String> {
-    let mut labels = Vec::new();
-    if capabilities.supports_search() {
-        labels.push(tr(locale, MessageKey::ProviderCapabilitySearch).to_owned());
-    }
-    if capabilities.stream {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityStream).to_owned());
-    }
-    if capabilities.download {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityDownload).to_owned());
-    }
-    if capabilities.lyrics {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityLyrics).to_owned());
-    }
-    if capabilities.recommendations {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityRecommendations).to_owned());
-    }
-    if capabilities.library_sync {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityLibrarySync).to_owned());
-    }
-    if capabilities.collaboration {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityCollaboration).to_owned());
-    }
-    if capabilities.drm {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityDrm).to_owned());
-    }
-    if capabilities.offline_license {
-        labels.push(tr(locale, MessageKey::ProviderCapabilityOfflineLicense).to_owned());
-    }
-    labels
-}
-
-fn provider_card(
+fn online_services_card(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
     theme: &Theme,
     locale: Locale,
     inner_width: f32,
 ) -> Div {
-    let title = tr(locale, MessageKey::SettingsProviders).to_owned();
-    let subtitle = tr(locale, MessageKey::SettingsProvidersDescription).to_owned();
+    let enabled = app.has_enabled_online_provider();
+    let toggle_label = tr(locale, MessageKey::SettingsOnlineSearchToggle).to_owned();
+    let toggle_description =
+        tr(locale, MessageKey::SettingsOnlineSearchToggleDescription).to_owned();
     let privacy = tr(locale, MessageKey::SettingsProvidersPrivacy).to_owned();
-    let empty_title = tr(locale, MessageKey::SettingsProvidersEmpty).to_owned();
-    let empty_body = tr(locale, MessageKey::SettingsProvidersEmptyBody).to_owned();
-    let entries: Vec<_> = app
-        .providers()
-        .providers()
-        .iter()
-        .map(|provider| {
-            let id = provider.id().to_owned();
-            let name = provider.display_name().to_owned();
-            let labels = provider_capability_labels(&provider.capabilities(), locale);
-            let enabled = app.provider_enabled(&id);
-            (id, name, labels.join(" · "), enabled)
-        })
-        .collect();
-
-    let mut body = div()
+    let row_border = if enabled {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let row_bg = if enabled {
+        theme.accent_soft
+    } else {
+        theme.panel
+    };
+    let row_hover = if enabled {
+        theme.accent_soft
+    } else {
+        theme.panel_hover
+    };
+    let row_hover_border = if enabled {
+        theme.accent_border
+    } else {
+        theme.border_strong
+    };
+    let row_active = theme.panel_active;
+    let icon_border = if enabled {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let icon_color = if enabled {
+        theme.accent
+    } else {
+        theme.text_muted
+    };
+    let row = div()
+        .id("settings-online-services-row")
         .w_full()
         .min_w(px(0.0))
         .flex()
-        .flex_col()
-        .gap(px(10.0))
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .p(px(12.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(row_border)
+        .bg(row_bg)
+        .cursor_pointer()
+        .hover(move |style| style.bg(row_hover).border_color(row_hover_border))
+        .active(move |style| style.bg(row_active))
+        .a11y(
+            app,
+            cx,
+            FocusKey::named("settings.online_services"),
+            Role::Switch,
+            toggle_label.clone(),
+            A11yState::Toggled(enabled),
+        )
+        .aria_description(toggle_description.clone())
+        .a11y_activate(cx, |app, _window, cx| app.toggle_online_services(cx))
         .child(
             div()
-                .text_size(px(11.5))
-                .line_height(px(16.0))
-                .text_color(theme.text_tertiary)
-                .child(privacy),
-        );
-
-    if entries.is_empty() {
-        body = body.child(
-            div()
-                .w_full()
-                .min_w(px(0.0))
                 .flex()
-                .items_start()
-                .gap(px(11.0))
-                .p(px(13.0))
-                .rounded(px(theme.radius_md))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.panel_strong)
+                .flex_1()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(10.0))
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(32.0))
+                        .size(px(34.0))
                         .rounded(px(theme.radius_sm))
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(icon_border)
                         .bg(theme.panel)
-                        .child(icons::icon(icons::DOWNLOAD, 15.0, theme.text_muted)),
+                        .child(icons::icon(icons::DISC, 15.0, icon_color)),
                 )
                 .child(
                     div()
@@ -1573,174 +1766,49 @@ fn provider_card(
                                 .line_height(px(17.0))
                                 .font(theme.ui_font(600.0))
                                 .text_color(theme.text)
-                                .child(empty_title),
+                                .child(toggle_label),
                         )
                         .child(
                             div()
                                 .text_size(px(11.0))
-                                .line_height(px(16.0))
+                                .line_height(px(15.0))
                                 .text_color(theme.text_muted)
-                                .child(empty_body),
+                                .child(toggle_description),
                         ),
                 ),
-        );
-    } else {
-        for (provider_id, name, capability_text, enabled) in entries {
-            let focus_key = FocusKey::scoped("settings.provider", provider_id.clone());
-            let row_hover = theme.panel_hover;
-            let row_active = theme.panel_active;
-            let row_border = if enabled {
-                theme.accent_border
-            } else {
-                theme.border
-            };
-            let row_bg = if enabled {
-                theme.accent_soft
-            } else {
-                theme.panel
-            };
-            let row_accent_border = theme.accent_border;
-            let row_accent_bg = theme.accent_soft;
-            let toggle_id = format!("settings-provider-toggle-{provider_id}");
-            let element_id = format!("settings-provider-{provider_id}");
-            let description = if capability_text.is_empty() {
-                name.clone()
-            } else {
-                capability_text
-            };
-            let toggle_provider_id = provider_id.clone();
-            body = body.child(
-                div()
-                    .id(element_id.clone())
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .p(px(12.0))
-                    .rounded(px(theme.radius_md))
-                    .border_1()
-                    .border_color(row_border)
-                    .bg(row_bg)
-                    .cursor_pointer()
-                    .hover(move |style| {
-                        style.bg(if enabled {
-                            row_accent_bg
-                        } else {
-                            row_hover
-                        })
-                    })
-                    .active(move |style| style.bg(row_active))
-                    .a11y(
-                        app,
-                        cx,
-                        focus_key,
-                        Role::Switch,
-                        name.clone(),
-                        A11yState::Toggled(enabled),
-                    )
-                    .accessibility_id(element_id)
-                    .aria_description(description.clone())
-                    .a11y_activate(cx, move |app, _window, cx| {
-                        app.toggle_provider_enabled(&toggle_provider_id, cx);
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .size(px(34.0))
-                            .rounded(px(theme.radius_sm))
-                            .border_1()
-                            .border_color(if enabled {
-                                row_accent_border
-                            } else {
-                                theme.border
-                            })
-                            .bg(theme.panel)
-                            .child(icons::icon(
-                                icons::DISC,
-                                15.0,
-                                if enabled {
-                                    theme.accent
-                                } else {
-                                    theme.text_muted
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .line_height(px(17.0))
-                                    .font(theme.ui_font(600.0))
-                                    .text_color(theme.text)
-                                    .child(name),
-                            )
-                            .when(!description.is_empty(), |column| {
-                                column.child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .line_height(px(15.0))
-                                        .text_color(theme.text_muted)
-                                        .child(description.clone()),
-                                )
-                            }),
-                    )
-                    .child(toggle_switch(theme, toggle_id, enabled)),
-            );
-        }
-    }
+        )
+        .child(toggle_switch(
+            theme,
+            "settings-online-services",
+            enabled,
+        ));
 
     settings_card(theme, inner_width)
         .child(section_header(
             theme,
-            icons::DOWNLOAD,
-            title,
-            Some(subtitle),
+            icons::DISC,
+            tr(locale, MessageKey::SettingsProviders).to_owned(),
+            Some(tr(locale, MessageKey::SettingsProvidersDescription).to_owned()),
             None,
         ))
-        .child(body)
+        .child(row)
+        .child(note_row(theme, privacy))
 }
 
-fn playback_card(
+fn reduce_motion_control(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
     theme: &Theme,
     locale: Locale,
-    inner_width: f32,
-) -> Div {
-    let region = app.region();
+) -> Stateful<Div> {
     let reduce_motion = app.state.library.settings.reduce_motion;
-    let crossfade_ms = app.state.library.settings.crossfade_ms;
-    let crossfade_label = tr(locale, MessageKey::SettingsCrossfade).to_owned();
-    let crossfade_description = tr(locale, MessageKey::SettingsCrossfadeDescription).to_owned();
     let reduce_label = tr(locale, MessageKey::SettingsReduceMotion).to_owned();
     let reduce_description = tr(locale, MessageKey::SettingsReduceMotionDescription).to_owned();
-    let crossfade_value = if crossfade_ms == 0 {
-        tr(locale, MessageKey::SettingsCrossfadeOff).to_owned()
-    } else {
-        let value = format_number(region, crossfade_ms as u64);
-        trf(
-            locale,
-            MessageKey::UnitMilliseconds,
-            &[("value", &value)],
-        )
-    };
-
     let reduce_hover = theme.panel_hover;
     let reduce_active = theme.panel_active;
     let reduce_border = theme.border;
     let reduce_accent_border = theme.accent_border;
-    let reduce_row = div()
+    div()
         .id("settings-reduce-motion-row")
         .w_full()
         .min_w(px(0.0))
@@ -1836,7 +1904,32 @@ fn playback_card(
                         ),
                 ),
         )
-        .child(toggle_switch(theme, "settings-reduce-motion", reduce_motion));
+        .child(toggle_switch(theme, "settings-reduce-motion", reduce_motion))
+}
+
+fn playback_card(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    inner_width: f32,
+) -> Div {
+    // Playback and audio section. Future audio-processing blocks (for example
+    // DSP, EQ, or normalization) should be added here as separate sub-blocks.
+    let region = app.region();
+    let crossfade_ms = app.state.library.settings.crossfade_ms;
+    let crossfade_label = tr(locale, MessageKey::SettingsCrossfade).to_owned();
+    let crossfade_description = tr(locale, MessageKey::SettingsCrossfadeDescription).to_owned();
+    let crossfade_value = if crossfade_ms == 0 {
+        tr(locale, MessageKey::SettingsCrossfadeOff).to_owned()
+    } else {
+        let value = format_number(region, crossfade_ms as u64);
+        trf(
+            locale,
+            MessageKey::UnitMilliseconds,
+            &[("value", &value)],
+        )
+    };
 
     let mut crossfade_chips = Vec::new();
     for preset in CROSSFADE_PRESETS {
@@ -2012,10 +2105,9 @@ fn playback_card(
             theme,
             icons::SLIDERS,
             tr(locale, MessageKey::SettingsPlayback).to_owned(),
-            None,
+            Some(tr(locale, MessageKey::SettingsPlaybackDescription).to_owned()),
             None,
         ))
-        .child(reduce_row)
         .child(crossfade_block)
 }
 
@@ -2074,40 +2166,13 @@ fn cache_action_button(
     button.child(label)
 }
 
-fn data_card(
+fn cache_card(
     app: &mut XMusicApp,
     cx: &mut Context<XMusicApp>,
     theme: &Theme,
     locale: Locale,
     inner_width: f32,
 ) -> Div {
-    let brand = "X-MUSIC";
-    let version = env!("CARGO_PKG_VERSION");
-    let empty_label = tr(locale, MessageKey::LibraryEmptyBadge).to_owned();
-    let synced_label = tr(locale, MessageKey::LocalSyncedBadge).to_owned();
-    let audio_unavailable_label = tr(locale, MessageKey::AudioOutputUnavailable).to_owned();
-    let has_local_sources = !app.state.library.local_sources.is_empty();
-    let mut status_pills = div()
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .flex_wrap()
-        .gap(px(7.0))
-        .child(pages::pill_badge(
-            if has_local_sources {
-                synced_label
-            } else {
-                empty_label
-            },
-            has_local_sources,
-            None,
-            theme,
-        ));
-    if app.audio_error.is_some() {
-        status_pills =
-            status_pills.child(pages::pill_badge(audio_unavailable_label, false, None, theme));
-    }
-
     let cache_dir = app.online_cache_dir();
     let cache_dir_label = cache_dir.to_string_lossy().into_owned();
     let using_default = app.state.library.settings.online_cache_dir.is_none();
@@ -2294,6 +2359,55 @@ fn data_card(
         .child(cache_usage_row)
         .child(cache_actions);
 
+    settings_card(theme, inner_width)
+        .child(section_header(
+            theme,
+            icons::DOWNLOAD,
+            tr(locale, MessageKey::SettingsCacheSection).to_owned(),
+            Some(tr(locale, MessageKey::SettingsCacheSectionDescription).to_owned()),
+            None,
+        ))
+        .child(cache_block)
+}
+
+fn about_card(
+    app: &mut XMusicApp,
+    _cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    inner_width: f32,
+) -> Div {
+    let brand = "X-MUSIC";
+    let version = env!("CARGO_PKG_VERSION");
+    let empty_label = tr(locale, MessageKey::LibraryEmptyBadge).to_owned();
+    let synced_label = tr(locale, MessageKey::LocalSyncedBadge).to_owned();
+    let audio_unavailable_label = tr(locale, MessageKey::AudioOutputUnavailable).to_owned();
+    let data_path_label = tr(locale, MessageKey::SettingsAboutDataPath).to_owned();
+    let data_path = storage::default_state_path()
+        .to_string_lossy()
+        .into_owned();
+    let has_local_sources = !app.state.library.local_sources.is_empty();
+    let mut status_pills = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(7.0))
+        .child(pages::pill_badge(
+            if has_local_sources {
+                synced_label
+            } else {
+                empty_label
+            },
+            has_local_sources,
+            None,
+            theme,
+        ));
+    if app.audio_error.is_some() {
+        status_pills =
+            status_pills.child(pages::pill_badge(audio_unavailable_label, false, None, theme));
+    }
+
     let identity = div()
         .w_full()
         .min_w(px(0.0))
@@ -2355,17 +2469,38 @@ fn data_card(
                 ),
         );
 
+    let data_path_row = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(sub_label(theme, data_path_label))
+        .child(
+            div()
+                .id("settings-about-data-path")
+                .w_full()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.5))
+                .line_height(px(16.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_muted)
+                .child(data_path.clone())
+                .tooltip(text_tooltip(data_path, theme)),
+        );
+
     settings_card(theme, inner_width)
         .child(section_header(
             theme,
-            icons::FOLDER,
-            tr(locale, MessageKey::SettingsData).to_owned(),
-            Some(tr(locale, MessageKey::SettingsDataDescription).to_owned()),
+            icons::INFO,
+            tr(locale, MessageKey::SettingsAbout).to_owned(),
+            Some(tr(locale, MessageKey::SettingsAboutDescription).to_owned()),
             None,
         ))
         .child(identity)
         .child(status_pills)
-        .child(cache_block)
+        .child(data_path_row)
 }
 
 #[cfg(test)]
@@ -2398,16 +2533,25 @@ mod tests {
             .iter()
             .map(|region| region_focus_key(*region))
             .collect();
+        let section_keys: Vec<_> = SettingsSection::ALL
+            .iter()
+            .map(|section| settings_section_focus_key(*section))
+            .collect();
         let unique: HashSet<_> = theme_keys
             .iter()
             .chain(locale_keys.iter())
             .chain(region_keys.iter())
+            .chain(section_keys.iter())
             .cloned()
             .collect();
-        let expected = theme_keys.len() + locale_keys.len() + region_keys.len();
+        let expected = theme_keys.len()
+            + locale_keys.len()
+            + region_keys.len()
+            + section_keys.len();
         assert_eq!(theme_keys.len(), 4);
         assert_eq!(locale_keys.len(), 2);
         assert_eq!(region_keys.len(), 3);
+        assert_eq!(section_keys.len(), 6);
         assert_eq!(unique.len(), expected);
         assert_eq!(
             theme_focus_key(ThemeId::AuroraGlass),

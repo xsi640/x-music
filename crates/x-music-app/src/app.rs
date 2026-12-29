@@ -91,6 +91,28 @@ impl SearchSource {
     pub const ALL: [Self; 2] = [Self::Online, Self::Local];
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsSection {
+    #[default]
+    Appearance,
+    Language,
+    Playback,
+    Online,
+    Cache,
+    About,
+}
+
+impl SettingsSection {
+    pub const ALL: [Self; 6] = [
+        Self::Appearance,
+        Self::Language,
+        Self::Playback,
+        Self::Online,
+        Self::Cache,
+        Self::About,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryFilter {
     All,
@@ -344,6 +366,7 @@ pub struct XMusicApp {
     pub selected_create_tracks: Vec<TrackId>,
     pub search_filter: SearchFilter,
     pub search_source: SearchSource,
+    pub settings_section: SettingsSection,
     pub library_filter: LibraryFilter,
     pub content_scroll: ScrollHandle,
     pub lyrics_scroll: ScrollHandle,
@@ -720,6 +743,7 @@ impl XMusicApp {
             selected_create_tracks: Vec::new(),
             search_filter: SearchFilter::All,
             search_source: SearchSource::Local,
+            settings_section: SettingsSection::Appearance,
             library_filter: LibraryFilter::All,
             content_scroll: ScrollHandle::new(),
             lyrics_scroll: ScrollHandle::new(),
@@ -3070,6 +3094,39 @@ impl XMusicApp {
         self.notify_toast_kind(message, kind, cx);
     }
 
+    pub fn toggle_online_services(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.has_enabled_online_provider();
+        let provider_ids: Vec<String> = self
+            .providers
+            .providers()
+            .iter()
+            .filter(|provider| provider.capabilities().search_tracks)
+            .map(|provider| provider.id().to_owned())
+            .collect();
+        if provider_ids.is_empty() {
+            return;
+        }
+        for provider_id in provider_ids {
+            self.state
+                .library
+                .settings
+                .provider_preferences
+                .insert(provider_id, enabled);
+        }
+        self.schedule_online_search();
+        let key = if enabled {
+            MessageKey::ToastOnlineServicesEnabled
+        } else {
+            MessageKey::ToastOnlineServicesDisabled
+        };
+        let kind = if enabled {
+            ToastKind::Success
+        } else {
+            ToastKind::Info
+        };
+        self.notify_key_kind(key, kind, cx);
+    }
+
     fn reset_online_search(&mut self) {
         if let Some(cancel) = self.online_search_cancel.take() {
             cancel.cancel();
@@ -3784,6 +3841,15 @@ impl XMusicApp {
     pub fn set_search_source(&mut self, source: SearchSource, cx: &mut Context<Self>) {
         if self.search_source != source {
             self.search_source = source;
+            cx.notify();
+        }
+    }
+
+    pub fn set_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        if self.settings_section != section {
+            self.settings_section = section;
+            self.content_scroll
+                .set_offset(point(px(0.0), px(0.0)));
             cx.notify();
         }
     }
