@@ -2112,7 +2112,6 @@ fn data_card(
     let cache_dir_label = cache_dir.to_string_lossy().into_owned();
     let using_default = app.state.library.settings.online_cache_dir.is_none();
     let cache_size_label = format_storage_size(locale, app.region(), app.online_cache_bytes);
-    let cache_clear_armed = app.online_cache_clear_armed;
     let cache_title = tr(locale, MessageKey::SettingsOnlineCache).to_owned();
     let cache_description = tr(locale, MessageKey::SettingsOnlineCacheDescription).to_owned();
     let cache_usage_label = tr(locale, MessageKey::SettingsCacheUsage).to_owned();
@@ -2121,9 +2120,6 @@ fn data_card(
     let cache_change_label = tr(locale, MessageKey::SettingsCacheChange).to_owned();
     let cache_reset_label = tr(locale, MessageKey::SettingsCacheReset).to_owned();
     let cache_clear_label = tr(locale, MessageKey::SettingsCacheClear).to_owned();
-    let cache_confirm_label = tr(locale, MessageKey::SettingsCacheClearConfirm).to_owned();
-    let cache_cancel_label = tr(locale, MessageKey::SettingsCacheClearCancel).to_owned();
-    let cache_clear_hint = tr(locale, MessageKey::SettingsCacheClearHint).to_owned();
 
     let change_button = cache_action_button(
         "settings-cache-change",
@@ -2163,78 +2159,23 @@ fn data_card(
             app.set_online_cache_dir(None, cx);
         })
     });
-    let armed_controls = cache_clear_armed.then(|| {
-        let confirm = cache_action_button(
-            "settings-cache-clear-confirm",
-            cache_confirm_label.clone(),
-            Some(icons::CHECK),
-            true,
-            theme,
-        )
-        .a11y(
-            app,
-            cx,
-            FocusKey::named("settings.cache.clear-confirm"),
-            Role::Button,
-            cache_confirm_label,
-            A11yState::None,
-        )
-        .a11y_activate(cx, |app, _window, cx| app.clear_online_cache(cx));
-        let cancel = cache_action_button(
-            "settings-cache-clear-cancel",
-            cache_cancel_label.clone(),
-            Some(icons::CLOSE),
-            false,
-            theme,
-        )
-        .a11y(
-            app,
-            cx,
-            FocusKey::named("settings.cache.clear-cancel"),
-            Role::Button,
-            cache_cancel_label,
-            A11yState::None,
-        )
-        .a11y_activate(cx, |app, _window, cx| {
-            app.online_cache_clear_armed = false;
-            cx.notify();
-        });
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(7.0))
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(11.0))
-                    .line_height(px(15.0))
-                    .text_color(theme.danger)
-                    .child(cache_clear_hint),
-            )
-            .child(div().flex().flex_wrap().gap(px(8.0)).child(confirm).child(cancel))
-    });
-    let clear_button = (!cache_clear_armed).then(|| {
-        cache_action_button(
-            "settings-cache-clear",
-            cache_clear_label.clone(),
-            Some(icons::DOWNLOAD),
-            false,
-            theme,
-        )
-        .a11y(
-            app,
-            cx,
-            FocusKey::named("settings.cache.clear"),
-            Role::Button,
-            cache_clear_label,
-            A11yState::None,
-        )
-        .a11y_activate(cx, |app, _window, cx| {
-            app.online_cache_clear_armed = true;
-            cx.notify();
-        })
+    let clear_button = cache_action_button(
+        "settings-cache-clear",
+        cache_clear_label.clone(),
+        Some(icons::DOWNLOAD),
+        false,
+        theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("settings.cache.clear"),
+        Role::Button,
+        cache_clear_label,
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, window, cx| {
+        app.request_clear_online_cache(window, cx);
     });
 
     let mut cache_path_header = div()
@@ -2336,10 +2277,8 @@ fn data_card(
     if let Some(reset_button) = reset_button {
         cache_actions = cache_actions.child(reset_button);
     }
-    if let Some(clear_button) = clear_button {
-        cache_actions = cache_actions.child(clear_button);
-    }
-    let mut cache_block = div()
+    cache_actions = cache_actions.child(clear_button);
+    let cache_block = div()
         .w_full()
         .min_w(px(0.0))
         .flex()
@@ -2354,9 +2293,6 @@ fn data_card(
         .child(cache_path_row)
         .child(cache_usage_row)
         .child(cache_actions);
-    if let Some(armed_controls) = armed_controls {
-        cache_block = cache_block.child(armed_controls);
-    }
 
     let identity = div()
         .w_full()

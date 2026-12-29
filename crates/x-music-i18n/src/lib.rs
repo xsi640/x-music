@@ -417,6 +417,7 @@ message_keys! {
     CommonEdit => "common.edit",
     CommonSave => "common.save",
     CommonCancel => "common.cancel",
+    CommonDelete => "common.delete",
     CommonSelected => "common.selected",
     A11yPlayTrack => "a11y.play_track",
     A11yPauseTrack => "a11y.pause_track",
@@ -463,6 +464,7 @@ message_keys! {
     SelectionAddToPlaylist => "selection.add_to_playlist",
     SelectionRemoveFromPlaylist => "selection.remove_from_playlist",
     SelectionClear => "selection.clear",
+    SelectionDelete => "selection.delete",
     ContextPlay => "context.play",
     ContextLike => "context.like",
     ContextUnlike => "context.unlike",
@@ -481,7 +483,15 @@ message_keys! {
     ToastPlaylistDeleted => "toast.playlist_deleted",
     ToastNoPlayableTrack => "toast.no_playable_track",
     ToastLocalFileDeleted => "toast.local_file_deleted",
+    ToastLocalFilesDeleted => "toast.local_files_deleted",
     ToastLocalFileDeleteFailed => "toast.local_file_delete_failed",
+    ConfirmDeleteLocalTitle => "confirm.delete_local_title",
+    ConfirmDeleteLocalSingle => "confirm.delete_local_single",
+    ConfirmDeleteLocalMultiple => "confirm.delete_local_multiple",
+    ConfirmDeletePlaylistTitle => "confirm.delete_playlist_title",
+    ConfirmDeletePlaylistBody => "confirm.delete_playlist_body",
+    ConfirmClearCacheTitle => "confirm.clear_cache_title",
+    ConfirmClearCacheBody => "confirm.clear_cache_body",
 }
 
 impl MessageKey {
@@ -825,6 +835,7 @@ impl MessageKey {
             Self::CommonEdit => ("编辑", "Edit"),
             Self::CommonSave => ("保存", "Save"),
             Self::CommonCancel => ("取消", "Cancel"),
+            Self::CommonDelete => ("删除", "Delete"),
             Self::CommonSelected => ("已选择", "Selected"),
             Self::A11yPlayTrack => ("播放 {title}", "Play {title}"),
             Self::A11yPauseTrack => ("暂停 {title}", "Pause {title}"),
@@ -877,6 +888,7 @@ impl MessageKey {
             Self::SelectionAddToPlaylist => ("添加到歌单", "Add to playlist"),
             Self::SelectionRemoveFromPlaylist => ("从歌单移除", "Remove from playlist"),
             Self::SelectionClear => ("取消选择", "Clear selection"),
+            Self::SelectionDelete => ("删除文件", "Delete files"),
             Self::ContextPlay => ("播放", "Play"),
             Self::ContextLike => ("喜欢", "Like"),
             Self::ContextUnlike => ("取消喜欢", "Unlike"),
@@ -910,9 +922,32 @@ impl MessageKey {
                 "No playable tracks left; playback stopped",
             ),
             Self::ToastLocalFileDeleted => ("已删除本地文件", "Local file deleted"),
+            Self::ToastLocalFilesDeleted => (
+                "已删除 {count} 个本地文件",
+                "Deleted {count} local files",
+            ),
             Self::ToastLocalFileDeleteFailed => (
                 "删除本地文件失败：{message}",
                 "Couldn't delete local file: {message}",
+            ),
+            Self::ConfirmDeleteLocalTitle => ("删除本地文件？", "Delete local files?"),
+            Self::ConfirmDeleteLocalSingle => (
+                "将从磁盘删除「{name}」并从曲库移除，此操作无法撤销。",
+                "This will delete “{name}” from disk and remove it from your library. This can't be undone.",
+            ),
+            Self::ConfirmDeleteLocalMultiple => (
+                "将删除 {count} 个本地文件并移除对应曲库条目，此操作无法撤销。",
+                "This will delete {count} local files and their library entries. This can't be undone.",
+            ),
+            Self::ConfirmDeletePlaylistTitle => ("删除歌单？", "Delete playlist?"),
+            Self::ConfirmDeletePlaylistBody => (
+                "将删除歌单「{name}」，不会删除歌曲或本地文件。",
+                "This will delete the playlist “{name}”. Tracks and local files are kept.",
+            ),
+            Self::ConfirmClearCacheTitle => ("清除缓存？", "Clear cache?"),
+            Self::ConfirmClearCacheBody => (
+                "将清除 {size} 的在线歌曲缓存并移除对应条目，此操作无法撤销。",
+                "This will clear {size} of cached online audio and remove its library entries. This can't be undone.",
             ),
         };
         match locale {

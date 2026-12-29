@@ -15,8 +15,8 @@ use gpui::{
     Subscription, Task, WeakFocusHandle, Window, actions, div, point, prelude::*, px,
 };
 use x_music_core::{
-    AppState, AudioFormat, CoverId, LocalSource, LyricLine, Playlist, PlaylistId, RepeatMode, Route,
-    SearchFilter, SearchResults, ThemeId, Track, TrackId,
+    AppState, AudioFormat, CoverId, LocalSource, LyricLine, Playlist, PlaylistId, PlaylistKind,
+    RepeatMode, Route, SearchFilter, SearchResults, ThemeId, Track, TrackId,
 };
 use x_music_engine::{
     CancellationToken, CommunityProvider, CoverArt, LibraryTrack as EngineLibraryTrack,
@@ -131,6 +131,13 @@ pub struct TrackContextMenu {
     pub position: gpui::Point<gpui::Pixels>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfirmAction {
+    DeleteLocalTracks(Vec<TrackId>),
+    DeletePlaylist(PlaylistId),
+    ClearOnlineCache,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ModalFocusKey {
     CreateContainer,
@@ -147,6 +154,9 @@ pub enum ModalFocusKey {
     AddName,
     AddSubmit,
     AddPlaylist(PlaylistId),
+    ConfirmContainer,
+    ConfirmCancel,
+    ConfirmAccept,
 }
 
 fn next_modal_focus_index(current: Option<usize>, len: usize, backwards: bool) -> Option<usize> {
@@ -358,8 +368,7 @@ pub struct XMusicApp {
     online_streams: HashMap<TrackId, StreamWait>,
     online_pending_audio: HashSet<TrackId>,
     auto_skipped_tracks: HashSet<TrackId>,
-    pub pending_delete_track: Option<TrackId>,
-    pub pending_delete_playlist: Option<PlaylistId>,
+    pub confirm_action: Option<ConfirmAction>,
     online_lyrics_loaded: HashSet<TrackId>,
     online_cover_loaded: HashSet<TrackId>,
     online_track_lookup: HashMap<(String, String), TrackId>,
@@ -376,7 +385,6 @@ pub struct XMusicApp {
     pub missing_tracks: HashSet<TrackId>,
     pub audio_error: Option<String>,
     pub online_cache_bytes: u64,
-    pub(crate) online_cache_clear_armed: bool,
     local_covers: HashMap<TrackId, PathBuf>,
     pub _task: Task<()>,
     pub _subscriptions: Vec<Subscription>,
@@ -730,8 +738,7 @@ impl XMusicApp {
             online_streams: HashMap::new(),
             online_pending_audio: HashSet::new(),
             auto_skipped_tracks: HashSet::new(),
-            pending_delete_track: None,
-            pending_delete_playlist: None,
+            confirm_action: None,
             online_lyrics_loaded: HashSet::new(),
             online_cover_loaded: HashSet::new(),
             online_track_lookup,
@@ -748,7 +755,6 @@ impl XMusicApp {
             missing_tracks,
             audio_error,
             online_cache_bytes,
-            online_cache_clear_armed: false,
             local_covers: HashMap::new(),
             _task: task,
             _subscriptions: vec![
@@ -1899,9 +1905,100 @@ impl XMusicApp {
     fn sync_online_cache_view(&mut self) {
         if self.state.route == Route::Settings {
             self.refresh_online_cache_usage();
-        } else {
-            self.online_cache_clear_armed = false;
         }
+    }
+
+    pub fn request_confirm(
+        &mut self,
+        action: ConfirmAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.confirm_action.is_some() {
+            return;
+        }
+        self.context_menu = None;
+        self.remember_modal_return_focus(window, cx);
+        self.confirm_action = Some(action);
+        let cancel = self.modal_focus_handle(ModalFocusKey::ConfirmCancel, cx);
+        window.focus(&cancel, cx);
+        cx.notify();
+    }
+
+    pub fn cancel_pending_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm_action.take().is_some() {
+            self.restore_modal_focus(window, cx);
+        }
+    }
+
+    pub fn confirm_pending_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(action) = self.confirm_action.take() else {
+            return;
+        };
+        match action {
+            ConfirmAction::DeleteLocalTracks(ids) => self.delete_local_tracks(&ids, cx),
+            ConfirmAction::DeletePlaylist(id) => self.delete_playlist_now(&id, cx),
+            ConfirmAction::ClearOnlineCache => self.clear_online_cache_now(cx),
+        }
+        self.restore_modal_focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn selected_local_track_ids(&self) -> Vec<TrackId> {
+        self.selected_track_ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.state
+                    .library
+                    .local_sources
+                    .iter()
+                    .any(|source| source.track_id == *id)
+            })
+            .collect()
+    }
+
+    pub fn request_delete_local_tracks(
+        &mut self,
+        ids: Vec<TrackId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut seen = HashSet::new();
+        let ids: Vec<TrackId> = ids
+            .into_iter()
+            .filter(|id| {
+                self.state
+                    .library
+                    .local_sources
+                    .iter()
+                    .any(|source| source.track_id == *id)
+            })
+            .filter(|id| seen.insert(*id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.request_confirm(ConfirmAction::DeleteLocalTracks(ids), window, cx);
+    }
+
+    pub fn request_delete_playlist(
+        &mut self,
+        id: PlaylistId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(playlist) = self.state.playlist(&id) else {
+            return;
+        };
+        if !matches!(playlist.kind, PlaylistKind::User) {
+            return;
+        }
+        self.request_confirm(ConfirmAction::DeletePlaylist(id), window, cx);
+    }
+
+    pub fn request_clear_online_cache(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_confirm(ConfirmAction::ClearOnlineCache, window, cx);
     }
 
     pub fn choose_online_cache_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1955,7 +2052,6 @@ impl XMusicApp {
             return;
         }
         self.state.library.settings.online_cache_dir = normalized;
-        self.online_cache_clear_armed = false;
         self.refresh_online_cache_usage();
         self.notify_key_kind(
             MessageKey::ToastOnlineCacheDirChanged,
@@ -1964,8 +2060,7 @@ impl XMusicApp {
         );
     }
 
-    pub fn clear_online_cache(&mut self, cx: &mut Context<Self>) {
-        self.online_cache_clear_armed = false;
+    fn clear_online_cache_now(&mut self, cx: &mut Context<Self>) {
         let cache_dir = self.online_cache_dir();
         let report = match storage::clear_online_cache(&cache_dir) {
             Ok(report) => report,
@@ -2039,25 +2134,38 @@ impl XMusicApp {
         }
     }
 
-    pub fn delete_local_track(&mut self, track_id: TrackId, cx: &mut Context<Self>) {
-        self.pending_delete_track = None;
-        self.context_menu = None;
-        let Some(path) = self
-            .state
-            .library
-            .local_sources
-            .iter()
-            .find(|source| source.track_id == track_id)
-            .map(|source| PathBuf::from(&source.path))
-        else {
+    fn delete_local_tracks(&mut self, track_ids: &[TrackId], cx: &mut Context<Self>) {
+        let mut target_paths: Vec<PathBuf> = Vec::new();
+        for id in track_ids {
+            if let Some(source) = self
+                .state
+                .library
+                .local_sources
+                .iter()
+                .find(|source| source.track_id == *id)
+            {
+                let path = PathBuf::from(&source.path);
+                if !target_paths
+                    .iter()
+                    .any(|existing| paths_equal(existing, &path))
+                {
+                    target_paths.push(path);
+                }
+            }
+        }
+        if target_paths.is_empty() {
             return;
-        };
+        }
         let affected_ids: Vec<TrackId> = self
             .state
             .library
             .local_sources
             .iter()
-            .filter(|source| paths_equal(Path::new(&source.path), &path))
+            .filter(|source| {
+                target_paths
+                    .iter()
+                    .any(|path| paths_equal(Path::new(&source.path), path))
+            })
             .map(|source| source.track_id)
             .collect();
         let was_playing = self.state.playback.is_playing;
@@ -2072,12 +2180,18 @@ impl XMusicApp {
             }
             self.wait_for_engine_stop();
         }
-        let delete_result = match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        };
-        if let Err(error) = delete_result {
+        let mut removed_paths: Vec<PathBuf> = Vec::new();
+        let mut last_error: Option<std::io::Error> = None;
+        for path in &target_paths {
+            match std::fs::remove_file(path) {
+                Ok(()) => removed_paths.push(path.clone()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    removed_paths.push(path.clone());
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        if let Some(error) = &last_error {
             self.notify_toast_kind(
                 trf(
                     self.locale,
@@ -2087,9 +2201,23 @@ impl XMusicApp {
                 ToastKind::Error,
                 cx,
             );
+        }
+        if removed_paths.is_empty() {
             return;
         }
-        for id in affected_ids {
+        let removed_ids: Vec<TrackId> = self
+            .state
+            .library
+            .local_sources
+            .iter()
+            .filter(|source| {
+                removed_paths
+                    .iter()
+                    .any(|path| paths_equal(Path::new(&source.path), path))
+            })
+            .map(|source| source.track_id)
+            .collect();
+        for id in removed_ids {
             self.state.remove_local_source(id);
             self.missing_tracks.remove(&id);
             self.local_covers.remove(&id);
@@ -2107,14 +2235,25 @@ impl XMusicApp {
         } else {
             self.apply_playback_to_engine();
         }
-        self.notify_key_kind(MessageKey::ToastLocalFileDeleted, ToastKind::Success, cx);
+        if last_error.is_none() {
+            if removed_paths.len() > 1 {
+                let count = format_number(self.region(), removed_paths.len() as u64);
+                let message = trf(
+                    self.locale,
+                    MessageKey::ToastLocalFilesDeleted,
+                    &[("count", &count)],
+                );
+                self.notify_toast_kind(message, ToastKind::Success, cx);
+            } else {
+                self.notify_key_kind(MessageKey::ToastLocalFileDeleted, ToastKind::Success, cx);
+            }
+        }
     }
 
-    pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
-        self.pending_delete_playlist = None;
+    fn delete_playlist_now(&mut self, id: &PlaylistId, cx: &mut Context<Self>) {
         let on_playlist_route = self.state.route == Route::Playlist
-            && self.state.selected_playlist.as_ref() == Some(&id);
-        if !self.state.delete_playlist(&id) {
+            && self.state.selected_playlist.as_ref() == Some(id);
+        if !self.state.delete_playlist(id) {
             return;
         }
         if on_playlist_route {
@@ -2287,7 +2426,10 @@ impl XMusicApp {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.create_open || self.add_to_playlist_for.is_some() || self.context_menu.is_some()
+        self.create_open
+            || self.add_to_playlist_for.is_some()
+            || self.context_menu.is_some()
+            || self.confirm_action.is_some()
     }
 
     /// Shared guard for global shortcuts that must yield to modals, text
@@ -2314,9 +2456,9 @@ impl XMusicApp {
             ModalFocusKey::CreateDesc => self.create_desc_input.read(cx).focus_handle(cx),
             ModalFocusKey::CreateFilter => self.create_filter_input.read(cx).focus_handle(cx),
             ModalFocusKey::AddName => self.add_playlist_name_input.read(cx).focus_handle(cx),
-            ModalFocusKey::CreateContainer | ModalFocusKey::AddContainer => {
-                cx.focus_handle().tab_stop(false)
-            }
+            ModalFocusKey::CreateContainer
+            | ModalFocusKey::AddContainer
+            | ModalFocusKey::ConfirmContainer => cx.focus_handle().tab_stop(false),
             _ => cx.focus_handle().tab_stop(true),
         };
         self.modal_focus_handles.insert(key, handle.clone());
@@ -2345,6 +2487,9 @@ impl XMusicApp {
             for playlist in self.playlists() {
                 keys.push(ModalFocusKey::AddPlaylist(playlist.id.clone()));
             }
+        } else if self.confirm_action.is_some() {
+            keys.push(ModalFocusKey::ConfirmCancel);
+            keys.push(ModalFocusKey::ConfirmAccept);
         }
         keys
     }
@@ -2360,8 +2505,10 @@ impl XMusicApp {
         }
         let container_key = if self.create_open {
             ModalFocusKey::CreateContainer
-        } else {
+        } else if self.add_to_playlist_for.is_some() {
             ModalFocusKey::AddContainer
+        } else {
+            ModalFocusKey::ConfirmContainer
         };
         let fallback = self.modal_focus_handle(container_key, cx);
         let fallback = if fallback.is_rendered(window) {
@@ -2433,7 +2580,9 @@ impl XMusicApp {
     }
 
     pub fn close_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.create_open {
+        if self.confirm_action.is_some() {
+            self.cancel_pending_action(window, cx);
+        } else if self.create_open {
             self.close_create_playlist(window, cx);
         } else if self.add_to_playlist_for.is_some() {
             self.close_add_to_playlist(window, cx);
@@ -2447,7 +2596,9 @@ impl XMusicApp {
     }
 
     pub fn submit_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.create_open {
+        if self.confirm_action.is_some() {
+            self.confirm_pending_action(window, cx);
+        } else if self.create_open {
             self.submit_create_playlist(window, cx);
         } else if self.add_to_playlist_for.is_some() {
             self.submit_add_playlist(window, cx);
@@ -2717,7 +2868,6 @@ impl XMusicApp {
             self.selected_track_ids.push(track_id);
             self.selection_anchor = Some(track_id);
         }
-        self.pending_delete_track = None;
         self.context_menu = Some(TrackContextMenu {
             track_id,
             playlist_id,
@@ -2727,7 +2877,6 @@ impl XMusicApp {
     }
 
     pub fn close_track_context_menu(&mut self, cx: &mut Context<Self>) {
-        self.pending_delete_track = None;
         if self.context_menu.is_some() {
             self.context_menu = None;
             cx.notify();

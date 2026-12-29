@@ -1,16 +1,19 @@
 use std::rc::Rc;
 
 use gpui::{
-    Context, Div, Entity, KeyDownEvent, MouseButton, Role, Stateful, Window, anchored, deferred, div,
-    prelude::*, px,
+    Context, Div, Entity, KeyDownEvent, MouseButton, Role, Stateful, Window, anchored, deferred,
+    div, prelude::*, px,
 };
 use x_music_core::{CoverId, Playlist, PlaylistId, Route, Track, TrackId};
-use x_music_i18n::{Locale, MessageKey, Region, format_number, format_track_count, tr, trf};
+use x_music_i18n::{
+    Locale, MessageKey, Region, format_number, format_storage_size, format_track_count, tr, trf,
+};
 
 use crate::{
     a11y::{FocusKey, is_activation_key},
     app::{
-        ModalFocusKey, ToastKind, XMusicApp, list_focus_move_for_key, list_focus_target,
+        ConfirmAction, ModalFocusKey, ToastKind, XMusicApp, list_focus_move_for_key,
+        list_focus_target,
     },
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, icon_button, pages,
@@ -1400,6 +1403,245 @@ fn context_menu_button(
         .a11y_activate(cx, action)
 }
 
+fn confirmation_dialog(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    region: Region,
+    width: f32,
+    action: ConfirmAction,
+) -> Stateful<Div> {
+    let cancel_label = tr(locale, MessageKey::CommonCancel).to_owned();
+    let (title, message, confirm_label) = match &action {
+        ConfirmAction::DeleteLocalTracks(ids) => {
+            let mut paths: Vec<String> = Vec::new();
+            for id in ids {
+                if let Some(source) = app
+                    .state
+                    .library
+                    .local_sources
+                    .iter()
+                    .find(|source| source.track_id == *id)
+                    && !paths
+                        .iter()
+                        .any(|path| path.eq_ignore_ascii_case(&source.path))
+                {
+                    paths.push(source.path.clone());
+                }
+            }
+            let message = if paths.len() <= 1 {
+                let name = paths
+                    .first()
+                    .and_then(|path| {
+                        std::path::Path::new(path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_default();
+                trf(
+                    locale,
+                    MessageKey::ConfirmDeleteLocalSingle,
+                    &[("name", &name)],
+                )
+            } else {
+                let count = format_number(region, paths.len() as u64);
+                trf(
+                    locale,
+                    MessageKey::ConfirmDeleteLocalMultiple,
+                    &[("count", &count)],
+                )
+            };
+            (
+                tr(locale, MessageKey::ConfirmDeleteLocalTitle).to_owned(),
+                message,
+                tr(locale, MessageKey::CommonDelete).to_owned(),
+            )
+        }
+        ConfirmAction::DeletePlaylist(id) => {
+            let name = app
+                .state
+                .playlist(id)
+                .map(|playlist| playlist.name.clone())
+                .unwrap_or_default();
+            let message = trf(
+                locale,
+                MessageKey::ConfirmDeletePlaylistBody,
+                &[("name", &name)],
+            );
+            (
+                tr(locale, MessageKey::ConfirmDeletePlaylistTitle).to_owned(),
+                message,
+                tr(locale, MessageKey::CommonDelete).to_owned(),
+            )
+        }
+        ConfirmAction::ClearOnlineCache => {
+            let size = format_storage_size(locale, region, app.online_cache_bytes);
+            let message = trf(
+                locale,
+                MessageKey::ConfirmClearCacheBody,
+                &[("size", &size)],
+            );
+            (
+                tr(locale, MessageKey::ConfirmClearCacheTitle).to_owned(),
+                message,
+                tr(locale, MessageKey::SettingsCacheClear).to_owned(),
+            )
+        }
+    };
+    let container_focus = app.modal_focus_handle(ModalFocusKey::ConfirmContainer, cx);
+    let cancel_focus = app.modal_focus_handle(ModalFocusKey::ConfirmCancel, cx);
+    let accept_focus = app.modal_focus_handle(ModalFocusKey::ConfirmAccept, cx);
+    let accent = theme.accent;
+    let danger = theme.danger;
+    let cancel = pages::secondary_button(
+        "confirm-cancel",
+        cancel_label.clone(),
+        None,
+        theme,
+    )
+    .track_focus(&cancel_focus)
+    .tab_stop(true)
+    .role(Role::Button)
+    .accessibility_id("confirm-cancel")
+    .aria_label(cancel_label.clone())
+    .focus_visible(move |style| {
+        style.border_color(accent).shadow(vec![
+            gpui::BoxShadow::new(px(0.0), px(0.0), accent.opacity(0.55))
+                .blur_radius(px(0.0))
+                .spread_radius(px(2.0)),
+        ])
+    })
+    .on_click(cx.listener(|app, _, window, cx| {
+        cx.stop_propagation();
+        app.cancel_pending_action(window, cx);
+    }))
+    .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+        if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        app.cancel_pending_action(window, cx);
+    }));
+    let accept_label = confirm_label.clone();
+    let accept = div()
+        .id("confirm-accept")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .h(px(40.0))
+        .px(px(16.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(danger)
+        .bg(danger.opacity(0.14))
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font(theme.ui_font(600.0))
+        .text_color(danger)
+        .whitespace_nowrap()
+        .hover(move |style| style.bg(danger.opacity(0.24)))
+        .active(move |style| style.bg(danger.opacity(0.30)))
+        .track_focus(&accept_focus)
+        .tab_stop(true)
+        .role(Role::Button)
+        .accessibility_id("confirm-accept")
+        .aria_label(accept_label.clone())
+        .focus_visible(move |style| {
+            style.shadow(vec![
+                gpui::BoxShadow::new(px(0.0), px(0.0), danger.opacity(0.65))
+                    .blur_radius(px(0.0))
+                    .spread_radius(px(2.0)),
+            ])
+        })
+        .child(icons::icon(icons::WARN, 15.0, danger))
+        .child(confirm_label)
+        .on_click(cx.listener(|app, _, window, cx| {
+            cx.stop_propagation();
+            app.confirm_pending_action(window, cx);
+        }))
+        .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
+            if !is_activation_key(event) || app.ime_is_composing(window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            app.confirm_pending_action(window, cx);
+        }));
+
+    div()
+        .id("confirm-dialog")
+        .track_focus(&container_focus)
+        .tab_stop(false)
+        .tab_group()
+        .role(Role::Dialog)
+        .accessibility_id("confirm-dialog")
+        .aria_label(title.clone())
+        .w(px(width))
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .p(px(18.0))
+        .rounded(px(theme.radius_xl))
+        .border_1()
+        .border_color(theme.border_strong)
+        .bg(theme.panel_solid)
+        .shadow(theme.soft_shadow())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(11.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(34.0))
+                        .rounded(px(theme.radius_md))
+                        .border_1()
+                        .border_color(theme.danger.opacity(0.45))
+                        .bg(theme.danger.opacity(0.12))
+                        .child(icons::icon(icons::WARN, 16.0, danger)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(15.0))
+                        .line_height(px(21.0))
+                        .font(theme.ui_font(650.0))
+                        .text_color(theme.text)
+                        .child(title),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .text_size(px(12.5))
+                .line_height(px(19.0))
+                .text_color(theme.text_muted)
+                .child(message),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(cancel)
+                .child(accept),
+        )
+}
+
 /// Root-level overlay layer for the queue drawer, add-to-playlist dialog, and toast.
 pub fn render(
     app: &mut XMusicApp,
@@ -1420,7 +1662,11 @@ pub fn render(
         .filter(|id| app.state.library.track(**id).is_some())
         .count();
     let show_selection = selected_count > 0 && !create_open && !add_open && !queue_open;
-    let show_context_menu = app.context_menu.is_some() && !create_open && !add_open;
+    let confirm_action = app.confirm_action.clone();
+    let show_context_menu = app.context_menu.is_some()
+        && !create_open
+        && !add_open
+        && confirm_action.is_none();
     let context_menu = app.context_menu.clone();
     let playlist_context = if app.state.route == Route::Playlist {
         app.state.selected_playlist.clone()
@@ -1445,6 +1691,7 @@ pub fn render(
         && !show_add
         && !show_selection
         && !show_context_menu
+        && confirm_action.is_none()
         && toast.is_none()
         && visible_operations.is_empty()
     {
@@ -1641,6 +1888,21 @@ pub fn render(
                 move |app, _, cx| app.remove_selected_from_playlist(playlist_id.clone(), cx),
             ));
         }
+        let selected_local_ids = app.selected_local_track_ids();
+        if !selected_local_ids.is_empty() {
+            toolbar = toolbar.child(selection_action_button(
+                app,
+                cx,
+                "selection-delete",
+                FocusKey::named("selection.delete"),
+                icons::CLOSE,
+                tr(locale, MessageKey::SelectionDelete).to_owned(),
+                true,
+                move |app, window, cx| {
+                    app.request_delete_local_tracks(selected_local_ids.clone(), window, cx);
+                },
+            ));
+        }
         toolbar = toolbar.child(selection_action_button(
             app,
             cx,
@@ -1688,10 +1950,17 @@ pub fn render(
                     .local_sources
                     .iter()
                     .any(|source| source.track_id == track_id);
-                let delete_armed = app.pending_delete_track == Some(track_id);
+                let delete_ids: Vec<TrackId> = if batch_mode {
+                    app.selected_local_track_ids()
+                } else if is_local_file {
+                    vec![track_id]
+                } else {
+                    Vec::new()
+                };
                 let remove_playlist_id = menu.playlist_id.clone();
                 let mut panel = div()
                     .id("track-context-menu")
+                    .occlude()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -1769,55 +2038,25 @@ pub fn render(
                         },
                     ));
                 }
-                if is_local_file {
-                    if delete_armed {
-                        panel = panel.child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(8.0))
-                                .text_size(px(11.0))
-                                .line_height(px(15.0))
-                                .text_color(theme.danger)
-                                .child(tr(locale, MessageKey::ContextDeleteLocalHint)),
-                        );
-                        panel = panel.child(context_menu_button(
-                            app,
-                            cx,
-                            "context-delete-local-confirm",
-                            FocusKey::named("context.delete.confirm"),
-                            icons::CLOSE,
-                            tr(locale, MessageKey::ContextDeleteLocalConfirm).to_owned(),
-                            true,
-                            move |app, _, cx| app.delete_local_track(track_id, cx),
-                        ));
-                        panel = panel.child(context_menu_button(
-                            app,
-                            cx,
-                            "context-delete-local-cancel",
-                            FocusKey::named("context.delete.cancel"),
-                            icons::CLOSE,
-                            tr(locale, MessageKey::CommonCancel).to_owned(),
-                            false,
-                            move |app, _, cx| {
-                                app.pending_delete_track = None;
-                                cx.notify();
-                            },
-                        ));
+                if !delete_ids.is_empty() {
+                    let delete_label = if delete_ids.len() > 1 {
+                        tr(locale, MessageKey::SelectionDelete).to_owned()
                     } else {
-                        panel = panel.child(context_menu_button(
-                            app,
-                            cx,
-                            "context-delete-local",
-                            FocusKey::named("context.delete"),
-                            icons::CLOSE,
-                            tr(locale, MessageKey::ContextDeleteLocalFile).to_owned(),
-                            true,
-                            move |app, _, cx| {
-                                app.pending_delete_track = Some(track_id);
-                                cx.notify();
-                            },
-                        ));
-                    }
+                        tr(locale, MessageKey::ContextDeleteLocalFile).to_owned()
+                    };
+                    let ids = delete_ids.clone();
+                    panel = panel.child(context_menu_button(
+                        app,
+                        cx,
+                        "context-delete-local",
+                        FocusKey::named("context.delete"),
+                        icons::CLOSE,
+                        delete_label,
+                        true,
+                        move |app, window, cx| {
+                            app.request_delete_local_tracks(ids.clone(), window, cx);
+                        },
+                    ));
                 }
                 panel = panel.child(context_menu_button(
                     app,
@@ -1833,15 +2072,28 @@ pub fn render(
                     },
                 ));
 
+                panel = panel.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.close_track_context_menu(cx);
+                    }),
+                );
+
                 let backdrop = div()
                     .id("context-menu-backdrop")
                     .absolute()
                     .inset_0()
-                    .occlude()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|app, _, _, cx| app.close_track_context_menu(cx)),
-                    );
+                        cx.listener(|app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.close_track_context_menu(cx);
+                        }),
+                    )
+                    .on_mouse_down(MouseButton::Right, cx.listener(|app, _, _, cx| {
+                        app.close_track_context_menu(cx);
+                    }));
                 let anchored_menu = deferred(anchored().position(menu.position).child(panel));
                 layer = layer.child(backdrop).child(anchored_menu);
             }
@@ -1879,6 +2131,45 @@ pub fn render(
             toast_offset,
             app.scan_cancelling,
         ));
+    }
+
+    if let Some(action) = confirm_action {
+        let dialog = confirmation_dialog(
+            app,
+            cx,
+            &theme,
+            locale,
+            region,
+            modal_width,
+            action,
+        );
+        layer = layer
+            .child(
+                div()
+                    .id("confirm-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(theme.overlay)
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.cancel_pending_action(window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id("confirm-layer")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(24.0))
+                    .occlude()
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        app.cancel_pending_action(window, cx);
+                    }))
+                    .child(dialog),
+            );
     }
 
     layer.into_any_element()
