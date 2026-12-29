@@ -10,6 +10,7 @@ pub enum SystemCommand {
     TogglePlayback,
     NextTrack,
     PreviousTrack,
+    ToggleShuffle,
     Stop,
     Show,
     Quit,
@@ -21,10 +22,12 @@ pub struct TrayState {
     pub pause_label: String,
     pub previous_label: String,
     pub next_label: String,
+    pub shuffle_label: String,
     pub show_label: String,
     pub quit_label: String,
     pub tooltip: String,
     pub playing: bool,
+    pub shuffle: bool,
 }
 
 impl Default for TrayState {
@@ -34,10 +37,12 @@ impl Default for TrayState {
             pause_label: "Pause".to_owned(),
             previous_label: "Previous".to_owned(),
             next_label: "Next".to_owned(),
+            shuffle_label: "Shuffle".to_owned(),
             show_label: "Show X-MUSIC".to_owned(),
             quit_label: "Quit".to_owned(),
             tooltip: "X-MUSIC".to_owned(),
             playing: false,
+            shuffle: false,
         }
     }
 }
@@ -45,24 +50,46 @@ impl Default for TrayState {
 #[cfg(windows)]
 mod platform {
     use std::{
+        cell::RefCell,
         mem::size_of,
         ptr::{null, null_mut},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicIsize, Ordering},
+            atomic::{AtomicIsize, AtomicU32, Ordering},
             mpsc::{self, Receiver},
         },
         thread,
         time::{Duration, Instant},
     };
 
+    use windows::{
+        Win32::{
+            Foundation::HWND as WinHwnd,
+            System::Com::{
+                CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                CoUninitialize,
+            },
+            UI::{
+                Shell::{
+                    ITaskbarList3, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_ENABLED, THUMBBUTTON,
+                },
+                WindowsAndMessaging::HICON as WinHicon,
+            },
+        },
+        core::GUID,
+    };
     use windows_sys::Win32::{
         Foundation::{
             CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT,
             WPARAM,
         },
+        Graphics::Gdi::{
+            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+            DeleteObject, GetDC, ReleaseDC,
+        },
         System::{
             LibraryLoader::GetModuleHandleW,
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
             Threading::{AttachThreadInput, CreateMutexW, GetCurrentThreadId},
         },
         UI::{
@@ -71,19 +98,21 @@ mod platform {
                 VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP,
             },
             Shell::{
-                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-                NOTIFYICONDATAW, Shell_NotifyIconW,
+                DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+                NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, BringWindowToTop, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-                DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
-                GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HICON, HWND_MESSAGE,
-                IDI_APPLICATION, IsIconic, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-                PostQuitMessage, RegisterClassExW, SW_RESTORE, SW_SHOW, SetForegroundWindow,
-                ShowWindow, SwitchToThisWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-                TrackPopupMenu, TranslateMessage, WM_APP,
-                WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-                WM_NULL, WM_RBUTTONUP, WNDCLASSEXW,
+                AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu,
+                CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow,
+                DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW,
+                GetSystemMetrics, GetWindowThreadProcessId, HICON, HWND_MESSAGE, ICONINFO,
+                IDI_APPLICATION, IsIconic, KillTimer, LoadIconW, MF_SEPARATOR, MF_STRING, MSG,
+                PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+                SM_CXSMICON, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
+                SwitchToThisWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
+                WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+                WM_TIMER, WNDCLASSEXW,
             },
         },
     };
@@ -92,7 +121,17 @@ mod platform {
 
     const WM_TRAY: u32 = WM_APP + 1;
     const WM_TRAY_UPDATE: u32 = WM_APP + 2;
+    const WM_THUMB_INIT: u32 = WM_APP + 3;
     const TRAY_ICON_ID: u32 = 1;
+    const MAIN_SUBCLASS_ID: usize = 0x584D_5553;
+    const TIMER_THUMB_INIT: usize = 1;
+    const THUMB_PREVIOUS: u32 = 1;
+    const THUMB_PLAY_PAUSE: u32 = 2;
+    const THUMB_NEXT: u32 = 3;
+    const THUMB_SHUFFLE: u32 = 4;
+    const THBN_CLICKED: u32 = 0x1800;
+    const TASKBAR_LIST_CLSID: GUID = GUID::from_u128(0x56fdf344_fd6d_11d0_958a_006097c9a090);
+    static TASKBAR_BUTTON_CREATED: AtomicU32 = AtomicU32::new(0);
     const HOTKEY_PLAY_PAUSE: i32 = 1;
     const HOTKEY_NEXT: i32 = 2;
     const HOTKEY_PREVIOUS: i32 = 3;
@@ -102,6 +141,7 @@ mod platform {
         commands: Mutex<mpsc::Sender<SystemCommand>>,
         state: Mutex<TrayState>,
         hwnd: AtomicIsize,
+        main_hwnd: AtomicIsize,
     }
 
     static TRAY_CONTEXT: Mutex<Option<Arc<TrayContext>>> = Mutex::new(None);
@@ -204,6 +244,7 @@ mod platform {
                 commands: Mutex::new(tx),
                 state: Mutex::new(TrayState::default()),
                 hwnd: AtomicIsize::new(0),
+                main_hwnd: AtomicIsize::new(0),
             });
             if let Ok(mut guard) = TRAY_CONTEXT.lock() {
                 *guard = Some(context.clone());
@@ -240,11 +281,45 @@ mod platform {
             }
         }
 
+        pub fn attach_window(&self, hwnd: isize) {
+            if hwnd == 0 {
+                return;
+            }
+            let previous = self.context.main_hwnd.swap(hwnd, Ordering::SeqCst);
+            if previous != 0 && previous != hwnd {
+                unsafe {
+                    RemoveWindowSubclass(
+                        previous as HWND,
+                        Some(main_window_proc),
+                        MAIN_SUBCLASS_ID,
+                    );
+                }
+            }
+            if previous != hwnd {
+                let _ = taskbar_button_created_message();
+                unsafe {
+                    SetWindowSubclass(hwnd as HWND, Some(main_window_proc), MAIN_SUBCLASS_ID, 0);
+                }
+            }
+            let tray = self.context.hwnd.load(Ordering::SeqCst);
+            if tray != 0 {
+                unsafe {
+                    PostMessageW(tray as HWND, WM_THUMB_INIT, 0, 0);
+                }
+            }
+        }
+
         pub fn try_recv(&self) -> Option<SystemCommand> {
             self.commands.try_recv().ok()
         }
 
         pub fn shutdown(&self) {
+            let main = self.context.main_hwnd.swap(0, Ordering::SeqCst);
+            if main != 0 {
+                unsafe {
+                    RemoveWindowSubclass(main as HWND, Some(main_window_proc), MAIN_SUBCLASS_ID);
+                }
+            }
             let hwnd = self.context.hwnd.load(Ordering::SeqCst);
             if hwnd != 0 {
                 unsafe {
@@ -381,6 +456,436 @@ mod platform {
         }
     }
 
+    #[derive(Clone, Copy)]
+    enum ThumbnailGlyph {
+        Previous,
+        Play,
+        Pause,
+        Next,
+        Shuffle,
+    }
+
+    struct ThumbnailIcons {
+        previous: HICON,
+        play: HICON,
+        pause: HICON,
+        next: HICON,
+        shuffle_off: HICON,
+        shuffle_on: HICON,
+    }
+
+    impl Drop for ThumbnailIcons {
+        fn drop(&mut self) {
+            for icon in [
+                self.previous,
+                self.play,
+                self.pause,
+                self.next,
+                self.shuffle_off,
+                self.shuffle_on,
+            ] {
+                if !icon.is_null() {
+                    unsafe {
+                        DestroyIcon(icon);
+                    }
+                }
+            }
+        }
+    }
+
+    struct ThumbnailState {
+        taskbar: ITaskbarList3,
+        icons: ThumbnailIcons,
+        registered: bool,
+    }
+
+    thread_local! {
+        static THUMBNAILS: RefCell<Option<ThumbnailState>> = RefCell::new(None);
+    }
+    static THUMB_REGISTER_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+
+    fn taskbar_button_created_message() -> u32 {
+        let existing = TASKBAR_BUTTON_CREATED.load(Ordering::Acquire);
+        if existing != 0 {
+            return existing;
+        }
+        let name = wide("TaskbarButtonCreated");
+        let id = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+        if id != 0 {
+            TASKBAR_BUTTON_CREATED.store(id, Ordering::Release);
+        }
+        id
+    }
+
+    fn system_uses_light_theme() -> bool {
+        let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let value_name = wide("SystemUsesLightTheme");
+        let mut value: u32 = 0;
+        let mut size = size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value_name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                &mut value as *mut u32 as *mut core::ffi::c_void,
+                &mut size,
+            )
+        };
+        status == 0 && value != 0
+    }
+
+    fn in_rect(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        x >= x0 && x <= x1 && y >= y0 && y <= y1
+    }
+
+    fn in_tri(px: f32, py: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)) -> bool {
+        let cross = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
+            (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+        };
+        let p = (px, py);
+        let d1 = cross(a, b, p);
+        let d2 = cross(b, c, p);
+        let d3 = cross(c, a, p);
+        let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+        let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+        !(has_neg && has_pos)
+    }
+
+    fn in_segment(px: f32, py: f32, a: (f32, f32), b: (f32, f32), radius: f32) -> bool {
+        let vx = b.0 - a.0;
+        let vy = b.1 - a.1;
+        let wx = px - a.0;
+        let wy = py - a.1;
+        let len_sq = vx * vx + vy * vy;
+        if len_sq <= f32::EPSILON {
+            return (px - a.0).powi(2) + (py - a.1).powi(2) <= radius * radius;
+        }
+        let t = ((wx * vx + wy * vy) / len_sq).clamp(0.0, 1.0);
+        let dx = px - (a.0 + vx * t);
+        let dy = py - (a.1 + vy * t);
+        dx * dx + dy * dy <= radius * radius
+    }
+
+    fn icon_contains(glyph: ThumbnailGlyph, x: f32, y: f32) -> bool {
+        match glyph {
+            ThumbnailGlyph::Previous => {
+                in_rect(x, y, 0.22, 0.24, 0.32, 0.76)
+                    || in_tri(x, y, (0.68, 0.24), (0.68, 0.76), (0.34, 0.5))
+            }
+            ThumbnailGlyph::Play => {
+                in_tri(x, y, (0.34, 0.22), (0.78, 0.50), (0.34, 0.78))
+            }
+            ThumbnailGlyph::Pause => {
+                in_rect(x, y, 0.32, 0.24, 0.44, 0.76)
+                    || in_rect(x, y, 0.56, 0.24, 0.68, 0.76)
+            }
+            ThumbnailGlyph::Next => {
+                in_rect(x, y, 0.68, 0.24, 0.78, 0.76)
+                    || in_tri(x, y, (0.32, 0.24), (0.32, 0.76), (0.66, 0.5))
+            }
+            ThumbnailGlyph::Shuffle => {
+                let radius = 0.055;
+                in_segment(x, y, (0.14, 0.30), (0.26, 0.30), radius)
+                    || in_segment(x, y, (0.26, 0.30), (0.66, 0.70), radius)
+                    || in_segment(x, y, (0.66, 0.70), (0.80, 0.70), radius)
+                    || in_tri(x, y, (0.89, 0.70), (0.74, 0.60), (0.74, 0.80))
+                    || in_segment(x, y, (0.14, 0.70), (0.26, 0.70), radius)
+                    || in_segment(x, y, (0.26, 0.70), (0.66, 0.30), radius)
+                    || in_segment(x, y, (0.66, 0.30), (0.80, 0.30), radius)
+                    || in_tri(x, y, (0.89, 0.30), (0.74, 0.20), (0.74, 0.40))
+            }
+        }
+    }
+
+    fn create_thumbnail_icon(size: u32, glyph: ThumbnailGlyph, color: (u8, u8, u8)) -> HICON {
+        let mut pixels = vec![0_u32; (size * size) as usize];
+        let samples = 4_u32;
+        for y in 0..size {
+            for x in 0..size {
+                let mut hits = 0_u32;
+                for sy in 0..samples {
+                    for sx in 0..samples {
+                        let px = (x as f32 + (sx as f32 + 0.5) / samples as f32) / size as f32;
+                        let py = (y as f32 + (sy as f32 + 0.5) / samples as f32) / size as f32;
+                        if icon_contains(glyph, px, py) {
+                            hits += 1;
+                        }
+                    }
+                }
+                if hits > 0 {
+                    let alpha = (hits * 255 / (samples * samples)) as u32;
+                    let r = (u32::from(color.0) * alpha) / 255;
+                    let g = (u32::from(color.1) * alpha) / 255;
+                    let b = (u32::from(color.2) * alpha) / 255;
+                    pixels[(y * size + x) as usize] = (alpha << 24) | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+        unsafe {
+            let dc = GetDC(null_mut());
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: size as i32,
+                    biHeight: -(size as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut core::ffi::c_void = null_mut();
+            let color_bitmap = CreateDIBSection(
+                dc,
+                &bmi,
+                DIB_RGB_COLORS,
+                &mut bits,
+                null_mut(),
+                0,
+            );
+            if color_bitmap.is_null() || bits.is_null() {
+                ReleaseDC(null_mut(), dc);
+                return null_mut();
+            }
+            std::ptr::copy_nonoverlapping(
+                pixels.as_ptr(),
+                bits as *mut u32,
+                pixels.len(),
+            );
+            let mask_stride = ((size + 15) / 16) * 2;
+            let mask_bits = vec![0_u8; (mask_stride * size) as usize];
+            let mask_bitmap = CreateBitmap(
+                size as i32,
+                size as i32,
+                1,
+                1,
+                mask_bits.as_ptr() as *const core::ffi::c_void,
+            );
+            if mask_bitmap.is_null() {
+                DeleteObject(color_bitmap as _);
+                ReleaseDC(null_mut(), dc);
+                return null_mut();
+            }
+            let info = ICONINFO {
+                fIcon: 1,
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask_bitmap,
+                hbmColor: color_bitmap,
+            };
+            let icon = CreateIconIndirect(&info);
+            DeleteObject(mask_bitmap as _);
+            DeleteObject(color_bitmap as _);
+            ReleaseDC(null_mut(), dc);
+            icon
+        }
+    }
+
+    impl ThumbnailState {
+        fn new() -> Option<Self> {
+            let taskbar: ITaskbarList3 =
+                unsafe { CoCreateInstance(&TASKBAR_LIST_CLSID, None, CLSCTX_ALL) }.ok()?;
+            unsafe {
+                taskbar.HrInit().ok()?;
+            }
+            let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
+            let size = if size <= 0 { 16 } else { size.clamp(16, 32) as u32 };
+            let light = system_uses_light_theme();
+            let fg = if light { (24, 32, 44) } else { (246, 248, 252) };
+            let accent = if light { (2, 132, 199) } else { (56, 189, 248) };
+            let icons = ThumbnailIcons {
+                previous: create_thumbnail_icon(size, ThumbnailGlyph::Previous, fg),
+                play: create_thumbnail_icon(size, ThumbnailGlyph::Play, fg),
+                pause: create_thumbnail_icon(size, ThumbnailGlyph::Pause, fg),
+                next: create_thumbnail_icon(size, ThumbnailGlyph::Next, fg),
+                shuffle_off: create_thumbnail_icon(size, ThumbnailGlyph::Shuffle, fg),
+                shuffle_on: create_thumbnail_icon(size, ThumbnailGlyph::Shuffle, accent),
+            };
+            if [
+                icons.previous,
+                icons.play,
+                icons.pause,
+                icons.next,
+                icons.shuffle_off,
+                icons.shuffle_on,
+            ]
+            .iter()
+            .any(|icon| icon.is_null())
+            {
+                return None;
+            }
+            Some(Self {
+                taskbar,
+                icons,
+                registered: false,
+            })
+        }
+
+        fn buttons(&self, state: &TrayState) -> Vec<THUMBBUTTON> {
+            let make = |id: u32, icon: HICON, tooltip: &str| {
+                let mut button = THUMBBUTTON::default();
+                button.dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
+                button.iId = id;
+                button.hIcon = WinHicon(icon);
+                let chars: Vec<u16> = tooltip.encode_utf16().take(259).collect();
+                button.szTip[..chars.len()].copy_from_slice(&chars);
+                button.dwFlags = THBF_ENABLED;
+                button
+            };
+            let play_label = if state.playing {
+                state.pause_label.as_str()
+            } else {
+                state.play_label.as_str()
+            };
+            let play_icon = if state.playing {
+                self.icons.pause
+            } else {
+                self.icons.play
+            };
+            let shuffle_icon = if state.shuffle {
+                self.icons.shuffle_on
+            } else {
+                self.icons.shuffle_off
+            };
+            vec![
+                make(THUMB_PREVIOUS, self.icons.previous, &state.previous_label),
+                make(THUMB_PLAY_PAUSE, play_icon, play_label),
+                make(THUMB_NEXT, self.icons.next, &state.next_label),
+                make(THUMB_SHUFFLE, shuffle_icon, &state.shuffle_label),
+            ]
+        }
+
+        fn register(&mut self, hwnd: HWND, state: &TrayState) -> bool {
+            let buttons = self.buttons(state);
+            match unsafe { self.taskbar.ThumbBarAddButtons(WinHwnd(hwnd as *mut _), &buttons) } {
+                Ok(()) => {
+                    self.registered = true;
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+
+        fn update(&mut self, hwnd: HWND, state: &TrayState) -> bool {
+            if !self.registered {
+                return false;
+            }
+            let buttons = self.buttons(state);
+            match unsafe {
+                self.taskbar
+                    .ThumbBarUpdateButtons(WinHwnd(hwnd as *mut _), &buttons)
+            } {
+                Ok(()) => true,
+                Err(_) => {
+                    self.registered = false;
+                    false
+                }
+            }
+        }
+    }
+
+    fn ensure_thumbnail_toolbar(tray_hwnd: HWND, context: &TrayContext) {
+        let main = context.main_hwnd.load(Ordering::SeqCst);
+        if main == 0 {
+            return;
+        }
+        let state = context
+            .state
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        let success = THUMBNAILS.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            if guard.is_none() {
+                *guard = ThumbnailState::new();
+            }
+            let Some(thumbnails) = guard.as_mut() else {
+                return false;
+            };
+            if thumbnails.registered {
+                thumbnails.update(main as HWND, &state)
+            } else {
+                thumbnails.register(main as HWND, &state)
+            }
+        });
+        unsafe {
+            if success {
+                THUMB_REGISTER_ATTEMPTS.store(0, Ordering::Relaxed);
+                KillTimer(tray_hwnd, TIMER_THUMB_INIT);
+            } else if THUMB_REGISTER_ATTEMPTS.fetch_add(1, Ordering::Relaxed) < 20 {
+                SetTimer(tray_hwnd, TIMER_THUMB_INIT, 500, None);
+            } else {
+                KillTimer(tray_hwnd, TIMER_THUMB_INIT);
+            }
+        }
+    }
+
+    fn update_thumbnail_buttons(context: &TrayContext) {
+        let main = context.main_hwnd.load(Ordering::SeqCst);
+        if main == 0 {
+            return;
+        }
+        let state = context
+            .state
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        THUMBNAILS.with(|cell| {
+            if let Some(thumbnails) = cell.borrow_mut().as_mut()
+                && thumbnails.registered
+            {
+                let _ = thumbnails.update(main as HWND, &state);
+            }
+        });
+    }
+
+    unsafe extern "system" fn main_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _uid: usize,
+        _refdata: usize,
+    ) -> LRESULT {
+        if message == WM_COMMAND {
+            let code = ((wparam >> 16) & 0xFFFF) as u32;
+            let id = (wparam & 0xFFFF) as u32;
+            if code == THBN_CLICKED {
+                let command = match id {
+                    THUMB_PREVIOUS => Some(SystemCommand::PreviousTrack),
+                    THUMB_PLAY_PAUSE => Some(SystemCommand::TogglePlayback),
+                    THUMB_NEXT => Some(SystemCommand::NextTrack),
+                    THUMB_SHUFFLE => Some(SystemCommand::ToggleShuffle),
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    if let Some(context) = current_context() {
+                        send_command(&context, command);
+                    }
+                    return 0;
+                }
+            }
+        } else if message == taskbar_button_created_message() {
+            THUMB_REGISTER_ATTEMPTS.store(0, Ordering::Relaxed);
+            if let Some(context) = current_context() {
+                let tray = context.hwnd.load(Ordering::SeqCst);
+                if tray != 0 {
+                    unsafe {
+                        PostMessageW(tray as HWND, WM_THUMB_INIT, 0, 0);
+                    }
+                }
+            }
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
     fn current_context() -> Option<Arc<TrayContext>> {
         TRAY_CONTEXT.lock().ok().and_then(|guard| guard.clone())
     }
@@ -423,6 +928,19 @@ mod platform {
             WM_TRAY_UPDATE => {
                 if let Some(context) = current_context() {
                     update_tooltip(hwnd, &context);
+                    update_thumbnail_buttons(&context);
+                }
+                0
+            }
+            WM_THUMB_INIT => {
+                if let Some(context) = current_context() {
+                    ensure_thumbnail_toolbar(hwnd, &context);
+                }
+                0
+            }
+            WM_TIMER if wparam == TIMER_THUMB_INIT => {
+                if let Some(context) = current_context() {
+                    ensure_thumbnail_toolbar(hwnd, &context);
                 }
                 0
             }
@@ -433,9 +951,25 @@ mod platform {
                 0
             }
             WM_DESTROY => {
+                if let Some(context) = current_context() {
+                    let main = context.main_hwnd.swap(0, Ordering::SeqCst);
+                    if main != 0 {
+                        unsafe {
+                            RemoveWindowSubclass(
+                                main as HWND,
+                                Some(main_window_proc),
+                                MAIN_SUBCLASS_ID,
+                            );
+                        }
+                    }
+                }
+                THUMBNAILS.with(|cell| {
+                    cell.borrow_mut().take();
+                });
                 let icon = load_app_icon();
                 let data = notify_data(hwnd, icon, "");
                 unsafe {
+                    KillTimer(hwnd, TIMER_THUMB_INIT);
                     Shell_NotifyIconW(NIM_DELETE, &data);
                     for id in [
                         HOTKEY_PLAY_PAUSE,
@@ -455,6 +989,7 @@ mod platform {
 
     fn run_message_loop(context: Arc<TrayContext>) {
         unsafe {
+            let com_initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let hinstance = GetModuleHandleW(null());
             let class_name = wide("XMusicTrayWindow");
             let class = WNDCLASSEXW {
@@ -516,10 +1051,16 @@ mod platform {
             let data = notify_data(hwnd, icon, &tooltip);
             Shell_NotifyIconW(NIM_ADD, &data);
 
+            if context.main_hwnd.load(Ordering::SeqCst) != 0 {
+                PostMessageW(hwnd, WM_THUMB_INIT, 0, 0);
+            }
             let mut message = MSG::default();
             while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
+            }
+            if com_initialized {
+                CoUninitialize();
             }
         }
     }
@@ -549,6 +1090,8 @@ mod platform {
         }
 
         pub fn update(&self, _state: TrayState) {}
+
+        pub fn attach_window(&self, _hwnd: isize) {}
 
         pub fn try_recv(&self) -> Option<SystemCommand> {
             self.commands.try_recv().ok()

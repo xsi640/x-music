@@ -440,6 +440,7 @@ impl XMusicApp {
         providers.register(Arc::new(CommunityProvider::new()));
         let startup_roots = normalized_roots(state.library.local_roots.clone());
         let system = SystemIntegration::start();
+        attach_system_window(&system, window);
         let (scanning_local, scan_cancel) = if startup_roots.is_empty() {
             (false, None)
         } else {
@@ -3215,6 +3216,12 @@ impl XMusicApp {
         cx.notify();
     }
 
+    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.playback.shuffle;
+        self.state.set_shuffle(enabled);
+        cx.notify();
+    }
+
     pub fn set_lyrics_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.lyrics_open = open;
         if open {
@@ -3818,10 +3825,20 @@ impl XMusicApp {
             pause_label: tr(self.locale, MessageKey::TrayPause).to_owned(),
             previous_label: tr(self.locale, MessageKey::TrayPrevious).to_owned(),
             next_label: tr(self.locale, MessageKey::TrayNext).to_owned(),
+            shuffle_label: tr(
+                self.locale,
+                if self.state.playback.shuffle {
+                    MessageKey::TrayShuffleOn
+                } else {
+                    MessageKey::TrayShuffleOff
+                },
+            )
+            .to_owned(),
             show_label: tr(self.locale, MessageKey::TrayShow).to_owned(),
             quit_label: tr(self.locale, MessageKey::TrayQuit).to_owned(),
             tooltip,
             playing: self.state.playback.is_playing,
+            shuffle: self.state.playback.shuffle,
         });
     }
 
@@ -3831,6 +3848,7 @@ impl XMusicApp {
                 SystemCommand::TogglePlayback => self.toggle_playback(cx),
                 SystemCommand::NextTrack => self.next_track(cx),
                 SystemCommand::PreviousTrack => self.previous_track(cx),
+                SystemCommand::ToggleShuffle => self.toggle_shuffle(cx),
                 SystemCommand::Stop => {
                     if self.state.playback.is_playing {
                         self.toggle_playback(cx);
@@ -4175,6 +4193,22 @@ impl XMusicApp {
                 }
             }
         }
+    }
+}
+
+fn attach_system_window(system: &SystemIntegration, window: &Window) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::RawWindowHandle;
+        if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(win32) = handle.as_raw()
+        {
+            system.attach_window(win32.hwnd.get());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (system, window);
     }
 }
 

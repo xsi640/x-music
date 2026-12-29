@@ -64,7 +64,7 @@ x-music/
   - 默认状态：`%APPDATA%\X-MUSIC\state.json`（schema v1）。
   - 封面缓存：`%APPDATA%\X-MUSIC\covers\`。
   - 在线歌曲缓存：默认 `%APPDATA%\X-MUSIC\online\`，可在设置中修改、查看占用空间与清除。
-- Windows 集成：发布构建启用 `Local\X-MUSIC-SingleInstance` 单实例互斥量、托盘与媒体键；调试构建保留多实例能力。
+- Windows 集成：发布构建启用 `Local\X-MUSIC-SingleInstance` 单实例互斥量、托盘、媒体键与任务栏缩略图工具栏（上一曲/播放暂停/下一曲/随机，`ITaskbarList3::ThumbBarAddButtons` + 主窗口子类化接收 `WM_COMMAND`）；调试构建保留多实例能力。
 
 ## 4. 本地开发
 
