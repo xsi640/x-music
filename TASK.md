@@ -2,7 +2,7 @@
 
 > 更新时间：2026-12-29（Asia/Shanghai）
 >
-> 当前状态：`main` 与 `origin/main` 已同步至 `5870477`，`v0.0.1` tag 指向 `183bf66`；GitHub Actions Release（run `52429593439`）全部步骤成功，`v0.0.1` Release 已上传 `x-music-v0.0.1-windows-x64.zip`（12,388,463 bytes，内含 `x-music-app.exe` + `README.txt`）和 `x-music-app.exe`（32,907,776 bytes），说明包含 Changelog + 下载/构建信息。工作区现有未提交的播放爆音修复、在线缓存设置，以及边下边播/自动跳过/本地文件删除/歌单删除；本地 `cargo test --workspace --quiet` 207 项通过；发布阻塞已解除。
+> 当前状态：`main` 与 `origin/main` 已同步，代码 tag `v0.0.2` 指向 `95f9e31`；GitHub Actions Release（run `52439370069`）全部步骤成功，`v0.0.2` Release 已发布：`x-music-v0.0.2-windows-x64.zip`（12,452,591 bytes）、`x-music-app.exe`（33,162,752 bytes）、`SHA256SUMS.txt`（181 bytes），说明为正式产品发布文档（`docs/releases/v0.0.2.md`）+ 下载/校验和/构建信息。本地 `cargo test --workspace --quiet` 207 项通过；工作区应保持干净。
 
 ## 1. 当前任务目标
 
@@ -10,28 +10,26 @@
 - 四套一等主题：Aurora Glass、Neon Pulse、Vinyl Atelier、Editorial Mono（浅色纸面）。
 - 默认窗口 1120×720、最小 960×640；Compact <1120（64px 侧栏）、Medium 1120..1360（196px 侧栏）、Wide >=1360（224px 侧栏）。
 - 本地优先；所有用户可见文案走 `x-music-i18n`（`zh-Hans-CN`、`en-US`）；颜色/材质/阴影/圆角走 `Theme` 令牌。
-- 本阶段目标已完成：`v0.0.1` tag 自动生成带 exe/zip 和 Release 说明的 GitHub Release；后续按下一节验收项继续。
+- 本阶段目标已完成：`v0.0.2` 已发布正式产品发布说明、exe/zip 和校验和；后续按验收项继续。
 
 ## 2. Git、版本与发布状态
 
 - 分支：`main`，跟踪 `origin/main`；当前 `main` 已推送并包含本文档提交。
-- `v0.0.1` tag = `183bf66`（`fix: host cpal streams on a dedicated audio thread`），已推送到 `origin/v0.0.1`；tag 历史：`f9a5fdf` → `d4374ba` → `183bf66`。
+- `v0.0.2` tag = `95f9e31`（`chore: release v0.0.2`），已推送；`v0.0.1` tag 仍为 `183bf66`。
 - 工作区应保持干净（`git status --short` 为空）；不要带入 `target/`、临时脚本或日志。
 - 最近提交：
-  - `183bf66` fix: host cpal streams on a dedicated audio thread（修复 CI 无音频设备下的 access violation，force-update `v0.0.1`）
+  - `95f9e31` chore: release v0.0.2（版本 0.0.2、正式发布说明模板、Release Notes 增强与 SHA256SUMS）
+  - `065f105` feat: stream online audio with cache controls and delete actions
+  - `5870477` docs: sync v0.0.1 release and audio host fix
+  - `183bf66` fix: host cpal streams on a dedicated audio thread
   - `d4374ba` ci: allow existing warnings in release workflow
-  - `f9a5fdf` chore: release v0.0.1（workspace 版本改为 `0.0.1`，Cargo.lock 同步）
-  - `967734f` feat: enforce single instance for release builds
-  - `fe87869` feat: refine themes and add release workflow
-- Cargo workspace 版本：`0.0.1`（`Cargo.toml` / `Cargo.lock` 已改并提交）。
-- GitHub Release 状态：`v0.0.1` 已发布（非 draft / 非 prerelease，target `183bf66222c40bdc05453cb0a085a6777e5773ee`），附件完整且已下载校验 zip 无损：
-  - `x-music-v0.0.1-windows-x64.zip`（12,388,463 bytes，内含 `x-music-app.exe` + `README.txt`）
-  - `x-music-app.exe`（32,907,776 bytes）
-  - 说明：`**Full Changelog**: ...` + 下载/运行/构建信息。
-- Actions 运行历史与根因：
-  - `52272141474`（`f9a5fdf`）：`Validate workspace` 被 `actions-rust-lang/setup-rust-toolchain` 默认 `RUSTFLAGS=-D warnings` 导致既有 dead-code warnings 变错误；已用 `rustflags: ""` 修复。
-  - `52273360673`（`d4374ba`）：`cargo test --workspace --quiet` 在 `x-music-engine --test multiformat` 的 `matroska_mkv_selects_default_audio_track_and_decodes_mp2` 中以 `STATUS_ACCESS_VIOLATION`（0xc0000005）退出。CI 日志与串行复现定位到 `engine_playback_if_available` 的第二次 `PlaybackEngine` 线程调用 cpal `default_output_device()`：无音频设备 runner 上 WASAPI 全局枚举器在首个引擎线程以 STA COM 创建，被后续引擎线程跨线程复用。
-  - `52429593439`（`v0.0.1` = `183bf66`）：Release workflow 成功，含 `Validate workspace`、release 构建、打包、生成 notes 与发布。
+- Cargo workspace 版本：`0.0.2`（`Cargo.toml` / `Cargo.lock` 已改并提交）。
+- GitHub Release 状态：`v0.0.2` 已发布（非 draft / 非 prerelease，target `95f9e318cb351d78c4d1c2f9450fa0b414fa62aa`），附件完整且已下载校验：
+  - `x-music-v0.0.2-windows-x64.zip`（12,452,591 bytes，内含 `x-music-app.exe` + `README.txt`）
+  - `x-music-app.exe`（33,162,752 bytes）
+  - `SHA256SUMS.txt`（181 bytes，校验和与附件一致）
+  - 说明：中文正式产品发布文档（版本概览/本次更新/兼容性/已知限制）+ 双语下载安装、SHA-256 校验和、构建信息。
+- 历史 Actions：`52429593439`（v0.0.1）成功；`52439370069`（v0.0.2）成功。
 - 临时诊断分支 `ci-debug` 已删除，未合并到 `main`。
 
 ## 3. 已完成的工作
@@ -87,16 +85,15 @@
 
 ## 4. 验证基线
 
-- 本地自动检查（当前工作区，含未提交播放增益渐变与在线缓存设置）：
+- 本地自动检查（`v0.0.2` 已提交，工作区干净）：
   - `cargo test --workspace --quiet`：207 通过（app 88、core 47、engine 62 = lib 52 + integration 10、i18n 10）。
   - `cargo check --workspace`：通过，仍有既有 dead-code/unused 警告（约 18–22 条）。
   - `git diff --check`：通过。
   - `cargo fmt --all -- --check`：仍因历史未格式化源码失败；未经用户同意不做全仓格式化。
-- 远端 Release 验证（run `52429593439`，`v0.0.1` = `183bf66`）：
-  - `Validate workspace` 成功（同一 runner 上此前的 `STATUS_ACCESS_VIOLATION` 已消失；诊断分支也先在 windows-latest 上跑通 `cargo test -p x-music-engine --quiet` 与 `multiformat --test-threads=1`）。
-  - `cargo build --release -p x-music-app`、打包、`releases/generate-notes`、`softprops/action-gh-release@v2` 均成功。
-  - 已通过 API 核对 Release 附件与说明，并下载 zip 执行 `unzip -t` 与 `unzip -l`：`x-music-app.exe` + `README.txt` 均 OK。
-- 仓库级自动检查与 Release 资产已验证；播放增益渐变与在线缓存设置已有自动测试，但真实桌面听音、设置页在四主题/中英文/三断点下的视觉与文件夹选择器/清除交互尚未人工验收；单实例置前、主题/IME 等人工验收仍未完成，**不等于完成全部验收**。
+- 远端 Release 验证（run `52439370069`，`v0.0.2` = `95f9e31`）：
+  - `Validate workspace`、`cargo build --release -p x-music-app`、打包、生成 notes、`softprops/action-gh-release@v2` 全部成功。
+  - 已通过 API 核对 Release 说明与三个附件；下载 zip 执行 `unzip -t` 通过，实际 SHA-256 与 `SHA256SUMS.txt`、Release 说明一致。
+- 仓库级自动检查与 v0.0.2 Release 资产已验证；真实桌面听音、设置页四主题/双语/断点视觉、边下边播实际网络、删除确认与单实例置前等人工验收仍未完成，**不等于完成全部验收**。
 
 ## 5. 修改过的主要文件及目的
 
@@ -110,16 +107,17 @@
 - `crates/x-music-app/src/system.rs`：Win32 单实例互斥量、已有窗口恢复/前置；非 Windows 仍为 stub。
 - `crates/x-music-app/src/text_input.rs`、`components/titlebar.rs`、`components/sidebar.rs`、`components/pages.rs`、`components/search_page.rs`、`components/player_dock.rs`、`components/lyrics_panel.rs`：主题字体/文字效果/圆角/玻璃表面/进度条/纸面歌词等。
 - `crates/x-music-engine/src/playback/output.rs`：进程级单线程音频宿主（创建/释放 cpal 流，规避 WASAPI COM 枚举器跨线程）与多线程回归测试。
-- `.github/workflows/release.yml`：自动测试、构建、打包、生成自动 notes + 自定义说明、发布 Release。
+- `.github/workflows/release.yml`：自动测试、构建、打包、优先读取 `docs/releases/$tag.md` 产品发布说明（否则回退自动 notes），生成 SHA256SUMS 与下载/校验和/构建信息，发布 Release。
+- `docs/releases/v0.0.2.md`：v0.0.2 正式产品发布说明（版本概览、更新、兼容性、已知限制）。
 - `README.md`、`AGENTS.md`、`TASK.md`：发布/使用说明与交接基线。
-- `Cargo.toml`、`crates/x-music-app/Cargo.toml`、`Cargo.lock`：image 依赖与 dev opt-level、workspace 版本 0.0.1、windows-sys features。
+- `Cargo.toml`、`crates/x-music-app/Cargo.toml`、`Cargo.lock`：image 依赖与 dev opt-level、workspace 版本 0.0.2、windows-sys features。
 
 ## 6. 当前实现思路与重要技术决策
 
 - 背景：离线烘焙设计稿的 blur/grain/SVG 效果为 WebP，运行时只做 GPU 图片合成，避免 `resvg` 在 UI 线程处理全屏 SVG 模糊导致卡顿；同步预解码当前主题以保证首个绘制帧有背景，其他主题后台预热避免切换延迟。
 - 主题：所有通用组件继续消费 `Theme` tokens/helper；Aurora/Editorial 视觉保持，Neon/Vinyl 通过 tokens + 组件分支匹配设计语言；Vinyl 歌词面板在 render 入口使用 `lyrics_palette()` 复制主题并覆盖纸面颜色。
 - 单实例：release 才启用；检查必须在任何状态/音频/托盘初始化之前；窗口查找用 GPUI 的窗口类 `Zed::Window` 加标题 `X-MUSIC`，避免误命中托盘隐藏窗口（其标题也叫 `X-MUSIC`）。
-- Release：GitHub Actions 使用 `softprops/action-gh-release@v2`；自动 notes 由 GitHub `releases/generate-notes` API 生成后追加下载说明；打包说明文件 `dist/README.txt`。
+- Release：GitHub Actions 使用 `softprops/action-gh-release@v2`；若存在 `docs/releases/$tag.md` 则作为产品发布说明正文，否则回退 GitHub `releases/generate-notes` API；随后追加下载安装、SHA-256 校验和与构建信息，并上传 `dist/SHA256SUMS.txt`；打包说明文件 `dist/README.txt`。
 - 音频输出：cpal 0.15.3 的 WASAPI 枚举器是进程级静态且 COM 绑定线程，不能从多个 `PlaybackEngine` 管理线程直接调用；统一经 `x-music-audio-host` 线程创建/保存/释放流，升级 cpal 前不要移除该隔离层，除非确认上游修复。
 - 本地验证注意：Windows 上 release 构建偶尔出现 `build_script_build`/文件被占用（杀毒/文件锁），可通过 `cargo clean --release` 或重试解决；不要误判为代码错误。
 
@@ -139,7 +137,7 @@
 2. 做一次四主题 × 中英 × 960/1120/1360 的实际窗口视觉验收，重点检查 Neon/Vinyl 新字体/圆角/表格/歌词纸面与文字可读性。
 3. 按原项目清单继续人工验收：本地库扫描/真实播放/格式与 CUE/歌词/crossfade/在线缓存重启/托盘与媒体键/IME。
 4. 若启动跨平台：先做 macOS/Linux CI 编译门禁（隔离 `build.rs`、字体回退、路径比较、单实例、托盘 stub），再做真实窗口和打包；不要直接宣称三平台完成。
-5. 如需重发 `v0.0.1` 或发布新版本：push tag `v*`（或 `workflow_dispatch` 输入 tag），并核对 Release 附件与 notes；发布后同步更新版本号与本文档基线。
+5. 如需发布新版本：同步 `Cargo.toml`/`Cargo.lock` 版本、新增 `docs/releases/$tag.md`、提交并推送 tag `v*`（或 `workflow_dispatch` 输入 tag），再核对 Release 附件/校验和/说明；发布后同步更新本文档与 `AGENTS.md` 基线。
 6. 未经用户明确同意不做全仓 `cargo fmt`。
 
 ## 9. 继续工作注意事项
@@ -149,5 +147,5 @@
 - 四个主题背景资源与字体是已跟踪资产，不要删除或覆盖成临时文件；修改背景需运行 `design/tools/export-backgrounds.mjs` 重新导出并同步资源。
 - 单实例逻辑只应在 release 构建生效（`cfg!(debug_assertions)` 为 false），开发调试必须保持多实例；单实例检查必须在 `storage::load()` 和引擎/托盘初始化之前。
 - 测试命令过滤输出：`cargo test --workspace --quiet` 当前本地应为 207 通过；修改后先目标 crate 再 workspace。
-- `v0.0.1` Release 已成功且资产已验证（zip 含 exe + README.txt）；后续改动不要破坏 `release.yml` 的测试/打包/发布步骤。
+- `v0.0.2` Release 已成功且资产/校验和已验证；后续改动不要破坏 `release.yml` 的测试/打包/发布与产品发布说明模板机制。
 - 音频输出必须继续经 `x-music-audio-host` 单线程处理 cpal 流，不要在 PlaybackEngine 线程直接调用 cpal 默认设备枚举。
