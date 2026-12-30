@@ -484,8 +484,8 @@ impl MusicProvider for CommunityProvider {
         if query.is_empty() {
             return Ok(ProviderSearchPage::default());
         }
-        let limit = request.limit.clamp(1, 50);
-        let per_source = ((limit + 1) / 2).clamp(6, 12);
+        let limit = request.limit.clamp(1, 100);
+        let per_source = search_per_source(limit);
         let offset = request.offset;
         let agent = self.agent.clone();
         let cancel = request.cancel.clone();
@@ -558,8 +558,11 @@ impl MusicProvider for CommunityProvider {
             }
         }
         Ok(ProviderSearchPage {
+            next_offset: lists
+                .iter()
+                .any(|list| list.len() >= per_source)
+                .then_some(offset.saturating_add(per_source)),
             tracks,
-            next_offset: None,
         })
     }
 
@@ -633,6 +636,10 @@ macro_rules! with_headers {
 
 fn worker_panicked() -> ProviderError {
     ProviderError::new(ProviderErrorCode::Unknown, "search worker panicked")
+}
+
+fn search_per_source(limit: usize) -> usize {
+    limit.div_ceil(4).clamp(4, 25)
 }
 
 fn build_agent() -> ureq::Agent {
@@ -1816,6 +1823,15 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_page_size_scales_with_requested_limit() {
+        assert_eq!(search_per_source(24), 6);
+        assert_eq!(search_per_source(60), 15);
+        assert_eq!(search_per_source(100), 25);
+        assert_eq!(search_per_source(1), 4);
+        assert_eq!(search_per_source(500), 25);
+    }
 
     #[test]
     fn parses_search_payloads_from_four_platforms() {

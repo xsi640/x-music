@@ -12,7 +12,7 @@ use crate::{
     a11y::FocusKey,
     app::{OnlineSearchStatus, SearchSource, XMusicApp},
     components::{
-        A11yState, AccessibleControl, row_play_requested, spinner_icon,
+        A11yState, AccessibleControl, row_play_requested, spinner_icon, text_tooltip,
         pages::{self, TrackPlayContext},
     },
     icons,
@@ -864,6 +864,7 @@ struct SearchRowSpec {
     a11y_label: String,
     loading: bool,
     active: bool,
+    online_add_index: Option<usize>,
 }
 
 fn search_track_row(
@@ -882,7 +883,11 @@ fn search_track_row(
         a11y_label,
         loading,
         active,
+        online_add_index,
     } = spec;
+    let locale = app.locale();
+    let title_for_add = title.clone();
+    let add_element_id = format!("{element_id}-add");
     let playing = active && app.is_playing();
     let row_border = if active || loading {
         theme.accent_border
@@ -1014,6 +1019,40 @@ fn search_track_row(
                 .child(text),
         );
     }
+    if let Some(index) = online_add_index {
+        let label = tr(locale, MessageKey::DiscoverAddToPlaylist).to_owned();
+        let aria_label = trf(
+            locale,
+            MessageKey::AddOnlineToPlaylistAria,
+            &[("title", title_for_add.as_str())],
+        );
+        let hover_bg = theme.panel_hover;
+        let icon_color = theme.text_muted;
+        let add_button = div()
+            .id(add_element_id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(30.0))
+            .rounded(px(theme.radius_sm))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .tooltip(text_tooltip(label, theme))
+            .a11y(
+                app,
+                cx,
+                FocusKey::scoped("search.online.add", index.to_string()),
+                Role::Button,
+                aria_label,
+                A11yState::None,
+            )
+            .a11y_activate(cx, move |app, window, cx| {
+                app.open_add_to_playlist_for_online_result(index, window, cx);
+            })
+            .child(icons::icon(icons::PLUS, 14.0, icon_color));
+        row = row.child(add_button);
+    }
     row
 }
 
@@ -1065,6 +1104,7 @@ fn local_track_list(
                 a11y_label,
                 loading: false,
                 active,
+                online_add_index: None,
             },
             move |app, _window, cx, click_count| {
                 if click_count.is_some() && app.is_track_active(track_id) && app.is_playing() {
@@ -1206,6 +1246,7 @@ fn render_online_results_panel(
                         a11y_label,
                         loading,
                         active,
+                        online_add_index: Some(index),
                     },
                     move |app, _window, cx, click_count| {
                         if click_count.is_some()
@@ -1219,14 +1260,51 @@ fn render_online_results_panel(
                 );
                 list = list.child(row);
             }
-            div()
+            let mut panel = div()
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
                 .child(section_header(theme, section_title, Some(count), None, None))
-                .child(list)
+                .child(list);
+            if app.online_has_more() {
+                let loading_more = app.online_loading_more();
+                let label = tr(
+                    locale,
+                    if loading_more {
+                        MessageKey::SearchOnlineLoadingMore
+                    } else {
+                        MessageKey::SearchOnlineLoadMore
+                    },
+                )
+                .to_owned();
+                let load_more = pages::secondary_button(
+                    "search-online-load-more",
+                    label,
+                    None,
+                    theme,
+                )
+                .when(loading_more, |el| el.opacity(0.65))
+                .a11y(
+                    app,
+                    cx,
+                    FocusKey::named("search.online.load_more"),
+                    Role::Button,
+                    tr(locale, MessageKey::SearchOnlineLoadMore),
+                    A11yState::None,
+                )
+                .a11y_activate(cx, |app, _, cx| app.load_more_online_results(cx));
+                panel = panel.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .pt(px(4.0))
+                        .child(load_more),
+                );
+            }
+            panel
         }
     }
 }

@@ -260,6 +260,27 @@ fn sanitize_library(library: &mut Library) {
             track.local = true;
         }
     }
+    let local_track_ids: HashSet<TrackId> = library
+        .local_sources
+        .iter()
+        .map(|source| source.track_id)
+        .collect();
+    library.online_sources.retain_mut(|source| {
+        trim_in_place(&mut source.provider_id);
+        trim_in_place(&mut source.remote_id);
+        track_ids.contains(&source.track_id)
+            && !local_track_ids.contains(&source.track_id)
+            && !source.provider_id.is_empty()
+            && !source.remote_id.is_empty()
+            && source.provider_id.len() <= 96
+            && source.remote_id.len() <= 1024
+            && !source.provider_id.chars().any(char::is_control)
+            && !source.remote_id.chars().any(char::is_control)
+    });
+    let mut seen_online_sources = HashSet::new();
+    library
+        .online_sources
+        .retain(|source| seen_online_sources.insert(source.track_id));
 
     library.ignored_local_tracks.retain_mut(|ignored| {
         trim_in_place(&mut ignored.path);
@@ -436,7 +457,7 @@ fn trim_in_place(value: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LocalSource, Playlist, PlaylistId, RepeatMode, Track};
+    use crate::{LocalSource, OnlineSource, Playlist, PlaylistId, RepeatMode, Track};
 
     fn track(id: u32, duration_ms: u32) -> Track {
         Track {
@@ -1050,6 +1071,45 @@ mod tests {
         );
         assert!(restored.library.track(TrackId(7)).unwrap().local);
         assert!(restored.library.is_track_visible(TrackId(7)));
+    }
+
+    #[test]
+    fn online_sources_roundtrip_trim_and_drop_invalid_entries() {
+        let mut state = state_with_tracks(vec![track(1, 180_000), track(2, 180_000)]);
+        state.library.online_sources = vec![
+            OnlineSource {
+                track_id: TrackId(1),
+                provider_id: " community ".to_owned(),
+                remote_id: " wy:123 ".to_owned(),
+            },
+            OnlineSource {
+                track_id: TrackId(1),
+                provider_id: "duplicate".to_owned(),
+                remote_id: "remote".to_owned(),
+            },
+            OnlineSource {
+                track_id: TrackId(2),
+                provider_id: " ".to_owned(),
+                remote_id: "remote".to_owned(),
+            },
+            OnlineSource {
+                track_id: TrackId(99),
+                provider_id: "community".to_owned(),
+                remote_id: "missing".to_owned(),
+            },
+        ];
+        let json = PersistedState::from_state(&state)
+            .to_json()
+            .expect("online sources should serialize");
+        let restored = restore_state(&json).expect("online sources should restore");
+        assert_eq!(
+            restored.library.online_sources,
+            vec![OnlineSource {
+                track_id: TrackId(1),
+                provider_id: "community".to_owned(),
+                remote_id: "wy:123".to_owned(),
+            }]
+        );
     }
 
     #[test]

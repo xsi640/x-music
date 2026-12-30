@@ -581,6 +581,16 @@ pub struct LocalSource {
     pub cover_path: Option<String>,
 }
 
+/// Persisted metadata for an online track that is not downloaded yet (for
+/// example a track saved into a playlist from online search).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnlineSource {
+    pub track_id: TrackId,
+    pub provider_id: String,
+    pub remote_id: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IgnoredLocalTrack {
@@ -604,6 +614,7 @@ pub struct Library {
     pub settings: Settings,
     pub local_roots: Vec<String>,
     pub local_sources: Vec<LocalSource>,
+    pub online_sources: Vec<OnlineSource>,
     /// Local/CUE tracks removed from the library view without deleting files.
     pub ignored_local_tracks: Vec<IgnoredLocalTrack>,
 }
