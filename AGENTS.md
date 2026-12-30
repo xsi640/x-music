@@ -23,7 +23,7 @@
 | `x-music-i18n` | 所有用户可见文案、无障碍名称、错误提示、数量/日期/时长格式都必须走 `MessageKey` + `tr`/`trf`；改文案同步中英文并保持英文语法正确。 |
 | `x-music-app` | `XMusicApp` + `AppState` 是唯一事实来源，状态/动作集中在 `app.rs`；常用数据路径为 `app.state.library.tracks/playlists/track(id)/local_sources/local_roots`，没有 `app.state.tracks`/`app.track(id)`。 |
 | 组件 | `components/*.rs` 统一 `render(app: &mut XMusicApp, window: &mut Window, cx: &mut Context<XMusicApp>)`；外壳 `titlebar/sidebar/player_dock/lyrics_panel`，页面/弹层其余文件；复用 `components/mod.rs` 共享控件。滚动区域用 `components/scrollbar.rs` 的统一滚动条。 |
-| 专用模块 | `responsive.rs` 的度量类型是 **`LayoutMetrics`**，统一经 `XMusicApp::metrics()`；`text_input.rs` 保持 IME/选区/UTF-16 安全；`operations.rs` 管统一右下角延迟操作进度；`storage.rs` 管原子写/坏文件隔离/重试/flush；`system.rs` 仅 Windows 托盘/媒体键；`theme.rs` 只有主题令牌。 |
+| 专用模块 | `responsive.rs` 的度量类型是 **`LayoutMetrics`**，统一经 `XMusicApp::metrics()`；`text_input.rs` 保持 IME/选区/UTF-16 安全；`operations.rs` 管统一右下角延迟操作进度；`storage.rs` 管原子写/坏文件隔离/重试/flush；`updater.rs` 管启动检查、下载校验与 Windows 重启替换；`system.rs` 仅 Windows 托盘/媒体键；`theme.rs` 只有主题令牌。 |
 | 资产 | `docs/`、`design/`、`vendor/gpui-macros/`、`vendor/ape-decoder/`、`crates/x-music-app/assets/backgrounds/`、`crates/x-music-app/assets/fonts/` 均属已跟踪资产，不要删除或当临时文件覆盖；背景 WebP 由 `design/tools/export-backgrounds.mjs` 生成（1920×1200，启动前同步预解码）；编辑用 `apply_patch`，保持最小聚焦改动。 |
 
 ## GPUI / 实现约束
@@ -38,7 +38,7 @@
 ## 验证与交接
 
 - 常用命令：`cargo check --workspace`、`cargo test --workspace --quiet`、`git diff --check`、`cargo run -p x-music-app`；`cargo fmt --all -- --check` 仍因历史源码未格式化失败，只在用户同意后做全仓格式化。
-- 当前基线（2026-12-30，`v0.0.3` 已由 GitHub Actions 发布并验证 exe/zip/SHA256SUMS 与正式产品发布说明；工作区应保持干净）：编译/测试通过 **211** 个（app 90、core 49、engine 62、i18n 10），`git diff --check` 通过；残余 dead-code/unused 警告。先修根因、先跑目标 crate 再跑 workspace；不得删功能、跳过测试、吞异常或空实现换绿。
+- 当前基线（2026-12-30，`v0.0.3` 已由 GitHub Actions 发布并验证 exe/zip/SHA256SUMS 与正式产品发布说明；工作区应保持干净）：编译/测试通过 **215** 个（app 94、core 49、engine 62、i18n 10），`git diff --check` 通过；残余 dead-code/unused 警告。先修根因、先跑目标 crate 再跑 workspace；不得删功能、跳过测试、吞异常或空实现换绿。
 - 音频输出必须经 `x-music-engine/src/playback/output.rs` 的进程级单线程 `x-music-audio-host` 创建/保存/释放 cpal 流，禁止在 `PlaybackEngine` 管理器线程直接枚举/创建默认设备（cpal 0.15 WASAPI 的 COM 枚举器跨线程会崩溃；无音频设备 runner 已实际复现）。播放输出必须保留 20ms 主增益淡入/淡出（起播/恢复/切歌/seek 淡入，暂停/停止先淡出再到静音），不要在回调中硬切 `active`/`paused`。
 - UI 改动不能只凭编译宣称完成：需在 Windows 实际启动并检查 960×640 / 1120×720 / ≥1360、四主题、中英文、滚动/焦点/弹窗/歌词/队列/多选/拖放/IME/托盘/媒体键。当前已完成编译/单测/多格式集成/真实 WAV 与 APE 区间引擎/`E:\music` 扫描/四主题背景 1120×720 抓图与 Aurora 960×640、Neon 1360×760 有限冒烟；完整视觉、听音、在线缓存重启、托盘/媒体键、IME 与 CUE 应用内流程仍未人工验收。
 - 汇报简洁中文：先说结果，再说验证与风险；不得把局部检查表述为完整验收。子 Agent 局部结果必须由主 Agent 看 diff 并复跑 workspace 后才采信。

@@ -4,7 +4,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, Sender, TryRecvError},
     },
     time::{Duration, Instant},
 };
@@ -40,6 +40,7 @@ use crate::{
     system::{SystemCommand, SystemIntegration, TrayState},
     text_input::{InputStyle, TextInput},
     theme::Theme,
+    updater::{self, StagedUpdate, UpdateCheckOutcome},
 };
 
 pub const TOAST_DURATION_MS: u16 = 4_000;
@@ -411,6 +412,8 @@ pub struct XMusicApp {
     online_search_rx: Receiver<OnlineSearchOutcome>,
     online_job_tx: Sender<OnlineJobOutcome>,
     online_job_rx: Receiver<OnlineJobOutcome>,
+    pub pending_update: Option<StagedUpdate>,
+    update_rx: Receiver<UpdateCheckOutcome>,
     online_tracks: HashMap<TrackId, OnlineTrackMeta>,
     online_audio_paths: HashMap<TrackId, PathBuf>,
     online_streams: HashMap<TrackId, StreamWait>,
@@ -485,6 +488,18 @@ impl XMusicApp {
         let (scan_progress_tx, scan_progress_rx) = mpsc::channel();
         let (online_search_tx, online_search_rx) = mpsc::channel();
         let (online_job_tx, online_job_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
+        if updater::update_checks_enabled() {
+            let _ = std::thread::Builder::new()
+                .name("x-music-update".to_owned())
+                .spawn(move || {
+                    updater::cleanup_after_restart();
+                    std::thread::sleep(Duration::from_millis(
+                        updater::UPDATE_STARTUP_DELAY_MS,
+                    ));
+                    updater::run_update_check(env!("CARGO_PKG_VERSION"), update_tx);
+                });
+        }
         let mut providers = ProviderRegistry::new();
         providers.register(Arc::new(CommunityProvider::new()));
         let startup_roots = normalized_roots(state.library.local_roots.clone());
@@ -791,6 +806,8 @@ impl XMusicApp {
             online_search_rx,
             online_job_tx,
             online_job_rx,
+            pending_update: None,
+            update_rx,
             online_tracks: HashMap::new(),
             online_audio_paths: HashMap::new(),
             online_streams: HashMap::new(),
@@ -4055,6 +4072,62 @@ impl XMusicApp {
         cx.notify();
     }
 
+    pub fn restart_for_update(&mut self, cx: &mut Context<Self>) {
+        let Some(update) = self.pending_update.clone() else {
+            return;
+        };
+        match updater::launch_apply_update(&update) {
+            Ok(()) => {
+                self.pending_update = None;
+                cx.quit();
+            }
+            Err(error) => {
+                updater::log_error(&format!("restart update failed: {error}"));
+                self.notify_key_kind(
+                    MessageKey::UpdateRestartFailed,
+                    ToastKind::Error,
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub fn skip_update_version(&mut self, cx: &mut Context<Self>) {
+        let Some(update) = self.pending_update.clone() else {
+            return;
+        };
+        match updater::skip_version(&update) {
+            Ok(()) => {
+                self.pending_update = None;
+                cx.notify();
+            }
+            Err(error) => {
+                updater::log_error(&format!("skip update failed: {error}"));
+                self.notify_key_kind(MessageKey::UpdateSkipFailed, ToastKind::Error, cx);
+            }
+        }
+    }
+
+    fn poll_update_result(&mut self, cx: &mut Context<Self>) {
+        loop {
+            match self.update_rx.try_recv() {
+                Ok(UpdateCheckOutcome::Ready(update)) => {
+                    if self
+                        .pending_update
+                        .as_ref()
+                        .map(|pending| pending.tag.as_str())
+                        != Some(update.tag.as_str())
+                    {
+                        self.pending_update = Some(update);
+                        cx.notify();
+                    }
+                }
+                Ok(UpdateCheckOutcome::UpToDate) | Ok(UpdateCheckOutcome::Failed(_)) => {}
+                Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
     pub fn sync_text_inputs(&mut self, cx: &mut Context<Self>) {
         let style = input_style(&self.theme);
         let create_style = create_input_style(&self.theme);
@@ -4134,6 +4207,7 @@ impl XMusicApp {
         self.tick_online_search(delta_ms);
         self.poll_online_search();
         self.poll_online_jobs(cx);
+        self.poll_update_result(cx);
         self.tick_playback(delta_ms, cx);
         let expired = if let Some(toast) = self.toast.as_mut() {
             let remaining = u32::from(toast.remaining_ms).saturating_sub(delta_ms);

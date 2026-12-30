@@ -11,6 +11,7 @@ mod storage;
 mod system;
 mod text_input;
 mod theme;
+mod updater;
 
 use std::borrow::Cow;
 

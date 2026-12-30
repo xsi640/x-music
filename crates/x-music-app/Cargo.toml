@@ -14,6 +14,8 @@ gpui = "0.3.0"
 gpui_platform = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["webp"] }
 unicode-segmentation = "1"
+sha2 = "0.11"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "gzip"] }
 x-music-core = { path = "../x-music-core" }
 x-music-engine = { path = "../x-music-engine" }
 x-music-i18n = { path = "../x-music-i18n" }

@@ -23,6 +23,7 @@ use crate::{
     operations::{OperationActivity, OperationKind, operation_segments},
     text_input::TextInput,
     theme::Theme,
+    updater::StagedUpdate,
 };
 
 struct PickerPlaylist {
@@ -1281,6 +1282,7 @@ fn toast_card(
     cx: &mut Context<XMusicApp>,
     right: f32,
     raised: bool,
+    stack_offset: f32,
 ) -> impl IntoElement + use<> {
     let (icon, tone, tone_soft, tone_border) = match kind {
         ToastKind::Info => (
@@ -1304,7 +1306,8 @@ fn toast_card(
     };
     let bottom = PLAYER_DOCK_HEIGHT
         + 14.0
-        + if raised { 112.0 } else { 0.0 };
+        + if raised { 112.0 } else { 0.0 }
+        + stack_offset;
     let card = div()
         .id("xmusic-toast")
         .absolute()
@@ -1378,6 +1381,179 @@ fn toast_card(
     card.with_animation(
         "xmusic-toast-enter",
         Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+        move |el, delta| {
+            let progress = delta.clamp(0.0, 1.0);
+            el.opacity(progress)
+                .bottom(px(bottom - 8.0 * (1.0 - progress)))
+        },
+    )
+}
+
+fn update_prompt_button(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    id: &'static str,
+    focus_key: FocusKey,
+    label: String,
+    primary: bool,
+    action: impl Fn(&mut XMusicApp, &mut Window, &mut Context<XMusicApp>) + 'static,
+) -> Stateful<Div> {
+    let theme = app.theme().clone();
+    let bg = if primary {
+        theme.accent_soft
+    } else {
+        theme.panel_strong
+    };
+    let border = if primary {
+        theme.accent_border
+    } else {
+        theme.border
+    };
+    let color = if primary { theme.accent } else { theme.text };
+    let hover = if primary {
+        theme.accent_soft.opacity(0.75)
+    } else {
+        theme.panel_hover
+    };
+    let aria_label = label.clone();
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(30.0))
+        .px(px(12.0))
+        .rounded(px(theme.radius_md))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(px(16.0))
+                .font(theme.ui_font(560.0))
+                .text_color(color)
+                .child(label),
+        )
+        .a11y(app, cx, focus_key, Role::Button, aria_label, A11yState::None)
+        .a11y_activate(cx, action)
+}
+
+fn update_prompt_card(
+    app: &mut XMusicApp,
+    update: StagedUpdate,
+    theme: &Theme,
+    locale: Locale,
+    cx: &mut Context<XMusicApp>,
+    right: f32,
+    raised: bool,
+) -> impl IntoElement + use<> {
+    let tag = update.tag.clone();
+    let title = trf(
+        locale,
+        MessageKey::UpdateReadyTitle,
+        &[("version", tag.as_str())],
+    )
+    .to_owned();
+    let body = tr(locale, MessageKey::UpdateReadyBody).to_owned();
+    let skip_label = tr(locale, MessageKey::UpdateSkipVersion).to_owned();
+    let restart_label = tr(locale, MessageKey::UpdateRestartNow).to_owned();
+    let bottom = PLAYER_DOCK_HEIGHT + 14.0 + if raised { 112.0 } else { 0.0 };
+    let skip_button = update_prompt_button(
+        app,
+        cx,
+        "update-skip",
+        FocusKey::named("update.skip"),
+        skip_label,
+        false,
+        |app, _, cx| app.skip_update_version(cx),
+    );
+    let restart_button = update_prompt_button(
+        app,
+        cx,
+        "update-restart",
+        FocusKey::named("update.restart"),
+        restart_label,
+        true,
+        |app, _, cx| app.restart_for_update(cx),
+    );
+    let card = div()
+        .id("xmusic-update-prompt")
+        .absolute()
+        .right(px(right))
+        .bottom(px(bottom))
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .w(px(340.0))
+        .max_w(px(360.0))
+        .min_w(px(280.0))
+        .p(px(14.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.accent_border)
+        .bg(theme.panel_solid)
+        .shadow(theme.soft_shadow())
+        .role(Role::Status)
+        .accessibility_id("xmusic-update-prompt")
+        .aria_label(title.clone())
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(30.0))
+                        .rounded(px(theme.radius_md))
+                        .border_1()
+                        .border_color(theme.accent_border)
+                        .bg(theme.accent_soft)
+                        .child(icons::icon(icons::CHECK, 15.0, theme.accent)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .line_height(px(17.0))
+                                .font(theme.ui_font(620.0))
+                                .text_color(theme.text)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .line_height(px(16.0))
+                                .text_color(theme.text_muted)
+                                .child(body),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.0))
+                .child(skip_button)
+                .child(restart_button),
+        );
+    card.with_animation(
+        "xmusic-update-prompt-enter",
+        Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint()),
         move |el, delta| {
             let progress = delta.clamp(0.0, 1.0);
             el.opacity(progress)
@@ -1810,6 +1986,11 @@ pub fn render(
     } else {
         None
     };
+    let pending_update = if !create_open && !add_open {
+        app.pending_update.clone()
+    } else {
+        None
+    };
     let show_operations = !create_open && !add_open && app.operations.has_visible();
     let visible_operations: Vec<OperationActivity> = if show_operations {
         app.operations.visible_activities().cloned().collect()
@@ -1824,6 +2005,7 @@ pub fn render(
         && confirm_action.is_none()
         && toast.is_none()
         && visible_operations.is_empty()
+        && pending_update.is_none()
     {
         return div().into_any_element();
     }
@@ -2237,6 +2419,18 @@ pub fn render(
         18.0
     };
     let has_toast = toast.is_some();
+    let update_stack_offset = if pending_update.is_some() { 124.0 } else { 0.0 };
+    if let Some(update) = pending_update {
+        layer = layer.child(update_prompt_card(
+            app,
+            update,
+            &theme,
+            locale,
+            cx,
+            queue_offset,
+            show_selection,
+        ));
+    }
     if let Some((text, kind)) = toast {
         layer = layer.child(toast_card(
             app,
@@ -2247,10 +2441,11 @@ pub fn render(
             cx,
             queue_offset,
             show_selection,
+            update_stack_offset,
         ));
     }
     if !visible_operations.is_empty() {
-        let toast_offset = if has_toast { 68.0 } else { 0.0 };
+        let toast_offset = if has_toast { 68.0 } else { 0.0 } + update_stack_offset;
         layer = layer.child(operations_card(
             &theme,
             locale,
