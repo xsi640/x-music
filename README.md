@@ -51,9 +51,10 @@ X-MUSIC 是一款面向 Windows 10/11 的本地优先桌面音乐播放器。它
 
 - 默认窗口 **1120×720**，最小支持 **960×640**。
 - 按窗口宽度真实重排，而非整体缩放：
-  - **Compact**（`<1120px`）：64px 图标侧栏，歌词以抽屉呈现；
-  - **Medium**（`1120–1359px`）：196px 侧栏与内联歌词栏；
-  - **Wide**（`≥1360px`）：224px 侧栏与更宽松的歌词栏。
+  - **Compact**（`<1120px`）：64px 图标侧栏；
+  - **Medium**（`1120–1359px`）：196px 侧栏；
+  - **Wide**（`≥1360px`）：224px 侧栏；
+  - 歌词打开时中央区域切换为“歌曲播放界面”，播放队列使用右侧抽屉。
 
 ### 中英双语与可访问性
 
@@ -92,7 +93,7 @@ X-MUSIC 是一款面向 Windows 10/11 的本地优先桌面音乐播放器。它
 - 或直接下载单文件 `x-music-app.exe`；
 - 发布页同时提供 `SHA256SUMS.txt` 与正式发布说明。
 
-最新版本：[X-MUSIC v0.0.2 正式发布](docs/releases/v0.0.2.md)。
+最新版本：[X-MUSIC v0.0.3 正式发布](docs/releases/v0.0.3.md)。
 
 ### 快速上手
 
@@ -131,6 +132,7 @@ X-MUSIC 是一款面向 Windows 10/11 的本地优先桌面音乐播放器。它
 - [功能设计规范](docs/design/functional-design.md)
 - [多语言与本地化规范](docs/design/internationalization.md)
 - [竞品功能基准](docs/design/competitive-benchmark.md)
+- [v0.0.3 发布说明](docs/releases/v0.0.3.md)
 - [v0.0.2 发布说明](docs/releases/v0.0.2.md)
 
 ## 致谢与许可
