@@ -378,7 +378,6 @@ pub struct XMusicApp {
     pub create_error: Option<MessageKey>,
     pub add_playlist_error: Option<MessageKey>,
     pub selected_create_tracks: Vec<TrackId>,
-    pub search_filter: SearchFilter,
     pub search_source: SearchSource,
     pub settings_section: SettingsSection,
     pub library_filter: LibraryFilter,
@@ -418,6 +417,7 @@ pub struct XMusicApp {
     pub pending_update: Option<StagedUpdate>,
     update_rx: Receiver<UpdateCheckOutcome>,
     online_tracks: HashMap<TrackId, OnlineTrackMeta>,
+    search_materialized_online_ids: HashSet<TrackId>,
     online_audio_paths: HashMap<TrackId, PathBuf>,
     online_streams: HashMap<TrackId, StreamWait>,
     online_pending_audio: HashSet<TrackId>,
@@ -795,7 +795,6 @@ impl XMusicApp {
             create_error: None,
             add_playlist_error: None,
             selected_create_tracks: Vec::new(),
-            search_filter: SearchFilter::All,
             search_source: SearchSource::Local,
             settings_section: SettingsSection::Appearance,
             library_filter: LibraryFilter::All,
@@ -835,6 +834,7 @@ impl XMusicApp {
             pending_update: None,
             update_rx,
             online_tracks,
+            search_materialized_online_ids: HashSet::new(),
             online_audio_paths: HashMap::new(),
             online_streams: HashMap::new(),
             online_pending_audio: HashSet::new(),
@@ -960,6 +960,19 @@ impl XMusicApp {
         self.online_loading_more
     }
 
+    pub fn online_search_tracks(&self) -> Vec<Track> {
+        self.online_results
+            .iter()
+            .filter_map(|item| {
+                let track_id = self.online_track_lookup.get(&(
+                    item.provider_id.clone(),
+                    item.track.id.clone(),
+                ))?;
+                self.state.library.track(*track_id).cloned()
+            })
+            .collect()
+    }
+
     pub fn has_enabled_online_provider(&self) -> bool {
         self.providers.providers().iter().any(|provider| {
             provider.capabilities().search_tracks && self.provider_enabled(provider.id())
@@ -1003,13 +1016,25 @@ impl XMusicApp {
         state
             .library
             .tracks
-            .retain(|track| !online_ids.contains(&track.id) || keep_online.contains(&track.id));
-        let kept_track_ids: HashSet<TrackId> =
-            state.library.tracks.iter().map(|track| track.id).collect();
+            .retain(|track| {
+                !online_ids.contains(&track.id)
+                    || keep_online.contains(&track.id)
+                    || track.liked
+            });
+        let kept_online_ids: HashSet<TrackId> = state
+            .library
+            .tracks
+            .iter()
+            .filter(|track| {
+                online_ids.contains(&track.id)
+                    && (keep_online.contains(&track.id) || track.liked)
+            })
+            .map(|track| track.id)
+            .collect();
         state
             .library
             .online_sources
-            .retain(|source| keep_online.contains(&source.track_id) && kept_track_ids.contains(&source.track_id));
+            .retain(|source| kept_online_ids.contains(&source.track_id));
         state
     }
 
@@ -1137,6 +1162,7 @@ impl XMusicApp {
         results
             .track_ids
             .into_iter()
+            .filter(|id| !self.search_materialized_online_ids.contains(id))
             .filter(|id| self.state.library.is_track_visible(*id))
             .filter_map(|id| self.state.library.track(id).cloned())
             .collect()
@@ -1262,6 +1288,7 @@ impl XMusicApp {
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.navigate(route);
+        self.sync_search_online_tracks_for_route();
         sync_recent_view_snapshot(
             self.state.route,
             &self.state.library.recent_ids,
@@ -1274,6 +1301,7 @@ impl XMusicApp {
     pub fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.open_playlist(id);
+        self.sync_search_online_tracks_for_route();
         sync_recent_view_snapshot(
             self.state.route,
             &self.state.library.recent_ids,
@@ -1286,6 +1314,7 @@ impl XMusicApp {
     pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.toggle_settings();
+        self.sync_search_online_tracks_for_route();
         sync_recent_view_snapshot(
             self.state.route,
             &self.state.library.recent_ids,
@@ -1298,6 +1327,7 @@ impl XMusicApp {
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.back();
+        self.sync_search_online_tracks_for_route();
         sync_recent_view_snapshot(
             self.state.route,
             &self.state.library.recent_ids,
@@ -1310,6 +1340,7 @@ impl XMusicApp {
     pub fn forward(&mut self, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.forward();
+        self.sync_search_online_tracks_for_route();
         sync_recent_view_snapshot(
             self.state.route,
             &self.state.library.recent_ids,
@@ -3397,6 +3428,8 @@ impl XMusicApp {
         if let Some(cancel) = self.online_search_cancel.take() {
             cancel.cancel();
         }
+        self.cleanup_search_online_tracks();
+        self.reset_selection_for_navigation();
         self.operations.finish(OperationKind::OnlineSearch);
         self.online_search_pending_ms = None;
         self.online_search_seq = self.online_search_seq.wrapping_add(1);
@@ -3410,6 +3443,8 @@ impl XMusicApp {
         if let Some(cancel) = self.online_search_cancel.take() {
             cancel.cancel();
         }
+        self.cleanup_search_online_tracks();
+        self.reset_selection_for_navigation();
         self.operations.finish(OperationKind::OnlineSearch);
         let query = self.query.trim().to_owned();
         self.online_results.clear();
@@ -3512,6 +3547,7 @@ impl XMusicApp {
                     });
                     if outcome.offset == 0 {
                         self.online_results = items.collect();
+                        self.materialize_online_search_tracks(0);
                     } else {
                         let mut seen: HashSet<(String, String)> = self
                             .online_results
@@ -3523,6 +3559,7 @@ impl XMusicApp {
                                 )
                             })
                             .collect();
+                        let start_index = self.online_results.len();
                         for item in items {
                             let key = (
                                 item.track.title.trim().to_lowercase(),
@@ -3532,6 +3569,7 @@ impl XMusicApp {
                                 self.online_results.push(item);
                             }
                         }
+                        self.materialize_online_search_tracks(start_index);
                     }
                     self.online_next_offset = next_offset;
                     self.online_loading_more = false;
@@ -3614,6 +3652,96 @@ impl XMusicApp {
     pub fn retry_online_search(&mut self, cx: &mut Context<Self>) {
         self.start_online_search();
         cx.notify();
+    }
+
+    fn materialize_online_search_tracks(&mut self, start: usize) {
+        let items: Vec<OnlineSearchItem> = self.online_results.iter().skip(start).cloned().collect();
+        for item in &items {
+            let key = (item.provider_id.clone(), item.track.id.clone());
+            let existed = self
+                .online_track_lookup
+                .get(&key)
+                .is_some_and(|id| self.state.library.track(*id).is_some());
+            let track_id = self.ensure_online_search_item_track(item);
+            if !existed {
+                self.search_materialized_online_ids.insert(track_id);
+            }
+        }
+    }
+
+    fn cleanup_search_online_tracks(&mut self) {
+        if self.search_materialized_online_ids.is_empty() {
+            return;
+        }
+        let referenced: HashSet<TrackId> = self
+            .state
+            .library
+            .playlists
+            .iter()
+            .flat_map(|playlist| playlist.track_ids.iter().copied())
+            .chain(self.state.library.recent_ids.iter().copied())
+            .chain(self.state.playback.queue.iter().copied())
+            .collect();
+        let pending_targets: HashSet<TrackId> = self
+            .add_to_playlist_targets
+            .iter()
+            .copied()
+            .chain(self.add_to_playlist_for)
+            .collect();
+        let current = self.state.playback.current_id();
+        let ids = std::mem::take(&mut self.search_materialized_online_ids);
+        for id in ids {
+            let keep = referenced.contains(&id)
+                || pending_targets.contains(&id)
+                || current == Some(id)
+                || self
+                    .state
+                    .library
+                    .track(id)
+                    .is_some_and(|track| track.liked)
+                || self.state.library.is_local_source_track(id);
+            if keep {
+                self.search_materialized_online_ids.insert(id);
+                continue;
+            }
+            self.state.library.tracks.retain(|track| track.id != id);
+            self.state
+                .library
+                .online_sources
+                .retain(|source| source.track_id != id);
+            self.online_tracks.remove(&id);
+            self.online_track_lookup.retain(|_, track_id| *track_id != id);
+            self.local_covers.remove(&id);
+            self.online_covers.remove(&id);
+            self.online_lyrics_loaded.remove(&id);
+            self.local_lyrics_loaded.remove(&id);
+            self.online_cover_loaded.remove(&id);
+        }
+        self.selected_track_ids
+            .retain(|id| self.state.library.track(*id).is_some());
+        if self
+            .selection_anchor
+            .is_some_and(|id| self.state.library.track(id).is_none())
+        {
+            self.selection_anchor = None;
+        }
+        if self
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| self.state.library.track(menu.track_id).is_none())
+        {
+            self.context_menu = None;
+        }
+    }
+
+    fn sync_search_online_tracks_for_route(&mut self) {
+        if self.state.route == Route::Search {
+            if !self.online_results.is_empty() {
+                self.materialize_online_search_tracks(0);
+            }
+        } else {
+            self.cleanup_search_online_tracks();
+        }
     }
 
     pub fn play_online_result(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -4220,14 +4348,10 @@ impl XMusicApp {
         }
     }
 
-    pub fn set_search_filter(&mut self, filter: SearchFilter, cx: &mut Context<Self>) {
-        self.search_filter = filter;
-        cx.notify();
-    }
-
     pub fn set_search_source(&mut self, source: SearchSource, cx: &mut Context<Self>) {
         if self.search_source != source {
             self.search_source = source;
+            self.reset_selection_for_navigation();
             cx.notify();
         }
     }

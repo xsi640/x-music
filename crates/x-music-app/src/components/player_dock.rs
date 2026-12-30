@@ -363,10 +363,13 @@ pub fn render(
                 FocusKey::named("player.open_now_playing"),
                 Role::Button,
                 open_view_label.clone(),
-                A11yState::None,
+                A11yState::Toggled(app.lyrics_open),
             )
             .tooltip(text_tooltip(open_view_label, &theme))
-            .a11y_activate(cx, |app, _, cx| app.set_lyrics_open(true, cx))
+            .a11y_activate(cx, |app, _, cx| {
+                let open = !app.lyrics_open;
+                app.set_lyrics_open(open, cx);
+            })
             .child(covers::track_cover(
                 track.cover,
                 cover_path.as_deref(),
