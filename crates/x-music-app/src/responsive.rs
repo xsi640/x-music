@@ -10,9 +10,7 @@ pub struct LayoutMetrics {
     pub breakpoint: Breakpoint,
     pub dense_height: bool,
     pub sidebar_width: f32,
-    pub lyrics_width: f32,
     pub show_sidebar_labels: bool,
-    pub lyrics_as_drawer: bool,
     pub horizontal_padding: f32,
     pub hero_cover: f32,
     pub hero_title: f32,
@@ -28,9 +26,7 @@ pub fn layout_for_size(width: f32, height: f32) -> LayoutMetrics {
             breakpoint: Breakpoint::Compact,
             dense_height: false,
             sidebar_width: 64.0,
-            lyrics_width: 286.0,
             show_sidebar_labels: false,
-            lyrics_as_drawer: true,
             horizontal_padding: 22.0,
             hero_cover: 176.0,
             hero_title: 38.0,
@@ -40,9 +36,7 @@ pub fn layout_for_size(width: f32, height: f32) -> LayoutMetrics {
             breakpoint: Breakpoint::Medium,
             dense_height: false,
             sidebar_width: 196.0,
-            lyrics_width: 272.0,
             show_sidebar_labels: true,
-            lyrics_as_drawer: false,
             horizontal_padding: 24.0,
             hero_cover: 184.0,
             hero_title: 42.0,
@@ -52,9 +46,7 @@ pub fn layout_for_size(width: f32, height: f32) -> LayoutMetrics {
             breakpoint: Breakpoint::Wide,
             dense_height: false,
             sidebar_width: 224.0,
-            lyrics_width: 306.0,
             show_sidebar_labels: true,
-            lyrics_as_drawer: false,
             horizontal_padding: 32.0,
             hero_cover: 224.0,
             hero_title: 50.0,
@@ -64,10 +56,10 @@ pub fn layout_for_size(width: f32, height: f32) -> LayoutMetrics {
     metrics
 }
 
-/// Inline lyrics keep enough room for multi-column grids only by default on
-/// wide windows; Compact uses the drawer and Medium defaults to collapsed.
-pub const fn default_lyrics_open(breakpoint: Breakpoint) -> bool {
-    matches!(breakpoint, Breakpoint::Wide)
+/// The now-playing view opens on demand from the player dock, the discover
+/// hero or the `L` shortcut so the current browsing page stays visible.
+pub const fn default_lyrics_open(_breakpoint: Breakpoint) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -85,11 +77,10 @@ mod tests {
     }
 
     #[test]
-    fn compact_mode_uses_icon_rail_and_lyrics_drawer() {
+    fn compact_mode_uses_icon_rail_and_narrow_sidebar() {
         let compact = layout_for_width(960.0);
         assert_eq!(compact.sidebar_width, 64.0);
         assert!(!compact.show_sidebar_labels);
-        assert!(compact.lyrics_as_drawer);
         assert!(layout_for_width(1120.0).sidebar_width > compact.sidebar_width);
     }
 
@@ -104,10 +95,10 @@ mod tests {
     }
 
     #[test]
-    fn inline_lyrics_default_open_only_on_wide_windows() {
+    fn now_playing_view_defaults_closed_across_breakpoints() {
         assert!(!default_lyrics_open(Breakpoint::Compact));
         assert!(!default_lyrics_open(Breakpoint::Medium));
-        assert!(default_lyrics_open(Breakpoint::Wide));
+        assert!(!default_lyrics_open(Breakpoint::Wide));
         assert!(!layout_for_size(1120.0, 720.0).dense_height);
     }
 }

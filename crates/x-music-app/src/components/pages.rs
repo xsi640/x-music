@@ -134,13 +134,7 @@ pub fn render(
 
 pub(crate) fn content_width(app: &XMusicApp) -> f32 {
     let metrics = app.metrics();
-    let inline_lyrics = if !metrics.lyrics_as_drawer && app.lyrics_open {
-        metrics.lyrics_width
-    } else {
-        0.0
-    };
-    (app.width - metrics.sidebar_width - inline_lyrics - metrics.horizontal_padding * 2.0)
-        .max(0.0)
+    (app.width - metrics.sidebar_width - metrics.horizontal_padding * 2.0).max(0.0)
 }
 
 pub(crate) fn playlist_cover_ids(app: &XMusicApp, playlist: &Playlist) -> Vec<CoverId> {

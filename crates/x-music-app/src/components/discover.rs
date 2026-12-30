@@ -160,7 +160,6 @@ pub fn render(
     let content_w = pages::content_width(app);
     let is_playing = app.is_playing();
     let lyrics_open = app.lyrics_open;
-    let inline_lyrics = !metrics.lyrics_as_drawer && lyrics_open;
     let current_track = app.current_track().cloned();
     let context_playlist = app
         .state
@@ -192,17 +191,9 @@ pub fn render(
         let cover_size = if stacked {
             content_w.min(236.0 * dense_scale).max(132.0 * dense_scale)
         } else if app.is_wide() {
-            if inline_lyrics {
-                (188.0 * dense_scale).max(148.0)
-            } else {
-                (metrics.hero_cover.max(196.0) * dense_scale).max(168.0)
-            }
+            (metrics.hero_cover.max(196.0) * dense_scale).max(168.0)
         } else if app.is_medium() {
-            if inline_lyrics {
-                (148.0 * dense_scale).max(120.0)
-            } else {
-                (metrics.hero_cover.max(168.0) * dense_scale).max(148.0)
-            }
+            (metrics.hero_cover.max(168.0) * dense_scale).max(148.0)
         } else {
             (metrics.hero_cover.max(164.0) * dense_scale).max(140.0)
         };

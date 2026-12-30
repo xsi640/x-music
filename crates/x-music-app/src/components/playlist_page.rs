@@ -101,31 +101,14 @@ fn toggle_action(
         .a11y(app, cx, key, Role::Button, aria_label, A11yState::Toggled(active))
 }
 
-fn cover_size_for(
-    breakpoint: Breakpoint,
-    inline_lyrics: bool,
-    content_w: f32,
-    dense: bool,
-) -> f32 {
+fn cover_size_for(breakpoint: Breakpoint, content_w: f32, dense: bool) -> f32 {
     let scale = if dense { 0.82 } else { 1.0 };
     let base: f32 = if content_w < 460.0 {
         156.0
     } else {
         match breakpoint {
-            Breakpoint::Wide => {
-                if inline_lyrics {
-                    188.0
-                } else {
-                    216.0
-                }
-            }
-            Breakpoint::Medium => {
-                if inline_lyrics {
-                    156.0
-                } else {
-                    184.0
-                }
-            }
+            Breakpoint::Wide => 216.0,
+            Breakpoint::Medium => 184.0,
             Breakpoint::Compact => 176.0,
         }
     };
@@ -228,7 +211,6 @@ pub fn render(
     let liked = playlist.liked;
     let pinned = playlist.pinned;
     let can_back = app.can_go_back();
-    let inline_lyrics = !metrics.lyrics_as_drawer && app.lyrics_open;
     let is_active_playlist = app.state.playback.context_playlist.as_ref() == Some(&playlist_id);
     let playing_this = is_active_playlist && app.is_playing();
 
@@ -265,14 +247,12 @@ pub fn render(
         )
     };
 
-    let cover_size = cover_size_for(metrics.breakpoint, inline_lyrics, content_w, dense);
+    let cover_size = cover_size_for(metrics.breakpoint, content_w, dense);
     let stacked = content_w < 460.0;
     let title_size = if stacked {
         metrics.hero_title.min(if dense { 28.0 } else { 32.0 })
     } else if content_w < 680.0 {
         metrics.hero_title.min(if dense { 32.0 } else { 36.0 })
-    } else if app.is_wide() && inline_lyrics {
-        metrics.hero_title.min(if dense { 38.0 } else { 44.0 })
     } else if dense {
         metrics.hero_title.min(42.0)
     } else {
@@ -709,24 +689,20 @@ mod tests {
     #[test]
     fn cover_size_scales_with_breakpoint_and_density() {
         assert!(
-            cover_size_for(Breakpoint::Compact, false, 900.0, false)
-                < cover_size_for(Breakpoint::Medium, false, 900.0, false)
+            cover_size_for(Breakpoint::Compact, 900.0, false)
+                < cover_size_for(Breakpoint::Medium, 900.0, false)
         );
         assert!(
-            cover_size_for(Breakpoint::Medium, true, 900.0, false)
-                <= cover_size_for(Breakpoint::Medium, false, 900.0, false)
+            cover_size_for(Breakpoint::Wide, 900.0, false)
+                >= cover_size_for(Breakpoint::Medium, 900.0, false)
         );
         assert!(
-            cover_size_for(Breakpoint::Wide, false, 900.0, false)
-                >= cover_size_for(Breakpoint::Medium, false, 900.0, false)
+            cover_size_for(Breakpoint::Wide, 900.0, true)
+                <= cover_size_for(Breakpoint::Wide, 900.0, false)
         );
         assert!(
-            cover_size_for(Breakpoint::Wide, false, 900.0, true)
-                <= cover_size_for(Breakpoint::Wide, false, 900.0, false)
-        );
-        assert!(
-            cover_size_for(Breakpoint::Wide, false, 400.0, false)
-                < cover_size_for(Breakpoint::Wide, false, 900.0, false)
+            cover_size_for(Breakpoint::Wide, 400.0, false)
+                < cover_size_for(Breakpoint::Wide, 900.0, false)
         );
     }
 }

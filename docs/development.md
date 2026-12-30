@@ -56,9 +56,10 @@ x-music/
 - 外壳组件：`titlebar`、`sidebar`、`player_dock`、`lyrics_panel`；页面与弹层分别位于 `pages.rs`、`settings.rs`、`discover.rs`、`search_page.rs`、`playlist_page.rs`、`create_playlist.rs`、`overlays.rs` 等。
 - 滚动区域使用统一 `components/scrollbar.rs` 滚动条；虚拟列表用 `scroll_top_from_offset()` 换算。
 - `responsive.rs` 的 `LayoutMetrics` 统一经 `XMusicApp::metrics()` 获取，按真实断点重排：
-  - Compact `<1120`：64px 图标侧栏、286px 歌词抽屉；
-  - Medium `1120..1360`：196px 侧栏、272px 内联歌词；
-  - Wide `>=1360`：224px 侧栏、306px 内联歌词；最小窗口 `960×640`，默认 `1120×720`。
+  - Compact `<1120`：64px 图标侧栏；
+  - Medium `1120..1360`：196px 侧栏；
+  - Wide `>=1360`：224px 侧栏；最小窗口 `960×640`，默认 `1120×720`。
+  - 歌词打开时中央区域切换为“歌曲播放界面”（左侧封面与歌曲信息，右侧歌词面板），队列保持右侧抽屉；不占用跨页面的固定右栏。
 - 主题：`theme.rs` 只定义令牌；四套主题（Aurora Glass、Neon Pulse、Vinyl Atelier、Editorial Mono）共享交互语义，不硬编码颜色或固定黑阴影。
 - 持久化与缓存：
   - 默认状态：`%APPDATA%\X-MUSIC\state.json`（schema v1）。

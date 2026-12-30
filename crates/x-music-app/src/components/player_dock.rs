@@ -346,12 +346,27 @@ pub fn render(
                 &[("title", track_title.as_str())],
             )
         };
-        div()
+        let open_view_label = tr(locale, MessageKey::NowPlayingEyebrow).to_owned();
+        let now_playing_button = div()
+            .id("dock-open-now-playing")
             .flex()
             .items_center()
             .gap(px(11.0))
             .min_w(px(0.0))
             .flex_1()
+            .rounded(px(theme.radius_md))
+            .cursor_pointer()
+            .hover(move |style| style.bg(theme.panel_hover))
+            .a11y(
+                app,
+                cx,
+                FocusKey::named("player.open_now_playing"),
+                Role::Button,
+                open_view_label.clone(),
+                A11yState::None,
+            )
+            .tooltip(text_tooltip(open_view_label, &theme))
+            .a11y_activate(cx, |app, _, cx| app.set_lyrics_open(true, cx))
             .child(covers::track_cover(
                 track.cover,
                 cover_path.as_deref(),
@@ -385,7 +400,14 @@ pub fn render(
                             .child(track.artist.clone())
                             .tooltip(text_tooltip(track.artist.clone(), &theme)),
                     ),
-            )
+            );
+        div()
+            .flex()
+            .items_center()
+            .gap(px(11.0))
+            .min_w(px(0.0))
+            .flex_1()
+            .child(now_playing_button)
             .when(!compact, |el| {
                 el.child(
                     div()

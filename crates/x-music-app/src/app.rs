@@ -275,17 +275,12 @@ pub(crate) fn list_focus_target(
     })
 }
 
-fn queue_focus_blocked_by_lyrics(lyrics_as_drawer: bool, lyrics_open: bool) -> bool {
-    lyrics_as_drawer && lyrics_open
-}
-
 fn should_restore_queue_focus(
     queue_open: bool,
     modal_open: bool,
-    lyrics_drawer_open: bool,
     target_rendered: bool,
 ) -> bool {
-    !queue_open && !modal_open && !lyrics_drawer_open && target_rendered
+    !queue_open && !modal_open && target_rendered
 }
 
 struct ScanOutcome {
@@ -364,6 +359,7 @@ pub struct XMusicApp {
     pub lyrics_follow: bool,
     pub lyrics_last_active: usize,
     pub lyrics_last_track: Option<TrackId>,
+    pub lyrics_last_viewport_height: f32,
     pub seek_dragging: bool,
     pub volume_dragging: bool,
     pub last_volume: f32,
@@ -743,6 +739,7 @@ impl XMusicApp {
             lyrics_follow: true,
             lyrics_last_active: 0,
             lyrics_last_track: None,
+            lyrics_last_viewport_height: 0.0,
             seek_dragging: false,
             volume_dragging: false,
             last_volume,
@@ -2910,7 +2907,7 @@ impl XMusicApp {
             self.close_track_context_menu(cx);
         } else if self.queue_open {
             self.close_queue(window, cx);
-        } else if self.metrics().lyrics_as_drawer && self.lyrics_open {
+        } else if self.lyrics_open {
             self.close_lyrics(window, cx);
         }
     }
@@ -3579,6 +3576,7 @@ impl XMusicApp {
         if open {
             self.queue_open = false;
             self.invalidate_queue_focus_restore();
+            self.lyrics_last_track = None;
             if let Some(id) = self.state.playback.current_id() {
                 self.ensure_local_lyrics(id, cx);
             }
@@ -3586,9 +3584,9 @@ impl XMusicApp {
         cx.notify();
     }
 
-    /// Close the lyrics surface from a pointer or keyboard dismissal. Return
+    /// Close the now-playing view from a pointer or keyboard dismissal. Return
     /// focus to the dock's lyrics toggle on the next frame instead of leaving
-    /// it on an unmounted close button or the page behind the compact drawer.
+    /// it on a page element that is no longer rendered.
     pub fn close_lyrics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.lyrics_open {
             return;
@@ -3612,13 +3610,14 @@ impl XMusicApp {
 
     pub fn toggle_lyrics_translation(&mut self, cx: &mut Context<Self>) {
         self.lyrics_translation = !self.lyrics_translation;
+        self.lyrics_last_track = None;
         cx.notify();
     }
 
     pub fn set_lyrics_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
         self.lyrics_follow = follow;
         if follow {
-            self.lyrics_last_track = self.state.playback.current_id();
+            self.lyrics_last_track = None;
             if let Some(track) = self.state.current_track() {
                 self.lyrics_last_active = track.active_lyric_index(self.state.playback.position_ms);
             }
@@ -3949,14 +3948,9 @@ impl XMusicApp {
             let Some(handle) = target.upgrade() else {
                 return;
             };
-            let lyrics_drawer_open = queue_focus_blocked_by_lyrics(
-                app.metrics().lyrics_as_drawer,
-                app.lyrics_open,
-            );
             if should_restore_queue_focus(
                 app.queue_open,
                 app.modal_open(),
-                lyrics_drawer_open,
                 handle.is_rendered(window),
             ) {
                 window.focus(&handle, cx);
@@ -3967,9 +3961,6 @@ impl XMusicApp {
     pub fn open_queue(&mut self, cx: &mut Context<Self>) {
         self.invalidate_queue_focus_restore();
         self.queue_open = true;
-        if self.metrics().lyrics_as_drawer {
-            self.lyrics_open = false;
-        }
         cx.notify();
     }
 
@@ -5056,7 +5047,6 @@ impl Render for XMusicApp {
         if std::mem::take(&mut self.queue_focus_return_pending)
             && !self.queue_open
             && !self.modal_open()
-            && !queue_focus_blocked_by_lyrics(metrics.lyrics_as_drawer, self.lyrics_open)
         {
             self.schedule_queue_focus_return(window, cx);
         }
@@ -5219,66 +5209,70 @@ impl Render for XMusicApp {
             .overflow_hidden()
             .child(components::sidebar::render(self, window, cx));
 
-        let page = div()
-            .id("xmusic-page")
-            .w_full()
-            .min_w(px(0.0))
-            .child(components::pages::render(self, window, cx));
-        let page = components::enter_rise(
-            route_page_animation_id(self.state.route),
-            page,
-            4.0,
-            140,
-        );
-        let content_scroll_area = div()
-            .id("xmusic-content-scroll")
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .w_full()
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&content_scroll)
-            .on_scroll(cx.listener(|_app, _event, _window, cx| cx.notify()))
-            .child(page);
-        let content = div()
-            .relative()
-            .flex()
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .flex_col()
-            .child(content_scroll_area)
-            .children(components::scrollbar::vertical(
-                self,
-                cx,
-                "xmusic-content-scrollbar",
-                &content_scroll,
-                &theme,
-                2.0,
+        let content = if self.lyrics_open {
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .h_full()
+                .flex_col()
+                .child(components::lyrics_panel::render(self, window, cx))
+        } else {
+            let page = div()
+                .id("xmusic-page")
+                .w_full()
+                .min_w(px(0.0))
+                .child(components::pages::render(self, window, cx));
+            let page = components::enter_rise(
+                route_page_animation_id(self.state.route),
+                page,
                 4.0,
-            ));
+                140,
+            );
+            let content_scroll_area = div()
+                .id("xmusic-content-scroll")
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .w_full()
+                .h_full()
+                .overflow_y_scroll()
+                .track_scroll(&content_scroll)
+                .on_scroll(cx.listener(|_app, _event, _window, cx| cx.notify()))
+                .child(page);
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .flex_col()
+                .child(content_scroll_area)
+                .children(components::scrollbar::vertical(
+                    self,
+                    cx,
+                    "xmusic-content-scrollbar",
+                    &content_scroll,
+                    &theme,
+                    2.0,
+                    4.0,
+                ))
+        };
 
-        let mut main_area = div()
+        let main_area = div()
             .flex_1()
             .min_w(px(0.0))
             .h_full()
             .flex()
             .flex_row()
-            .overflow_hidden();
-
-        main_area = main_area.child(content);
-        if !metrics.lyrics_as_drawer && self.lyrics_open {
-            main_area = main_area.child(components::lyrics_panel::render(self, window, cx));
-        }
+            .overflow_hidden()
+            .child(content);
         middle = middle.child(main_area);
         root = root
             .child(middle)
             .child(components::player_dock::render(self, window, cx));
-
-        if metrics.lyrics_as_drawer && self.lyrics_open {
-            root = root.child(components::lyrics_panel::render(self, window, cx));
-        }
 
         if self.create_open {
             root = root.child(components::create_playlist::render(self, window, cx));
@@ -5302,9 +5296,8 @@ impl Drop for XMusicApp {
 mod tests {
     use super::{
         ListFocusMove, cached_audio_ready, convert_engine_lyrics, list_focus_move_for_key,
-        list_focus_target, next_modal_focus_index, queue_focus_blocked_by_lyrics,
-        save_cover_to_cache, select_best_lyric_candidate, should_restore_queue_focus,
-        sync_recent_view_snapshot,
+        list_focus_target, next_modal_focus_index, save_cover_to_cache,
+        select_best_lyric_candidate, should_restore_queue_focus, sync_recent_view_snapshot,
     };
     use gpui::Modifiers;
     use x_music_core::{LyricLine, Route, TrackId};
@@ -5449,32 +5442,11 @@ mod tests {
 
     #[test]
     fn queue_focus_restore_requires_closed_surfaces_and_rendered_target() {
-        assert!(should_restore_queue_focus(false, false, false, true));
-        assert!(!should_restore_queue_focus(true, false, false, true));
-        assert!(!should_restore_queue_focus(false, true, false, true));
-        assert!(!should_restore_queue_focus(false, false, true, true));
-        assert!(!should_restore_queue_focus(false, false, false, false));
-        assert!(!should_restore_queue_focus(true, true, true, false));
-    }
-
-    #[test]
-    fn queue_focus_restore_ignores_inline_lyrics_and_blocks_compact_drawer() {
-        assert!(!queue_focus_blocked_by_lyrics(false, false));
-        assert!(!queue_focus_blocked_by_lyrics(false, true));
-        assert!(!queue_focus_blocked_by_lyrics(true, false));
-        assert!(queue_focus_blocked_by_lyrics(true, true));
-        assert!(should_restore_queue_focus(
-            false,
-            false,
-            queue_focus_blocked_by_lyrics(false, true),
-            true
-        ));
-        assert!(!should_restore_queue_focus(
-            false,
-            false,
-            queue_focus_blocked_by_lyrics(true, true),
-            true
-        ));
+        assert!(should_restore_queue_focus(false, false, true));
+        assert!(!should_restore_queue_focus(true, false, true));
+        assert!(!should_restore_queue_focus(false, true, true));
+        assert!(!should_restore_queue_focus(false, false, false));
+        assert!(!should_restore_queue_focus(true, true, false));
     }
 
     #[test]
