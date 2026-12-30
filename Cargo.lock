@@ -6592,7 +6592,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "x-music-app"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "embed-resource",
  "gpui",
@@ -6611,7 +6611,7 @@ dependencies = [
 
 [[package]]
 name = "x-music-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -6619,7 +6619,7 @@ dependencies = [
 
 [[package]]
 name = "x-music-engine"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "ape-decoder",
  "cpal",
@@ -6639,7 +6639,7 @@ dependencies = [
 
 [[package]]
 name = "x-music-i18n"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "sys-locale",
 ]

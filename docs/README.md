@@ -14,6 +14,7 @@
 
 ## 发布记录
 
+- [X-MUSIC v0.0.4 正式发布](./releases/v0.0.4.md)
 - [X-MUSIC v0.0.3 正式发布](./releases/v0.0.3.md)
 - [X-MUSIC v0.0.2 正式发布](./releases/v0.0.2.md)
 
