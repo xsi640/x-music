@@ -98,7 +98,7 @@ X-MUSIC 是一款面向 Windows 10/11 的本地优先桌面音乐播放器。它
 - 或直接下载单文件 `x-music-app.exe`；
 - 发布页同时提供 `SHA256SUMS.txt` 与正式发布说明。
 
-最新版本：[X-MUSIC v0.0.5 正式发布](docs/releases/v0.0.5.md)。
+最新版本：[X-MUSIC v0.1.0 正式发布](docs/releases/v0.1.0.md)。
 
 ### 快速上手
 
@@ -137,6 +137,7 @@ X-MUSIC 是一款面向 Windows 10/11 的本地优先桌面音乐播放器。它
 - [功能设计规范](docs/design/functional-design.md)
 - [多语言与本地化规范](docs/design/internationalization.md)
 - [竞品功能基准](docs/design/competitive-benchmark.md)
+- [v0.1.0 发布说明](docs/releases/v0.1.0.md)
 - [v0.0.5 发布说明](docs/releases/v0.0.5.md)
 - [v0.0.4 发布说明](docs/releases/v0.0.4.md)
 - [v0.0.3 发布说明](docs/releases/v0.0.3.md)
