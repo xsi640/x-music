@@ -124,7 +124,7 @@ X-MUSIC 是一款面向 Windows 10/11 的本地优先桌面音乐播放器。它
 
 ## 已知限制
 
-- 当前正式发布包仅面向 Windows x64，尚未提供 macOS / Linux 构建。
+- 当前正式发布包以 Windows x64 为主；仓库已提供 Linux x86_64 与 macOS Universal 的跨平台构建基础及 GitHub Actions 工作流。macOS 尚未完成 Developer ID 签名与公证，Linux/macOS 的系统托盘、媒体键与自动更新仍在逐步补齐。
 - 在线音质取决于可用来源，不保证所有曲目均可获得 320 kbps 或无损音质。
 - 部分在线曲目可能因来源限制、DRM 或网络问题无法播放，此时播放器会自动跳过。
 - 低码率音频的 DSP 增强功能不包含在当前版本中。

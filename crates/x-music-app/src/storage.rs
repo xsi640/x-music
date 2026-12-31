@@ -59,19 +59,40 @@ impl fmt::Display for StorageError {
 impl std::error::Error for StorageError {}
 
 pub fn default_state_path() -> PathBuf {
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return PathBuf::from(appdata).join(APP_DIR_NAME).join(STATE_FILE_NAME);
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata)
+                .join(APP_DIR_NAME)
+                .join(STATE_FILE_NAME);
+        }
     }
-    if let Some(config_home) = std::env::var_os("XDG_CONFIG_HOME") {
-        return PathBuf::from(config_home)
-            .join("x-music")
-            .join(STATE_FILE_NAME);
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(APP_DIR_NAME)
+                .join(STATE_FILE_NAME);
+        }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join(".config")
-            .join("x-music")
-            .join(STATE_FILE_NAME);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+            if !data_home.is_empty() {
+                return PathBuf::from(data_home)
+                    .join(APP_DIR_NAME)
+                    .join(STATE_FILE_NAME);
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join(APP_DIR_NAME)
+                .join(STATE_FILE_NAME);
+        }
     }
     PathBuf::from(STATE_FILE_NAME)
 }

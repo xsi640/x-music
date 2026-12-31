@@ -89,6 +89,18 @@ fn main() {
             KeyBinding::new("alt-right", NoAction {}, Some("TextInput")),
         ]);
 
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([
+            KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
+            KeyBinding::new("cmd-v", Paste, Some("TextInput")),
+            KeyBinding::new("cmd-c", Copy, Some("TextInput")),
+            KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+            KeyBinding::new("cmd-k", OpenSearch, None),
+            KeyBinding::new("cmd-n", CreatePlaylist, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-enter", SubmitModal, None),
+        ]);
+
         let fonts = vec![
             Cow::Borrowed(include_bytes!("../assets/fonts/Sora[wght].ttf").as_slice()),
             Cow::Borrowed(

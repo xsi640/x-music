@@ -62,12 +62,18 @@ x-music/
   - 歌词打开时中央区域切换为“歌曲播放界面”（左侧封面与歌曲信息，右侧歌词面板），队列保持右侧抽屉；不占用跨页面的固定右栏。
 - 主题：`theme.rs` 只定义令牌；四套主题（Aurora Glass、Neon Pulse、Vinyl Atelier、Editorial Mono）共享交互语义，不硬编码颜色或固定黑阴影。
 - 持久化与缓存：
-  - 默认状态：`%APPDATA%\X-MUSIC\state.json`（schema v1）。
+  - 默认状态：Windows `%APPDATA%\X-MUSIC\state.json`；macOS `~/Library/Application Support/X-MUSIC/state.json`；Linux `$XDG_DATA_HOME/X-MUSIC/state.json` 或 `~/.local/share/X-MUSIC/state.json`（schema v1）。
   - 封面缓存：`%APPDATA%\X-MUSIC\covers\`。
   - 在线歌曲缓存：默认 `%APPDATA%\X-MUSIC\online\`，可在设置中修改、查看占用空间与清除。
   - 本地歌曲歌词缓存：`%APPDATA%\X-MUSIC\lyrics\`，本地歌词（侧车/内嵌）优先，缺失时按标题/艺人/专辑自动匹配在线歌词并缓存。
   - 自动更新：发布构建启动后后台检查 GitHub Releases 最新版本，下载到 `%LOCALAPPDATA%\X-MUSIC\updater\` 并校验 `SHA256SUMS.txt`；完成后右下角提示重启升级或跳过该版本（跳过版本记录在 updater 目录，暂存文件在重启替换后清理）。
 - Windows 集成：发布构建启用 `Local\X-MUSIC-SingleInstance` 单实例互斥量、托盘、媒体键与任务栏缩略图工具栏（上一曲/播放暂停/下一曲/随机，`ITaskbarList3::ThumbBarAddButtons` + 主窗口子类化接收 `WM_COMMAND`）；调试构建保留多实例能力。
+- 跨平台基础：
+  - 构建脚本仅在 Windows 编译 `.rc/.ico` 图标资源；Linux 启用 `gpui_platform` 的 `x11` + `wayland` feature。
+  - 数据目录：Windows `%APPDATA%\X-MUSIC`；macOS `~/Library/Application Support/X-MUSIC`；Linux `$XDG_DATA_HOME/X-MUSIC` 或 `~/.local/share/X-MUSIC`。
+  - 非 Windows 初步实现 `xdg-open` / `open` 打开链接与基于 Unix socket 的单实例保护；自动更新目前仅 Windows 启用。
+  - 打包资产：`packaging/linux/`（desktop 与 png 图标）、`packaging/macos/Info.plist`；`.github/workflows/cross-platform.yml` 构建 Linux x86_64 tar.gz 与 macOS Universal `.app` zip（macOS 目前为 ad-hoc 签名，尚需 Developer ID + notarization）。
+  - 待补齐：macOS 菜单栏/媒体中心/原生菜单与公证、Linux 托盘/MPRIS、Linux/macOS 自动更新、平台音视频与手势实测。
 
 ## 4. 本地开发
 

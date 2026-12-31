@@ -1154,14 +1154,59 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use std::sync::mpsc;
+    use std::{fs, path::PathBuf, process::{Command, Stdio}, sync::mpsc};
 
     use super::{SystemCommand, TrayState};
 
+    #[cfg(unix)]
+    pub struct SingleInstanceGuard {
+        path: PathBuf,
+        _listener: std::os::unix::net::UnixListener,
+    }
+
+    #[cfg(unix)]
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let path = std::env::temp_dir().join("x-music-single-instance.sock");
+        if UnixStream::connect(&path).is_ok() {
+            return None;
+        }
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).ok()?;
+        Some(SingleInstanceGuard {
+            path,
+            _listener: listener,
+        })
+    }
+
+    #[cfg(not(unix))]
     pub struct SingleInstanceGuard;
 
+    #[cfg(not(unix))]
     pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
         Some(SingleInstanceGuard)
+    }
+
+    pub fn open_external_url(url: &str) -> bool {
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        Command::new(opener)
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
     }
 
     pub struct SystemIntegration {
@@ -1184,10 +1229,6 @@ mod platform {
         }
 
         pub fn shutdown(&self) {}
-    }
-
-    pub fn open_external_url(_url: &str) -> bool {
-        false
     }
 }
 

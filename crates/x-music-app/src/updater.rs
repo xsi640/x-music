@@ -145,11 +145,40 @@ pub fn updater_dir() -> PathBuf {
             return PathBuf::from(custom);
         }
     }
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("X-MUSIC").join("updater")
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        return base.join("X-MUSIC").join("updater");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("X-MUSIC")
+                .join("updater");
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME") {
+            if !data_home.is_empty() {
+                return PathBuf::from(data_home).join("X-MUSIC").join("updater");
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("X-MUSIC")
+                .join("updater");
+        }
+    }
+    std::env::temp_dir().join("X-MUSIC").join("updater")
 }
 
 fn repo_url() -> String {
@@ -161,7 +190,9 @@ fn repo_url() -> String {
 }
 
 pub fn update_checks_enabled() -> bool {
-    !cfg!(debug_assertions) || std::env::var_os("X_MUSIC_UPDATE_REPO_URL").is_some()
+    cfg!(target_os = "windows")
+        && (!cfg!(debug_assertions)
+            || std::env::var_os("X_MUSIC_UPDATE_REPO_URL").is_some())
 }
 
 fn log_line(dir: &Path, message: &str) {
@@ -490,6 +521,9 @@ try {
 "#;
 
 pub fn launch_apply_update(update: &StagedUpdate) -> Result<(), String> {
+    if !cfg!(target_os = "windows") {
+        return Err("automatic update replacement is currently Windows-only".to_owned());
+    }
     if !update.staged_exe.is_file() {
         return Err("staged update file is missing".to_owned());
     }

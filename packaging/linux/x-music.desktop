@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=X-MUSIC
+Comment=Modern desktop music player
+Exec=x-music-app %U
+Icon=x-music
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/ogg;audio/opus;audio/aac;audio/mp4;audio/x-m4a;

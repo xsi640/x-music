@@ -6,12 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 build = "build.rs"
 
-[build-dependencies]
-embed-resource = "3"
-
 [dependencies]
 gpui = "0.3.0"
-gpui_platform = "0.3.0"
 image = { version = "0.25", default-features = false, features = ["webp"] }
 unicode-segmentation = "1"
 sha2 = "0.11"
@@ -20,7 +16,11 @@ x-music-core = { path = "../x-music-core" }
 x-music-engine = { path = "../x-music-engine" }
 x-music-i18n = { path = "../x-music-i18n" }
 
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [target.'cfg(windows)'.dependencies]
+gpui_platform = "0.3.0"
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = [
     "Win32_Foundation",
@@ -39,3 +39,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = "0.3.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }

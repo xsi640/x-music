@@ -344,7 +344,10 @@ pub fn render(
         WindowControlArea::Max,
         false,
     )
-    .aria_label(tr(locale, MessageKey::TitleWindowMaximize));
+    .aria_label(tr(locale, MessageKey::TitleWindowMaximize))
+    .when(!cfg!(target_os = "windows"), |el| {
+        el.on_click(|_, window, _| window.zoom_window())
+    });
     let close = window_button("title-close", icons::CLOSE, WindowControlArea::Close, true)
         .aria_label(tr(locale, MessageKey::TitleWindowClose))
         .when(!cfg!(target_os = "windows"), |el| {
