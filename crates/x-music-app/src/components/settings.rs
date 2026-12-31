@@ -2044,7 +2044,7 @@ fn cache_card(
 
 fn about_card(
     app: &mut XMusicApp,
-    _cx: &mut Context<XMusicApp>,
+    cx: &mut Context<XMusicApp>,
     theme: &Theme,
     locale: Locale,
     inner_width: f32,
@@ -2162,6 +2162,115 @@ fn about_card(
                 .tooltip(text_tooltip(data_path, theme)),
         );
 
+    const GITHUB_REPO_URL: &str = "https://github.com/xsi640/x-music";
+    const GITHUB_ISSUES_URL: &str = "https://github.com/xsi640/x-music/issues";
+    let github_button = pages::secondary_button(
+        "settings-about-github",
+        tr(locale, MessageKey::SettingsAboutGithub),
+        Some(icons::ARROW_UR),
+        theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("settings.about.github"),
+        Role::Button,
+        tr(locale, MessageKey::SettingsAboutGithub),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, _, cx| {
+        app.open_external_link(GITHUB_REPO_URL, cx);
+    });
+    let star_button = pages::primary_button(
+        "settings-about-star",
+        tr(locale, MessageKey::SettingsAboutStar),
+        Some(icons::STAR),
+        theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("settings.about.star"),
+        Role::Button,
+        tr(locale, MessageKey::SettingsAboutStar),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, _, cx| {
+        app.open_external_link(GITHUB_REPO_URL, cx);
+    });
+    let issues_button = pages::secondary_button(
+        "settings-about-issues",
+        tr(locale, MessageKey::SettingsAboutIssues),
+        Some(icons::ARROW_UR),
+        theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named("settings.about.issues"),
+        Role::Button,
+        tr(locale, MessageKey::SettingsAboutIssues),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, _, cx| {
+        app.open_external_link(
+            "https://github.com/xsi640/x-music/issues/new?template=bug_report.yml",
+            cx,
+        );
+    });
+    let project_section = div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(sub_label(
+            theme,
+            tr(locale, MessageKey::SettingsAboutProject).to_owned(),
+        ))
+        .child(
+            div()
+                .text_size(px(11.5))
+                .line_height(px(16.0))
+                .text_color(theme.text_muted)
+                .child(tr(locale, MessageKey::SettingsAboutFeedbackHint)),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .flex_wrap()
+                .child(star_button)
+                .child(github_button)
+                .child(issues_button),
+        )
+        .child(
+            div()
+                .id("settings-about-repo-url")
+                .w_full()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.0))
+                .line_height(px(15.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_tertiary)
+                .child(GITHUB_REPO_URL),
+        )
+        .child(
+            div()
+                .id("settings-about-issues-url")
+                .w_full()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.0))
+                .line_height(px(15.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_tertiary)
+                .child(GITHUB_ISSUES_URL),
+        );
+
     settings_card(theme, inner_width)
         .child(section_header(
             theme,
@@ -2173,6 +2282,8 @@ fn about_card(
         .child(identity)
         .child(status_pills)
         .child(data_path_row)
+        .child(div().w_full().h(px(1.0)).bg(theme.divider))
+        .child(project_section)
 }
 
 #[cfg(test)]

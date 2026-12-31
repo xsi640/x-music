@@ -110,7 +110,7 @@ pub fn render(
     let tracks: Vec<Track> = app
         .playlist_tracks(&playlist_id)
         .into_iter()
-        .cloned()
+        .map(pages::display_track)
         .collect();
     let cover_ids = pages::playlist_cover_ids(app, &playlist);
     let cover_paths = pages::playlist_cover_paths(app, &playlist);

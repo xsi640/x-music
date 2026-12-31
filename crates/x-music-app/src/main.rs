@@ -126,7 +126,6 @@ fn main() {
         let loaded = storage::load();
         let startup_theme = loaded.state.library.settings.theme;
         components::background::preload(startup_theme);
-        components::background::preload_remaining(startup_theme);
 
         let window_bounds = WindowBounds::centered(None, size(px(1120.0), px(720.0)), cx);
         let options = WindowOptions {

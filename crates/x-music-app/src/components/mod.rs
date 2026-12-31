@@ -42,11 +42,8 @@ pub(crate) fn accessibility_id_for_key(key: &FocusKey) -> SharedString {
     .into()
 }
 
-pub(crate) fn row_play_requested(click_count: Option<usize>) -> bool {
-    match click_count {
-        None => true,
-        Some(count) => count >= 2,
-    }
+pub(crate) fn row_play_requested(_click_count: Option<usize>) -> bool {
+    true
 }
 
 /// Rotating loading indicator driven by GPUI's scene clock. It automatically
@@ -432,9 +429,9 @@ mod tests {
     }
 
     #[test]
-    fn track_rows_play_on_double_click_or_keyboard_only() {
+    fn track_rows_play_on_single_click_and_keyboard() {
         assert!(row_play_requested(None));
-        assert!(!row_play_requested(Some(1)));
+        assert!(row_play_requested(Some(1)));
         assert!(row_play_requested(Some(2)));
         assert!(row_play_requested(Some(3)));
     }

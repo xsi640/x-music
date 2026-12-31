@@ -392,7 +392,6 @@ fn queue_drawer(
                 if click_count == Some(1) {
                     let handle = app.focus_handle(row_focus_key_for_click.clone(), cx);
                     window.focus(&handle, cx);
-                    return;
                 }
                 if !row_play_requested(click_count) {
                     return;

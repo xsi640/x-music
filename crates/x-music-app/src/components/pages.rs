@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -1658,7 +1658,16 @@ fn library_album_label(locale: Locale, album: &str) -> String {
     }
 }
 
-fn group_library_artists(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> {
+pub(crate) fn display_track(track: &Track) -> Track {
+    let mut display = track.clone();
+    display.lyrics = Vec::new();
+    display
+}
+
+fn group_library_artists<'a>(
+    tracks: impl IntoIterator<Item = &'a Track>,
+    locale: Locale,
+) -> Vec<LibraryGroup> {
     let mut indices: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<LibraryGroup> = Vec::new();
     for track in tracks {
@@ -1672,7 +1681,7 @@ fn group_library_artists(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> 
             });
             groups.len() - 1
         });
-        groups[index].tracks.push(track.clone());
+        groups[index].tracks.push(display_track(track));
     }
     for group in &mut groups {
         group.subtitle = format_track_count(locale, group.tracks.len());
@@ -1686,7 +1695,10 @@ fn group_library_artists(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> 
     groups
 }
 
-fn group_library_albums(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> {
+fn group_library_albums<'a>(
+    tracks: impl IntoIterator<Item = &'a Track>,
+    locale: Locale,
+) -> Vec<LibraryGroup> {
     let mut indices: HashMap<String, usize> = HashMap::new();
     let mut groups: Vec<LibraryGroup> = Vec::new();
     for track in tracks {
@@ -1702,7 +1714,7 @@ fn group_library_albums(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> {
             });
             groups.len() - 1
         });
-        groups[index].tracks.push(track.clone());
+        groups[index].tracks.push(display_track(track));
     }
     groups.sort_by(|a, b| {
         a.title
@@ -1917,16 +1929,37 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let content_w = content_width(app);
     let has_local_sources = !app.state.library.local_sources.is_empty();
     let active_browse = app.library_browse;
-    let all_tracks: Vec<Track> = app
-        .state
-        .library
-        .visible_tracks()
-        .into_iter()
-        .cloned()
-        .collect();
-    let total_count = all_tracks.len();
-    let artist_groups = group_library_artists(&all_tracks, locale);
-    let album_groups = group_library_albums(&all_tracks, locale);
+    let visible_tracks = app.state.library.visible_tracks();
+    let total_count = visible_tracks.len();
+    let artist_count = visible_tracks
+        .iter()
+        .map(|track| track.artist.trim())
+        .collect::<HashSet<_>>()
+        .len();
+    let album_count = visible_tracks
+        .iter()
+        .map(|track| (track.album.trim(), track.artist.trim()))
+        .collect::<HashSet<_>>()
+        .len();
+    let songs: Vec<Track> = if active_browse == LibraryBrowse::Songs && total_count > 0 {
+        visible_tracks
+            .iter()
+            .map(|track| display_track(track))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let artist_groups = if active_browse == LibraryBrowse::Artists && total_count > 0 {
+        group_library_artists(visible_tracks.iter().copied(), locale)
+    } else {
+        Vec::new()
+    };
+    let album_groups = if active_browse == LibraryBrowse::Albums && total_count > 0 {
+        group_library_albums(visible_tracks.iter().copied(), locale)
+    } else {
+        Vec::new()
+    };
+    drop(visible_tracks);
 
     let scanning_local = app.scanning_local;
     let badge = if has_local_sources {
@@ -2027,8 +2060,8 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     for browse in LibraryBrowse::ALL {
         let (tab_id, count) = match browse {
             LibraryBrowse::Songs => ("library-browse-songs", total_count),
-            LibraryBrowse::Artists => ("library-browse-artists", artist_groups.len()),
-            LibraryBrowse::Albums => ("library-browse-albums", album_groups.len()),
+            LibraryBrowse::Artists => ("library-browse-artists", artist_count),
+            LibraryBrowse::Albums => ("library-browse-albums", album_count),
         };
         let selected = browse == active_browse;
         browse_tabs = browse_tabs.child(
@@ -2052,7 +2085,7 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     }
     root = root.child(browse_tabs);
 
-    if all_tracks.is_empty() {
+    if total_count == 0 {
         let section_key = match active_browse {
             LibraryBrowse::Songs => MessageKey::LibraryAllTracks,
             LibraryBrowse::Artists => MessageKey::LibraryBrowseArtists,
@@ -2099,13 +2132,13 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
                 .child(section_heading(
                     &theme,
                     tr(locale, MessageKey::LibraryAllTracks),
-                    Some(format_track_count(locale, all_tracks.len())),
+                    Some(format_track_count(locale, songs.len())),
                 ))
                 .child(track_table(
                     app,
                     cx,
                     "library",
-                    &all_tracks,
+                    &songs,
                     TrackPlayContext::Standalone,
                     content_w,
                 ));

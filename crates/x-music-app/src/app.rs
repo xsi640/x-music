@@ -728,8 +728,9 @@ impl XMusicApp {
                     .timer(Duration::from_millis(TICK_INTERVAL_MS))
                     .await;
                 let updated = this.update(cx, |app, cx| {
-                    app.tick(TICK_INTERVAL_MS as u32, cx);
-                    cx.notify();
+                    if app.tick(TICK_INTERVAL_MS as u32, cx) {
+                        cx.notify();
+                    }
                 });
                 if updated.is_err() {
                     return;
@@ -984,7 +985,10 @@ impl XMusicApp {
                     item.provider_id.clone(),
                     item.track.id.clone(),
                 ))?;
-                self.state.library.track(*track_id).cloned()
+                self.state
+                    .library
+                    .track(*track_id)
+                    .map(track_for_display)
             })
             .collect()
     }
@@ -1184,7 +1188,12 @@ impl XMusicApp {
             .into_iter()
             .filter(|id| !self.search_materialized_online_ids.contains(id))
             .filter(|id| self.state.library.is_track_visible(*id))
-            .filter_map(|id| self.state.library.track(id).cloned())
+            .filter_map(|id| {
+                self.state
+                    .library
+                    .track(id)
+                    .map(track_for_display)
+            })
             .collect()
     }
 
@@ -2092,8 +2101,10 @@ impl XMusicApp {
         }
     }
 
-    fn poll_online_jobs(&mut self, cx: &mut Context<Self>) {
+    fn poll_online_jobs(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
         while let Ok(outcome) = self.online_job_rx.try_recv() {
+            changed = true;
             match outcome {
                 OnlineJobOutcome::AudioStreaming {
                     track_id,
@@ -2285,6 +2296,7 @@ impl XMusicApp {
                 }
             }
         }
+        changed
     }
 
     fn reopen_missing_cached_source(
@@ -2427,6 +2439,13 @@ impl XMusicApp {
         };
         self.state.playback.seek_fraction(fraction, duration_ms);
         self.seek_playback_engine(self.state.playback.position_ms);
+        cx.notify();
+    }
+
+    pub fn open_external_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        if !crate::system::open_external_url(url) {
+            self.notify_key_kind(MessageKey::ToastOpenLinkFailed, ToastKind::Error, cx);
+        }
         cx.notify();
     }
 
@@ -3693,13 +3712,15 @@ impl XMusicApp {
         }
     }
 
-    fn poll_online_search(&mut self) {
+    fn poll_online_search(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(outcome) = self.online_search_rx.try_recv() {
             if outcome.seq != self.online_search_seq
                 || outcome.query != self.query.trim()
             {
                 continue;
             }
+            changed = true;
             self.operations.finish(OperationKind::OnlineSearch);
             self.online_search_cancel = None;
             match outcome.result {
@@ -3754,6 +3775,7 @@ impl XMusicApp {
                 }
             }
         }
+        changed
     }
 
     pub fn load_more_online_results(&mut self, cx: &mut Context<Self>) {
@@ -4901,15 +4923,16 @@ impl XMusicApp {
         });
     }
 
-    pub fn tick(&mut self, delta_ms: u32, cx: &mut Context<Self>) {
+    pub fn tick(&mut self, delta_ms: u32, cx: &mut Context<Self>) -> bool {
         self.operations.tick(delta_ms);
-        self.poll_scan_results();
+        let mut needs_redraw = self.operations.has_visible();
+        needs_redraw |= self.poll_scan_results();
         self.tick_online_search(delta_ms);
-        self.poll_online_search();
+        needs_redraw |= self.poll_online_search();
         self.maybe_auto_load_more_online_results(cx);
-        self.poll_online_jobs(cx);
+        needs_redraw |= self.poll_online_jobs(cx);
         self.poll_update_result(cx);
-        self.tick_playback(delta_ms, cx);
+        needs_redraw |= self.tick_playback(delta_ms, cx);
         let expired = if let Some(toast) = self.toast.as_mut() {
             let remaining = u32::from(toast.remaining_ms).saturating_sub(delta_ms);
             if remaining == 0 {
@@ -4923,20 +4946,22 @@ impl XMusicApp {
         };
         if expired {
             self.toast = None;
+            needs_redraw = true;
         }
-        if self
-            .persistence
-            .tick(&self.state_for_persistence(), delta_ms)
-            == AutoSaveOutcome::Failed
-        {
-            self.toast = Some(Toast {
-                text: tr(self.locale, MessageKey::ToastAutosaveFailed).to_owned(),
-                remaining_ms: TOAST_DURATION_MS,
-                kind: ToastKind::Error,
-            });
+        if self.persistence.tick_lazy(delta_ms) {
+            let snapshot = self.state_for_persistence();
+            if self.persistence.tick_snapshot(&snapshot) == AutoSaveOutcome::Failed {
+                self.toast = Some(Toast {
+                    text: tr(self.locale, MessageKey::ToastAutosaveFailed).to_owned(),
+                    remaining_ms: TOAST_DURATION_MS,
+                    kind: ToastKind::Error,
+                });
+                needs_redraw = true;
+            }
         }
-        self.poll_system_commands(cx);
+        needs_redraw |= self.poll_system_commands(cx);
         self.sync_system_tray();
+        needs_redraw
     }
 
     fn sync_system_tray(&self) {
@@ -4970,8 +4995,10 @@ impl XMusicApp {
         });
     }
 
-    fn poll_system_commands(&mut self, cx: &mut Context<Self>) {
+    fn poll_system_commands(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
         while let Some(command) = self.system.try_recv() {
+            changed = true;
             match command {
                 SystemCommand::TogglePlayback => self.toggle_playback(cx),
                 SystemCommand::NextTrack => self.next_track(cx),
@@ -4997,6 +5024,7 @@ impl XMusicApp {
                 SystemCommand::Quit => cx.quit(),
             }
         }
+        changed
     }
 
     fn apply_playback_to_engine(&self) {
@@ -5078,7 +5106,8 @@ impl XMusicApp {
         }
     }
 
-    fn poll_scan_results(&mut self) {
+    fn poll_scan_results(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(progress) = self.scan_progress_rx.try_recv() {
             if self.scanning_local {
                 let processed = progress
@@ -5087,9 +5116,11 @@ impl XMusicApp {
                 self.scan_progress = Some(progress);
                 self.operations
                     .set_processed(OperationKind::Scan, Some(processed));
+                changed = true;
             }
         }
         while let Ok(outcome) = self.scan_rx.try_recv() {
+            changed = true;
             self.scanning_local = false;
             self.scan_cancelling = false;
             self.scan_progress = None;
@@ -5169,13 +5200,18 @@ impl XMusicApp {
                 });
             }
         }
+        changed
     }
 
-    fn tick_playback(&mut self, _delta_ms: u32, cx: &mut Context<Self>) {
+    fn tick_playback(&mut self, _delta_ms: u32, cx: &mut Context<Self>) -> bool {
+        let position_before = self.state.playback.position_ms;
+        let playing_before = self.state.playback.is_playing;
+        let current_before = self.state.playback.current_id();
         let (events, initial_snapshot) = match self.playback_engine.as_ref() {
             Some(engine) => (engine.drain_events(), Some(engine.snapshot())),
-            None => return,
+            None => return false,
         };
+        let had_events = !events.is_empty();
         let mut ended_path: Option<PathBuf> = None;
         let mut error_message: Option<String> = None;
         let mut missing_path: Option<PathBuf> = None;
@@ -5323,6 +5359,10 @@ impl XMusicApp {
                 }
             }
         }
+        had_events
+            || position_before != self.state.playback.position_ms
+            || playing_before != self.state.playback.is_playing
+            || current_before != self.state.playback.current_id()
     }
 }
 
@@ -5340,6 +5380,12 @@ fn attach_system_window(system: &SystemIntegration, window: &Window) {
     {
         let _ = (system, window);
     }
+}
+
+fn track_for_display(track: &Track) -> Track {
+    let mut display = track.clone();
+    display.lyrics = Vec::new();
+    display
 }
 
 fn paths_equal(a: &Path, b: &Path) -> bool {

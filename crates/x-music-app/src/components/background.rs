@@ -14,14 +14,8 @@ const NEON_BACKGROUND: &[u8] = include_bytes!("../../assets/backgrounds/neon.web
 const VINYL_BACKGROUND: &[u8] = include_bytes!("../../assets/backgrounds/vinyl.webp");
 const EDITORIAL_BACKGROUND: &[u8] = include_bytes!("../../assets/backgrounds/editorial.webp");
 
-static BACKGROUND_CACHE: OnceLock<Mutex<[Option<Arc<RenderImage>>; 4]>> = OnceLock::new();
+static BACKGROUND_CACHE: OnceLock<Mutex<Option<(ThemeId, Arc<RenderImage>)>>> = OnceLock::new();
 
-const ALL_THEMES: [ThemeId; 4] = [
-    ThemeId::AuroraGlass,
-    ThemeId::NeonPulse,
-    ThemeId::VinylAtelier,
-    ThemeId::EditorialMono,
-];
 
 fn background_bytes(theme: ThemeId) -> &'static [u8] {
     match theme {
@@ -32,17 +26,8 @@ fn background_bytes(theme: ThemeId) -> &'static [u8] {
     }
 }
 
-fn theme_index(theme: ThemeId) -> usize {
-    match theme {
-        ThemeId::AuroraGlass => 0,
-        ThemeId::NeonPulse => 1,
-        ThemeId::VinylAtelier => 2,
-        ThemeId::EditorialMono => 3,
-    }
-}
-
-fn background_cache() -> &'static Mutex<[Option<Arc<RenderImage>>; 4]> {
-    BACKGROUND_CACHE.get_or_init(|| Mutex::new([None, None, None, None]))
+fn background_cache() -> &'static Mutex<Option<(ThemeId, Arc<RenderImage>)>> {
+    BACKGROUND_CACHE.get_or_init(|| Mutex::new(None))
 }
 
 fn decode_background(theme: ThemeId) -> Arc<RenderImage> {
@@ -62,34 +47,21 @@ fn decode_background(theme: ThemeId) -> Arc<RenderImage> {
 /// Synchronously decode and cache a theme background so the first paint can
 /// draw it immediately instead of waiting for GPUI's async image asset task.
 pub fn preload(theme: ThemeId) -> Arc<RenderImage> {
-    let index = theme_index(theme);
-    if let Some(image) = background_cache()
+    if let Some((cached_theme, image)) = background_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())[index]
-        .clone()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        && *cached_theme == theme
     {
-        return image;
+        return image.clone();
     }
 
     let image = decode_background(theme);
     let mut cache = background_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cache[index].get_or_insert(image).clone()
-}
-
-/// Warm the remaining theme backgrounds off the UI thread so later theme
-/// switches render without decode latency.
-pub fn preload_remaining(active: ThemeId) {
-    let _ = std::thread::Builder::new()
-        .name("xmusic-background-preload".into())
-        .spawn(move || {
-            for theme in ALL_THEMES {
-                if theme != active {
-                    preload(theme);
-                }
-            }
-        });
+    *cache = Some((theme, image.clone()));
+    image
 }
 
 fn background_image(theme: ThemeId) -> Arc<RenderImage> {
@@ -224,7 +196,12 @@ mod tests {
     #[test]
     fn every_theme_ships_a_portrait_ready_webp_background() {
         let mut ids = std::collections::HashSet::new();
-        for theme in ALL_THEMES {
+        for theme in [
+            ThemeId::AuroraGlass,
+            ThemeId::NeonPulse,
+            ThemeId::VinylAtelier,
+            ThemeId::EditorialMono,
+        ] {
             let bytes = background_bytes(theme);
             assert!(bytes.len() > 8_000, "{theme:?} background asset is too small");
             let (width, height) = webp_dimensions(bytes).expect("valid WebP header");
@@ -237,15 +214,15 @@ mod tests {
     }
 
     #[test]
-    fn background_images_are_cached_per_theme() {
+    fn background_cache_keeps_only_the_active_theme() {
         let first = background_image(ThemeId::AuroraGlass);
         let second = background_image(ThemeId::AuroraGlass);
         assert!(Arc::ptr_eq(&first, &second));
-        assert_ne!(
-            background_image(ThemeId::AuroraGlass).id,
-            background_image(ThemeId::NeonPulse).id
-        );
-        let size = first.size(0);
+        let switched = background_image(ThemeId::NeonPulse);
+        assert!(!Arc::ptr_eq(&first, &switched));
+        let back = background_image(ThemeId::AuroraGlass);
+        assert!(!Arc::ptr_eq(&first, &back));
+        let size = back.size(0);
         assert_eq!((u32::from(size.width), u32::from(size.height)), (1920, 1200));
     }
 

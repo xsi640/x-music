@@ -100,6 +100,7 @@ mod platform {
             Shell::{
                 DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
                 NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW,
+                ShellExecuteW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu,
@@ -108,11 +109,12 @@ mod platform {
                 GetSystemMetrics, GetWindowThreadProcessId, HICON, HWND_MESSAGE, ICONINFO,
                 IDI_APPLICATION, IsIconic, KillTimer, LoadIconW, MF_SEPARATOR, MF_STRING, MSG,
                 PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-                SM_CXSMICON, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetTimer, ShowWindow,
+                SM_CXSMICON, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SetForegroundWindow, SetTimer,
+                ShowWindow,
                 SwitchToThisWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
                 TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
                 WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-                WM_TIMER, WNDCLASSEXW,
+                WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
             },
         },
     };
@@ -122,6 +124,8 @@ mod platform {
     const WM_TRAY: u32 = WM_APP + 1;
     const WM_TRAY_UPDATE: u32 = WM_APP + 2;
     const WM_THUMB_INIT: u32 = WM_APP + 3;
+    const WM_TRAY_THEME: u32 = WM_APP + 4;
+    const WM_THEMECHANGED: u32 = 0x031A;
     const TRAY_ICON_ID: u32 = 1;
     const MAIN_SUBCLASS_ID: usize = 0x584D_5553;
     const TIMER_THUMB_INIT: usize = 1;
@@ -142,6 +146,7 @@ mod platform {
         state: Mutex<TrayState>,
         hwnd: AtomicIsize,
         main_hwnd: AtomicIsize,
+        icon: AtomicIsize,
     }
 
     static TRAY_CONTEXT: Mutex<Option<Arc<TrayContext>>> = Mutex::new(None);
@@ -232,6 +237,22 @@ mod platform {
         }
     }
 
+    pub fn open_external_url(url: &str) -> bool {
+        let operation = wide("open");
+        let target = wide(url);
+        let result = unsafe {
+            ShellExecuteW(
+                null_mut(),
+                operation.as_ptr(),
+                target.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        (result as isize) > 32
+    }
+
     pub struct SystemIntegration {
         commands: Receiver<SystemCommand>,
         context: Arc<TrayContext>,
@@ -245,6 +266,7 @@ mod platform {
                 state: Mutex::new(TrayState::default()),
                 hwnd: AtomicIsize::new(0),
                 main_hwnd: AtomicIsize::new(0),
+                icon: AtomicIsize::new(0),
             });
             if let Ok(mut guard) = TRAY_CONTEXT.lock() {
                 *guard = Some(context.clone());
@@ -347,14 +369,45 @@ mod platform {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    fn load_app_icon() -> HICON {
-        unsafe {
-            let module = GetModuleHandleW(null());
-            let icon = LoadIconW(module, 1 as *const u16);
-            if icon.is_null() {
+    fn tray_icon_contains(x: f32, y: f32) -> bool {
+        let dx = x - 0.5;
+        let dy = y - 0.5;
+        let radius_sq = dx * dx + dy * dy;
+        (radius_sq <= 0.42 * 0.42 && radius_sq >= 0.31 * 0.31)
+            || radius_sq <= 0.16 * 0.16
+    }
+
+    fn create_tray_icon(light_theme: bool) -> HICON {
+        let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        let size = if size <= 0 { 16 } else { size.clamp(16, 32) as u32 };
+        let color = if light_theme {
+            (24, 32, 44)
+        } else {
+            (246, 248, 252)
+        };
+        let icon = create_monochrome_icon(size, color, tray_icon_contains);
+        if icon.is_null() {
+            unsafe {
                 LoadIconW(null_mut(), IDI_APPLICATION)
-            } else {
-                icon
+            }
+        } else {
+            icon
+        }
+    }
+
+    fn refresh_tray_icon(hwnd: HWND, context: &TrayContext) {
+        let icon = create_tray_icon(system_uses_light_theme());
+        let previous = context.icon.swap(icon as isize, Ordering::SeqCst) as HICON;
+        let tooltip = context
+            .state
+            .lock()
+            .map(|state| state.tooltip.clone())
+            .unwrap_or_default();
+        let data = notify_data(hwnd, icon, &tooltip);
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+            if !previous.is_null() {
+                DestroyIcon(previous);
             }
         }
     }
@@ -599,7 +652,11 @@ mod platform {
         }
     }
 
-    fn create_thumbnail_icon(size: u32, glyph: ThumbnailGlyph, color: (u8, u8, u8)) -> HICON {
+    fn create_monochrome_icon(
+        size: u32,
+        color: (u8, u8, u8),
+        contains: impl Fn(f32, f32) -> bool,
+    ) -> HICON {
         let mut pixels = vec![0_u32; (size * size) as usize];
         let samples = 4_u32;
         for y in 0..size {
@@ -609,7 +666,7 @@ mod platform {
                     for sx in 0..samples {
                         let px = (x as f32 + (sx as f32 + 0.5) / samples as f32) / size as f32;
                         let py = (y as f32 + (sy as f32 + 0.5) / samples as f32) / size as f32;
-                        if icon_contains(glyph, px, py) {
+                        if contains(px, py) {
                             hits += 1;
                         }
                     }
@@ -686,6 +743,10 @@ mod platform {
             ReleaseDC(null_mut(), dc);
             icon
         }
+    }
+
+    fn create_thumbnail_icon(size: u32, glyph: ThumbnailGlyph, color: (u8, u8, u8)) -> HICON {
+        create_monochrome_icon(size, color, |x, y| icon_contains(glyph, x, y))
     }
 
     impl ThumbnailState {
@@ -872,6 +933,15 @@ mod platform {
                     return 0;
                 }
             }
+        } else if message == WM_SETTINGCHANGE || message == WM_THEMECHANGED {
+            if let Some(context) = current_context() {
+                let tray = context.hwnd.load(Ordering::SeqCst);
+                if tray != 0 {
+                    unsafe {
+                        PostMessageW(tray as HWND, WM_TRAY_THEME, 0, 0);
+                    }
+                }
+            }
         } else if message == taskbar_button_created_message() {
             THUMB_REGISTER_ATTEMPTS.store(0, Ordering::Relaxed);
             if let Some(context) = current_context() {
@@ -932,6 +1002,16 @@ mod platform {
                 }
                 0
             }
+            WM_TRAY_THEME | WM_SETTINGCHANGE => {
+                if let Some(context) = current_context() {
+                    refresh_tray_icon(hwnd, &context);
+                    THUMBNAILS.with(|cell| {
+                        cell.borrow_mut().take();
+                    });
+                    ensure_thumbnail_toolbar(hwnd, &context);
+                }
+                0
+            }
             WM_THUMB_INIT => {
                 if let Some(context) = current_context() {
                     ensure_thumbnail_toolbar(hwnd, &context);
@@ -966,11 +1046,16 @@ mod platform {
                 THUMBNAILS.with(|cell| {
                     cell.borrow_mut().take();
                 });
-                let icon = load_app_icon();
+                let icon = current_context()
+                    .map(|context| context.icon.swap(0, Ordering::SeqCst) as HICON)
+                    .unwrap_or(null_mut());
                 let data = notify_data(hwnd, icon, "");
                 unsafe {
                     KillTimer(hwnd, TIMER_THUMB_INIT);
                     Shell_NotifyIconW(NIM_DELETE, &data);
+                    if !icon.is_null() {
+                        DestroyIcon(icon);
+                    }
                     for id in [
                         HOTKEY_PLAY_PAUSE,
                         HOTKEY_NEXT,
@@ -1027,7 +1112,8 @@ mod platform {
             }
             context.hwnd.store(hwnd as isize, Ordering::SeqCst);
 
-            let icon = load_app_icon();
+            let icon = create_tray_icon(system_uses_light_theme());
+            context.icon.store(icon as isize, Ordering::SeqCst);
             RegisterHotKey(
                 hwnd,
                 HOTKEY_PLAY_PAUSE,
@@ -1099,6 +1185,10 @@ mod platform {
 
         pub fn shutdown(&self) {}
     }
+
+    pub fn open_external_url(_url: &str) -> bool {
+        false
+    }
 }
 
-pub use platform::{SystemIntegration, acquire_single_instance};
+pub use platform::{SystemIntegration, acquire_single_instance, open_external_url};

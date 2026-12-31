@@ -629,11 +629,28 @@ impl PersistenceManager {
         write_snapshot(&self.path, snapshot)
     }
 
-    pub fn tick(&mut self, state: &AppState, delta_ms: u32) -> AutoSaveOutcome {
+    /// Accumulate elapsed time and report whether a snapshot should be built
+    /// and compared now. This avoids cloning and serializing the whole state on
+    /// every UI tick.
+    pub fn tick_lazy(&mut self, delta_ms: u32) -> bool {
+        if self.read_only {
+            return false;
+        }
+        self.dirty_ms = self.dirty_ms.saturating_add(delta_ms);
+        let threshold = if self.last_failed_json.is_some() {
+            AUTOSAVE_RETRY_MS
+        } else {
+            AUTOSAVE_INTERVAL_MS
+        };
+        self.dirty_ms >= threshold
+    }
+
+    pub fn tick_snapshot(&mut self, state: &AppState) -> AutoSaveOutcome {
         if self.read_only {
             return AutoSaveOutcome::Idle;
         }
         let Ok(snapshot) = PersistedState::from_state(state).to_json() else {
+            self.dirty_ms = 0;
             return AutoSaveOutcome::Failed;
         };
         if self.last_saved_json.as_deref() == Some(snapshot.as_str()) {
@@ -643,15 +660,6 @@ impl PersistenceManager {
         }
 
         let retrying_same_failure = self.last_failed_json.as_deref() == Some(snapshot.as_str());
-        let threshold = if retrying_same_failure {
-            AUTOSAVE_RETRY_MS
-        } else {
-            AUTOSAVE_INTERVAL_MS
-        };
-        self.dirty_ms = self.dirty_ms.saturating_add(delta_ms);
-        if self.dirty_ms < threshold {
-            return AutoSaveOutcome::Idle;
-        }
         self.dirty_ms = 0;
 
         match self.save_snapshot(&snapshot) {
@@ -670,6 +678,13 @@ impl PersistenceManager {
                 }
             }
         }
+    }
+
+    pub fn tick(&mut self, state: &AppState, delta_ms: u32) -> AutoSaveOutcome {
+        if !self.tick_lazy(delta_ms) {
+            return AutoSaveOutcome::Idle;
+        }
+        self.tick_snapshot(state)
     }
 
     pub fn flush(&mut self, state: &AppState) -> bool {
