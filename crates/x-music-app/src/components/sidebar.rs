@@ -387,7 +387,6 @@ pub fn render(
             let playlist_id = playlist.id.clone();
             let playlist_name = playlist.name.clone();
             let track_count = app.playlist_tracks(&playlist.id).len();
-            let pinned = playlist.pinned;
             let is_selected = route == Route::Playlist
                 && selected_playlist.as_ref() == Some(&playlist.id);
             let is_current = context_playlist.as_ref() == Some(&playlist.id);
@@ -546,9 +545,6 @@ pub fn render(
                             .text_color(meta_color)
                             .child(count_label),
                     );
-                if pinned {
-                    meta = meta.child(icons::icon(icons::STAR, 9.5, faint));
-                }
                 if is_current && is_playing {
                     meta = meta.child(
                         div()

@@ -1,6 +1,7 @@
 use gpui::{
     AccessibleAction, Context, Div, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Orientation, Role, Stateful, Window, div, prelude::*, px, relative,
+    MouseMoveEvent, Orientation, Role, ScrollDelta, ScrollEvent, Stateful, Window, div,
+    prelude::*, px, relative,
 };
 use x_music_i18n::{MessageKey, format_number, tr, trf};
 
@@ -120,6 +121,24 @@ fn clamp_slider_value(value: f32) -> f32 {
 
 fn slider_value_with_delta(current: f32, delta: f32) -> f32 {
     clamp_slider_value(current + delta)
+}
+
+fn volume_wheel_delta(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines(delta) => {
+            if delta.y > 0.0 {
+                VOLUME_SMALL_STEP
+            } else if delta.y < 0.0 {
+                -VOLUME_SMALL_STEP
+            } else {
+                0.0
+            }
+        }
+        ScrollDelta::Pixels(delta) => {
+            let lines = f32::from(delta.y) / 40.0;
+            (lines * VOLUME_SMALL_STEP).clamp(-VOLUME_LARGE_STEP, VOLUME_LARGE_STEP)
+        }
+    }
 }
 
 fn slider_fraction_from_x(x: f32, start: f32, end: f32) -> f32 {
@@ -915,6 +934,17 @@ pub fn render(
                 }
             }),
         )
+        .on_scroll(cx.listener(|app, event: &ScrollEvent, _window, cx| {
+            let delta = volume_wheel_delta(event.delta);
+            if delta.abs() <= f32::EPSILON {
+                return;
+            }
+            let next = slider_value_with_delta(app.state.playback.volume, delta);
+            if (next - app.state.playback.volume).abs() > f32::EPSILON {
+                app.set_volume(next, cx);
+            }
+            cx.stop_propagation();
+        }))
         .child(
             div()
                 .relative()
@@ -1210,6 +1240,18 @@ mod tests {
             slider_value_after_key("pagedown", &none, 0.05, VOLUME_SMALL_STEP, VOLUME_LARGE_STEP),
             Some(0.0)
         );
+    }
+
+    #[test]
+    fn volume_wheel_delta_steps_in_wheel_direction() {
+        assert_eq!(volume_wheel_delta(ScrollDelta::Lines(gpui::point(0.0, 1.0))), VOLUME_SMALL_STEP);
+        assert_eq!(volume_wheel_delta(ScrollDelta::Lines(gpui::point(0.0, -1.0))), -VOLUME_SMALL_STEP);
+        assert_eq!(volume_wheel_delta(ScrollDelta::Lines(gpui::point(0.0, 0.0))), 0.0);
+        let pixels_up = volume_wheel_delta(ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))));
+        let pixels_down = volume_wheel_delta(ScrollDelta::Pixels(gpui::point(px(0.0), px(-40.0))));
+        assert!(pixels_up > 0.0);
+        assert!(pixels_down < 0.0);
+        assert!(volume_wheel_delta(ScrollDelta::Pixels(gpui::point(px(0.0), px(1000.0)))) <= VOLUME_LARGE_STEP);
     }
 
     #[test]

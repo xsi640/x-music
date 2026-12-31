@@ -496,40 +496,26 @@ fn render_online_results_panel(
                     TrackPlayContext::Standalone,
                     content_w,
                 ));
-            if app.online_has_more() {
-                let loading_more = app.online_loading_more();
-                let label = tr(
-                    locale,
-                    if loading_more {
-                        MessageKey::SearchOnlineLoadingMore
-                    } else {
-                        MessageKey::SearchOnlineLoadMore
-                    },
-                )
-                .to_owned();
-                let load_more = pages::secondary_button(
-                    "search-online-load-more",
-                    label,
-                    None,
-                    theme,
-                )
-                .when(loading_more, |el| el.opacity(0.65))
-                .a11y(
-                    app,
-                    cx,
-                    FocusKey::named("search.online.load_more"),
-                    Role::Button,
-                    tr(locale, MessageKey::SearchOnlineLoadMore),
-                    A11yState::None,
-                )
-                .a11y_activate(cx, |app, _, cx| app.load_more_online_results(cx));
+            if app.online_loading_more() {
+                let label = tr(locale, MessageKey::SearchOnlineLoadingMore).to_owned();
                 panel = panel.child(
                     div()
                         .w_full()
+                        .min_w(px(0.0))
                         .flex()
+                        .items_center()
                         .justify_center()
-                        .pt(px(4.0))
-                        .child(load_more),
+                        .gap(px(8.0))
+                        .pt(px(6.0))
+                        .pb(px(4.0))
+                        .child(spinner_icon(14.0, theme.accent))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .line_height(px(16.0))
+                                .text_color(theme.text_muted)
+                                .child(label),
+                        ),
                 );
             }
             panel

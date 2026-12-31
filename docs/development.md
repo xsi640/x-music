@@ -89,7 +89,7 @@ cargo run -p x-music-app
 - `cargo fmt --all -- --check` 仍因历史未格式化源码失败；未经明确同意不做全仓格式化。
 - 当前残余 dead-code/unused 警告属于既有基线，不要用删除功能或空实现换取“零警告”。
 
-当前自动测试基线：`cargo test --workspace --quiet` 215 项通过（app 91、core 51、engine 63、i18n 10）。
+当前自动测试基线：`cargo test --workspace --quiet` 218 项通过（app 93、core 52、engine 63、i18n 10）。
 
 ## 5. 工程约束
 

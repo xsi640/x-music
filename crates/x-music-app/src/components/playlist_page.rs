@@ -1,6 +1,4 @@
-use gpui::{
-    Context, Div, ElementId, Role, SharedString, Stateful, Window, div, prelude::*, px,
-};
+use gpui::{Context, Role, Window, div, prelude::*, px};
 use x_music_core::{PlaylistKind, Route, Track};
 use x_music_i18n::{MessageKey, format_track_count, tr, trf};
 
@@ -10,96 +8,7 @@ use crate::{
     components::{AccessibleControl, A11yState, pages},
     icons,
     responsive::Breakpoint,
-    theme::Theme,
 };
-
-fn state_chip(
-    label: impl Into<SharedString>,
-    icon_data: &'static [u8],
-    dense: bool,
-    theme: &Theme,
-) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(5.0))
-        .h(px(if dense { 22.0 } else { 24.0 }))
-        .px(px(if dense { 7.0 } else { 8.0 }))
-        .rounded(px(theme.radius_sm))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .text_size(px(11.0))
-        .font(theme.ui_font(600.0))
-        .text_color(theme.text_muted)
-        .whitespace_nowrap()
-        .child(icons::icon(icon_data, 11.0, theme.accent))
-        .child(label.into())
-}
-
-fn toggle_action(
-    id: impl Into<ElementId>,
-    key: FocusKey,
-    label: impl Into<SharedString>,
-    aria_label: impl Into<SharedString>,
-    icon_data: &'static [u8],
-    active: bool,
-    dense: bool,
-    theme: &Theme,
-    app: &mut XMusicApp,
-    cx: &mut Context<XMusicApp>,
-) -> Stateful<Div> {
-    let label: SharedString = label.into();
-    let aria_label: SharedString = aria_label.into();
-    let bg = if active {
-        theme.accent_soft
-    } else {
-        theme.panel
-    };
-    let border = if active {
-        theme.accent_border
-    } else {
-        theme.border
-    };
-    let hover_bg = if active {
-        theme.accent_soft
-    } else {
-        theme.panel_hover
-    };
-    let hover_border = if active {
-        theme.accent_border
-    } else {
-        theme.border_strong
-    };
-    let active_bg = theme.panel_active;
-    let color = if active { theme.accent } else { theme.text };
-    let radius = theme.radius_md;
-    let font = theme.ui_font(600.0);
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap(px(if dense { 6.0 } else { 8.0 }))
-        .h(px(if dense { 34.0 } else { 40.0 }))
-        .px(px(if dense { 12.0 } else { 15.0 }))
-        .rounded(px(radius))
-        .border_1()
-        .border_color(border)
-        .bg(bg)
-        .cursor_pointer()
-        .text_size(px(if dense { 12.0 } else { 12.5 }))
-        .font(font)
-        .text_color(color)
-        .whitespace_nowrap()
-        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
-        .active(move |style| style.bg(active_bg))
-        .child(icons::icon(icon_data, if dense { 14.0 } else { 15.0 }, color))
-        .child(label.clone())
-        .a11y(app, cx, key, Role::Button, aria_label, A11yState::Toggled(active))
-}
 
 fn cover_size_for(breakpoint: Breakpoint, content_w: f32, dense: bool) -> f32 {
     let scale = if dense { 0.82 } else { 1.0 };
@@ -208,8 +117,6 @@ pub fn render(
     let tags = playlist.tags.clone();
     let has_tracks = !tracks.is_empty();
     let is_user = matches!(playlist.kind, PlaylistKind::User);
-    let liked = playlist.liked;
-    let pinned = playlist.pinned;
     let can_back = app.can_go_back();
     let is_active_playlist = app.state.playback.context_playlist.as_ref() == Some(&playlist_id);
     let playing_this = is_active_playlist && app.is_playing();
@@ -270,7 +177,7 @@ pub fn render(
         22.0
     };
 
-    let mut eyebrow_row = div()
+    let eyebrow_row = div()
         .flex()
         .items_center()
         .flex_wrap()
@@ -290,22 +197,6 @@ pub fn render(
                 .text_color(theme.accent)
                 .child(eyebrow),
         );
-    if pinned {
-        eyebrow_row = eyebrow_row.child(state_chip(
-            tr(locale, MessageKey::PlaylistPinned),
-            icons::STAR,
-            dense,
-            &theme,
-        ));
-    }
-    if liked {
-        eyebrow_row = eyebrow_row.child(state_chip(
-            tr(locale, MessageKey::PlaylistSaved),
-            icons::HEART_FILLED,
-            dense,
-            &theme,
-        ));
-    }
 
     let mut info = div()
         .flex_1()
@@ -455,37 +346,6 @@ pub fn render(
                 }),
             );
     }
-    let like_id = playlist_id.clone();
-    let like_aria_label = if liked {
-        tr(locale, MessageKey::DiscoverUnlike)
-    } else {
-        tr(locale, MessageKey::DiscoverLike)
-    };
-    actions = actions.child(
-        toggle_action(
-            "playlist-toggle-like",
-            FocusKey::scoped("playlist.like", playlist_id.0.clone()),
-            if liked {
-                tr(locale, MessageKey::PlaylistSaved)
-            } else {
-                tr(locale, MessageKey::DiscoverLike)
-            },
-            like_aria_label,
-            if liked {
-                icons::HEART_FILLED
-            } else {
-                icons::HEART
-            },
-            liked,
-            dense,
-            &theme,
-            app,
-            cx,
-        )
-        .a11y_activate(cx, move |app, _, cx| {
-            app.toggle_playlist_like(like_id.clone(), cx);
-        }),
-    );
     if is_user {
         let delete_id = playlist_id.clone();
         actions = actions.child(

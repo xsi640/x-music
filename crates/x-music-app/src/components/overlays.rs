@@ -2269,6 +2269,22 @@ pub fn render(
                 } else {
                     Vec::new()
                 };
+                let remove_library_ids: Vec<TrackId> = if batch_mode {
+                    app.selected_track_ids
+                        .iter()
+                        .copied()
+                        .filter(|id| {
+                            app.state
+                                .library
+                                .track(*id)
+                                .is_some_and(|selected| !selected.local)
+                        })
+                        .collect()
+                } else if !track.local {
+                    vec![track_id]
+                } else {
+                    Vec::new()
+                };
                 let remove_playlist_id = menu.playlist_id.clone();
                 let mut panel = div()
                     .id("track-context-menu")
@@ -2367,6 +2383,21 @@ pub fn render(
                         true,
                         move |app, window, cx| {
                             app.request_delete_local_tracks(ids.clone(), window, cx);
+                        },
+                    ));
+                }
+                if !remove_library_ids.is_empty() {
+                    let ids = remove_library_ids.clone();
+                    panel = panel.child(context_menu_button(
+                        app,
+                        cx,
+                        "context-remove-library",
+                        FocusKey::named("context.remove_library"),
+                        icons::MINUS,
+                        tr(locale, MessageKey::ContextRemoveFromLibrary).to_owned(),
+                        true,
+                        move |app, _, cx| {
+                            app.remove_tracks_from_library(ids.clone(), cx);
                         },
                     ));
                 }

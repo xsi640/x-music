@@ -156,8 +156,6 @@ pub struct Playlist {
     pub tags: Vec<String>,
     pub updated_days_ago: u16,
     pub kind: PlaylistKind,
-    pub pinned: bool,
-    pub liked: bool,
 }
 
 impl Playlist {
@@ -838,17 +836,6 @@ impl AppState {
         }
     }
 
-    pub fn toggle_playlist_like(&mut self, id: &PlaylistId) {
-        if let Some(playlist) = self
-            .library
-            .playlists
-            .iter_mut()
-            .find(|playlist| &playlist.id == id)
-        {
-            playlist.liked = !playlist.liked;
-        }
-    }
-
     pub fn set_shuffle(&mut self, enabled: bool) {
         self.playback.set_shuffle(enabled);
     }
@@ -1048,6 +1035,22 @@ impl AppState {
         ids
     }
 
+    /// Remove tracks from the library without touching local files on disk.
+    pub fn remove_library_tracks(&mut self, ids: &[TrackId]) -> Vec<TrackId> {
+        let removed: HashSet<TrackId> = ids
+            .iter()
+            .copied()
+            .filter(|id| self.library.track(*id).is_some())
+            .collect();
+        if removed.is_empty() {
+            return Vec::new();
+        }
+        let mut removed_ids: Vec<TrackId> = removed.iter().copied().collect();
+        removed_ids.sort_by_key(|id| id.0);
+        self.remove_tracks_and_references(&removed);
+        removed_ids
+    }
+
     /// Remove a local source entry and its track/references after the file was
     /// deleted from disk.
     pub fn remove_local_source(&mut self, track_id: TrackId) -> bool {
@@ -1110,8 +1113,6 @@ impl AppState {
             tags: Vec::new(),
             updated_days_ago: 0,
             kind: PlaylistKind::User,
-            pinned: false,
-            liked: false,
         };
         self.library.playlists.insert(0, playlist);
         id
@@ -1861,6 +1862,28 @@ mod tests {
             state.library.recent_ids,
             vec![TrackId(3), TrackId(2), TrackId(1)]
         );
+    }
+
+    #[test]
+    fn remove_library_tracks_cleans_references_without_touching_files() {
+        let mut state = test_state();
+        let playlist_id = playlist_id("mix-remove-test");
+        state.library.playlists.push(Playlist {
+            id: playlist_id.clone(),
+            name: "Mix".to_owned(),
+            track_ids: vec![TrackId(1), TrackId(2)],
+            ..Playlist::default()
+        });
+        state.library.recent_ids = vec![TrackId(1), TrackId(2)];
+        let removed = state.remove_library_tracks(&[TrackId(1), TrackId(99)]);
+        assert_eq!(removed, vec![TrackId(1)]);
+        assert!(state.library.track(TrackId(1)).is_none());
+        assert!(state.library.track(TrackId(2)).is_some());
+        assert_eq!(
+            state.playlist(&playlist_id).unwrap().track_ids,
+            vec![TrackId(2)]
+        );
+        assert_eq!(state.library.recent_ids, vec![TrackId(2)]);
     }
 
     #[test]

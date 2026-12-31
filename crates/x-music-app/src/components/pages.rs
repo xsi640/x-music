@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -6,13 +7,13 @@ use gpui::{
 };
 use x_music_core::{AudioFormat, CoverId, Playlist, PlaylistId, PlaylistKind, Route, Track, TrackId};
 use x_music_i18n::{
-    MessageKey, format_number, format_playlist_count, format_track_count, format_total_duration, tr,
-    trf,
+    Locale, MessageKey, format_number, format_playlist_count, format_track_count,
+    format_total_duration, tr, trf,
 };
 
 use crate::{
     a11y::FocusKey,
-    app::{LibraryFilter, XMusicApp},
+    app::{LibraryBrowse, XMusicApp},
     components::{
         A11yState, AccessibleControl, PLAYER_DOCK_HEIGHT, TITLEBAR_HEIGHT, discover, playlist_page,
         row_play_requested, search_page, settings, text_tooltip,
@@ -733,8 +734,6 @@ pub(crate) fn playlist_card(
     let updated = app.format_updated(playlist.updated_days_ago);
     let cover_ids = playlist_cover_ids(app, playlist);
     let cover_paths = playlist_cover_paths(app, playlist);
-    let pinned = playlist.pinned;
-    let liked = playlist.liked;
     let card_id = format!("{id_prefix}-{}", playlist.id.0);
     let open_id = format!("{card_id}-open");
     let play_id = format!("{card_id}-play");
@@ -795,7 +794,7 @@ pub(crate) fn playlist_card(
             2.0,
         ));
 
-    let mut top_row = div()
+    let top_row = div()
         .flex()
         .items_center()
         .gap(px(6.0))
@@ -809,13 +808,6 @@ pub(crate) fn playlist_card(
                 .text_color(theme.text_tertiary)
                 .child(curator_line),
         );
-    if pinned {
-        top_row = top_row.child(icons::icon(icons::STAR, 11.0, theme.accent));
-    }
-    if liked {
-        top_row = top_row.child(icons::icon(icons::HEART_FILLED, 11.0, theme.accent));
-    }
-
     let mut top_info = div()
         .flex()
         .flex_col()
@@ -1634,6 +1626,289 @@ fn render_playlists(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     root
 }
 
+#[derive(Clone)]
+struct LibraryGroup {
+    key: String,
+    title: String,
+    subtitle: String,
+    tracks: Vec<Track>,
+}
+
+#[derive(Clone, Copy)]
+enum LibraryGroupKind {
+    Artist,
+    Album,
+}
+
+fn library_artist_label(locale: Locale, artist: &str) -> String {
+    let trimmed = artist.trim();
+    if trimmed.is_empty() {
+        tr(locale, MessageKey::LibraryUnknownArtist).to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn library_album_label(locale: Locale, album: &str) -> String {
+    let trimmed = album.trim();
+    if trimmed.is_empty() {
+        tr(locale, MessageKey::LibraryUnknownAlbum).to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn group_library_artists(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> {
+    let mut indices: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<LibraryGroup> = Vec::new();
+    for track in tracks {
+        let key = track.artist.trim().to_owned();
+        let index = *indices.entry(key.clone()).or_insert_with(|| {
+            groups.push(LibraryGroup {
+                key,
+                title: library_artist_label(locale, &track.artist),
+                subtitle: String::new(),
+                tracks: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        groups[index].tracks.push(track.clone());
+    }
+    for group in &mut groups {
+        group.subtitle = format_track_count(locale, group.tracks.len());
+    }
+    groups.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    groups
+}
+
+fn group_library_albums(tracks: &[Track], locale: Locale) -> Vec<LibraryGroup> {
+    let mut indices: HashMap<String, usize> = HashMap::new();
+    let mut groups: Vec<LibraryGroup> = Vec::new();
+    for track in tracks {
+        let album = track.album.trim();
+        let artist = track.artist.trim();
+        let key = format!("{album}\u{1f}{artist}");
+        let index = *indices.entry(key.clone()).or_insert_with(|| {
+            groups.push(LibraryGroup {
+                key,
+                title: library_album_label(locale, album),
+                subtitle: library_artist_label(locale, artist),
+                tracks: Vec::new(),
+            });
+            groups.len() - 1
+        });
+        groups[index].tracks.push(track.clone());
+    }
+    groups.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.subtitle.to_lowercase().cmp(&b.subtitle.to_lowercase()))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    groups
+}
+
+fn library_group_card(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    id_prefix: &'static str,
+    group: &LibraryGroup,
+    kind: LibraryGroupKind,
+    card_w: f32,
+) -> Stateful<Div> {
+    let theme = theme.clone();
+    let cover_size = (card_w - 20.0).clamp(72.0, 260.0);
+    let cover_ids: Vec<CoverId> = group.tracks.iter().take(4).map(|track| track.cover).collect();
+    let cover_paths: Vec<Option<PathBuf>> = group
+        .tracks
+        .iter()
+        .take(4)
+        .map(|track| app.track_cover_path(track.id).map(|path| path.to_path_buf()))
+        .collect();
+    let title = group.title.clone();
+    let subtitle = group.subtitle.clone();
+    let key = group.key.clone();
+    let focus_key = FocusKey::scoped("library.group", format!("{id_prefix}:{key}"));
+    let hover_bg = theme.panel_hover;
+    let hover_border = theme.border_strong;
+    let active_bg = theme.panel_active;
+    div()
+        .id(format!("{id_prefix}-open-{key}"))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(9.0))
+        .w(px(card_w))
+        .min_w(px(0.0))
+        .p(px(10.0))
+        .rounded(px(theme.radius_lg))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg).border_color(hover_border))
+        .active(move |style| style.bg(active_bg))
+        .a11y(app, cx, focus_key, Role::Button, title.clone(), A11yState::None)
+        .aria_description(subtitle.clone())
+        .a11y_activate(cx, move |app, _window, cx| match kind {
+            LibraryGroupKind::Artist => app.open_library_artist(key.clone(), cx),
+            LibraryGroupKind::Album => app.open_library_album(key.clone(), cx),
+        })
+        .child(themed_collage(
+            &theme,
+            &cover_ids,
+            &cover_paths,
+            cover_size,
+            theme.radius_md,
+            2.0,
+        ))
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .line_clamp(2)
+                .text_size(px(13.5))
+                .line_height(px(18.0))
+                .font(theme.ui_font(620.0))
+                .text_color(theme.text)
+                .child(title),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(11.0))
+                .line_height(px(15.0))
+                .text_color(theme.text_tertiary)
+                .child(subtitle),
+        )
+}
+
+fn library_group_grid(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    id_prefix: &'static str,
+    groups: &[LibraryGroup],
+    kind: LibraryGroupKind,
+    content_w: f32,
+) -> Div {
+    if groups.is_empty() {
+        return div().w_full();
+    }
+    let columns = playlist_grid_columns(content_w);
+    let gap = if columns >= 3 { 14.0 } else { 12.0 };
+    let card_width = ((content_w - gap * (columns as f32 - 1.0) - 1.0) / columns as f32).max(120.0);
+    let mut rows = Vec::new();
+    for chunk in groups.chunks(columns) {
+        let mut row = div().w_full().flex().gap(px(gap));
+        for group in chunk {
+            row = row.child(library_group_card(
+                app, cx, theme, id_prefix, group, kind, card_width,
+            ));
+        }
+        rows.push(row);
+    }
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(gap))
+        .children(rows)
+}
+
+fn library_detail_heading(
+    app: &mut XMusicApp,
+    cx: &mut Context<XMusicApp>,
+    theme: &Theme,
+    locale: Locale,
+    back_id: &'static str,
+    back_label: MessageKey,
+    title: String,
+    subtitle: String,
+    count: String,
+) -> Div {
+    let back = secondary_button(
+        back_id,
+        tr(locale, back_label),
+        Some(icons::CHEV_LEFT),
+        theme,
+    )
+    .a11y(
+        app,
+        cx,
+        FocusKey::named(back_id),
+        Role::Button,
+        tr(locale, back_label).to_owned(),
+        A11yState::None,
+    )
+    .a11y_activate(cx, |app, _, cx| app.clear_library_detail(cx));
+    let title_block = div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .line_clamp(2)
+                .text_size(px(20.0))
+                .line_height(px(25.0))
+                .font(theme.display_font(650.0))
+                .text_color(theme.text)
+                .child(title),
+        )
+        .when(!subtitle.is_empty(), |el| {
+            el.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(theme.text_muted)
+                    .child(subtitle),
+            )
+        });
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .flex_wrap()
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .items_center()
+                .gap(px(12.0))
+                .child(back)
+                .child(title_block),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(11.0))
+                .font(theme.mono_font(500.0))
+                .text_color(theme.text_tertiary)
+                .child(count),
+        )
+}
+
 fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let theme = app.theme().clone();
     let locale = app.locale();
@@ -1641,27 +1916,17 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     let metrics = app.metrics();
     let content_w = content_width(app);
     let has_local_sources = !app.state.library.local_sources.is_empty();
-    let active_filter = app.library_filter;
-    let total_count = app.state.library.visible_tracks().len();
-    let downloaded_count = app
+    let active_browse = app.library_browse;
+    let all_tracks: Vec<Track> = app
         .state
         .library
         .visible_tracks()
-        .into_iter()
-        .filter(|track| track.local)
-        .count();
-    let hi_res_count = app
-        .state
-        .library
-        .visible_tracks()
-        .into_iter()
-        .filter(|track| XMusicApp::is_hi_res(track))
-        .count();
-    let tracks: Vec<Track> = app
-        .filtered_library_tracks()
         .into_iter()
         .cloned()
         .collect();
+    let total_count = all_tracks.len();
+    let artist_groups = group_library_artists(&all_tracks, locale);
+    let album_groups = group_library_albums(&all_tracks, locale);
 
     let scanning_local = app.scanning_local;
     let badge = if has_local_sources {
@@ -1737,49 +2002,6 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
         ))
         .child(header_actions);
 
-    let mut filters = div()
-        .flex()
-        .items_center()
-        .flex_wrap()
-        .gap(px(8.0));
-    for filter in LibraryFilter::ALL {
-        let (filter_id, count) = match filter {
-            LibraryFilter::All => ("library-filter-all", total_count),
-            LibraryFilter::Downloaded => ("library-filter-downloaded", downloaded_count),
-            LibraryFilter::HiRes => ("library-filter-hires", hi_res_count),
-        };
-        let selected = filter == active_filter;
-        filters = filters.child(
-            filter_pill(
-                filter_id,
-                tr(locale, filter.message_key()),
-                Some(format_number(region, count as u64)),
-                selected,
-                &theme,
-            )
-            .a11y(
-                app,
-                cx,
-                FocusKey::named(filter_id),
-                Role::RadioButton,
-                tr(locale, filter.message_key()).to_owned(),
-                A11yState::Toggled(selected),
-            )
-            .a11y_activate(cx, move |app, _, cx| app.set_library_filter(filter, cx)),
-        );
-    }
-
-    let section_key = if active_filter == LibraryFilter::All {
-        MessageKey::LibraryAllTracks
-    } else {
-        active_filter.message_key()
-    };
-    let section = section_heading(
-        &theme,
-        tr(locale, section_key),
-        Some(format_track_count(locale, tracks.len())),
-    );
-
     let mut root = div()
         .w_full()
         .min_w(px(0.0))
@@ -1800,76 +2022,225 @@ fn render_library(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
     {
         root = root.child(banner);
     }
-    root = root.child(filters).child(section);
 
-    if tracks.is_empty() {
-        let mut actions = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .flex_wrap()
-            .gap(px(8.0));
-        if active_filter != LibraryFilter::All {
-            actions = actions.child(
-                secondary_button(
-                    "library-empty-reset",
-                    tr(locale, MessageKey::LibraryFilterAll),
-                    None,
-                    &theme,
-                )
-                .a11y(
-                    app,
-                    cx,
-                    FocusKey::named("library-empty-reset"),
-                    Role::Button,
-                    tr(locale, MessageKey::LibraryFilterAll).to_owned(),
-                    A11yState::None,
-                )
-                .a11y_activate(cx, |app, _, cx| {
-                    app.set_library_filter(LibraryFilter::All, cx)
-                }),
-            );
-        }
-        actions = actions.child(
-            secondary_button(
-                "library-empty-import",
-                tr(locale, MessageKey::LibraryImportFolder),
-                Some(icons::FOLDER),
+    let mut browse_tabs = div().flex().items_center().flex_wrap().gap(px(8.0));
+    for browse in LibraryBrowse::ALL {
+        let (tab_id, count) = match browse {
+            LibraryBrowse::Songs => ("library-browse-songs", total_count),
+            LibraryBrowse::Artists => ("library-browse-artists", artist_groups.len()),
+            LibraryBrowse::Albums => ("library-browse-albums", album_groups.len()),
+        };
+        let selected = browse == active_browse;
+        browse_tabs = browse_tabs.child(
+            filter_pill(
+                tab_id,
+                tr(locale, browse.message_key()),
+                Some(format_number(region, count as u64)),
+                selected,
                 &theme,
             )
             .a11y(
                 app,
                 cx,
-                FocusKey::named("library-empty-import"),
-                Role::Button,
-                tr(locale, MessageKey::LibraryImportFolder).to_owned(),
-                A11yState::None,
+                FocusKey::named(tab_id),
+                Role::Tab,
+                tr(locale, browse.message_key()).to_owned(),
+                A11yState::Selected(selected),
             )
-            .a11y_activate(cx, |app, window, cx| {
-                app.choose_local_folder(window, cx)
-            }),
+            .a11y_activate(cx, move |app, _, cx| app.set_library_browse(browse, cx)),
         );
-        root = root.child(
-            empty_panel(
-                &theme,
-                icons::LIBRARY,
-                Some(tr(locale, section_key).to_owned()),
-                tr(locale, MessageKey::LibrarySubtitle).to_owned(),
-            )
-            .child(actions),
-        );
-    } else {
-        root = root.child(track_table(
+    }
+    root = root.child(browse_tabs);
+
+    if all_tracks.is_empty() {
+        let section_key = match active_browse {
+            LibraryBrowse::Songs => MessageKey::LibraryAllTracks,
+            LibraryBrowse::Artists => MessageKey::LibraryBrowseArtists,
+            LibraryBrowse::Albums => MessageKey::LibraryBrowseAlbums,
+        };
+        let import = secondary_button(
+            "library-empty-import",
+            tr(locale, MessageKey::LibraryImportFolder),
+            Some(icons::FOLDER),
+            &theme,
+        )
+        .a11y(
             app,
             cx,
-            "library",
-            &tracks,
-            TrackPlayContext::Standalone,
-            content_w,
-        ));
+            FocusKey::named("library-empty-import"),
+            Role::Button,
+            tr(locale, MessageKey::LibraryImportFolder).to_owned(),
+            A11yState::None,
+        )
+        .a11y_activate(cx, |app, window, cx| {
+            app.choose_local_folder(window, cx)
+        });
+        root = root
+            .child(section_heading(
+                &theme,
+                tr(locale, section_key),
+                Some(format_number(region, 0)),
+            ))
+            .child(
+                empty_panel(
+                    &theme,
+                    icons::LIBRARY,
+                    Some(tr(locale, section_key).to_owned()),
+                    tr(locale, MessageKey::LibrarySubtitle).to_owned(),
+                )
+                .child(import),
+            );
+        return root;
+    }
+
+    match active_browse {
+        LibraryBrowse::Songs => {
+            root = root
+                .child(section_heading(
+                    &theme,
+                    tr(locale, MessageKey::LibraryAllTracks),
+                    Some(format_track_count(locale, all_tracks.len())),
+                ))
+                .child(track_table(
+                    app,
+                    cx,
+                    "library",
+                    &all_tracks,
+                    TrackPlayContext::Standalone,
+                    content_w,
+                ));
+        }
+        LibraryBrowse::Artists => {
+            if let Some(key) = app.library_artist_key.clone() {
+                if let Some(group) = artist_groups.iter().find(|group| group.key == key) {
+                    root = root
+                        .child(library_detail_heading(
+                            app,
+                            cx,
+                            &theme,
+                            locale,
+                            "library-artists-back",
+                            MessageKey::LibraryBackArtists,
+                            group.title.clone(),
+                            group.subtitle.clone(),
+                            format_track_count(locale, group.tracks.len()),
+                        ))
+                        .child(track_table(
+                            app,
+                            cx,
+                            "library-artist-tracks",
+                            &group.tracks,
+                            TrackPlayContext::Standalone,
+                            content_w,
+                        ));
+                } else {
+                    root = root
+                        .child(library_detail_heading(
+                            app,
+                            cx,
+                            &theme,
+                            locale,
+                            "library-artists-back",
+                            MessageKey::LibraryBackArtists,
+                            library_artist_label(locale, &key),
+                            String::new(),
+                            format_track_count(locale, 0),
+                        ))
+                        .child(empty_panel(
+                            &theme,
+                            icons::LIBRARY,
+                            Some(tr(locale, MessageKey::LibraryBrowseArtists).to_owned()),
+                            tr(locale, MessageKey::LibrarySubtitle).to_owned(),
+                        ));
+                }
+            } else {
+                root = root
+                    .child(section_heading(
+                        &theme,
+                        tr(locale, MessageKey::LibraryBrowseArtists).to_owned(),
+                        Some(format_number(region, artist_groups.len() as u64)),
+                    ))
+                    .child(library_group_grid(
+                        app,
+                        cx,
+                        &theme,
+                        "library-artist",
+                        &artist_groups,
+                        LibraryGroupKind::Artist,
+                        content_w,
+                    ));
+            }
+        }
+        LibraryBrowse::Albums => {
+            if let Some(key) = app.library_album_key.clone() {
+                if let Some(group) = album_groups.iter().find(|group| group.key == key) {
+                    root = root
+                        .child(library_detail_heading(
+                            app,
+                            cx,
+                            &theme,
+                            locale,
+                            "library-albums-back",
+                            MessageKey::LibraryBackAlbums,
+                            group.title.clone(),
+                            group.subtitle.clone(),
+                            format_track_count(locale, group.tracks.len()),
+                        ))
+                        .child(track_table(
+                            app,
+                            cx,
+                            "library-album-tracks",
+                            &group.tracks,
+                            TrackPlayContext::Standalone,
+                            content_w,
+                        ));
+                } else {
+                    let title = key
+                        .split('\u{1f}')
+                        .next()
+                        .map(|album| library_album_label(locale, album))
+                        .unwrap_or_else(|| tr(locale, MessageKey::LibraryUnknownAlbum).to_owned());
+                    root = root
+                        .child(library_detail_heading(
+                            app,
+                            cx,
+                            &theme,
+                            locale,
+                            "library-albums-back",
+                            MessageKey::LibraryBackAlbums,
+                            title,
+                            String::new(),
+                            format_track_count(locale, 0),
+                        ))
+                        .child(empty_panel(
+                            &theme,
+                            icons::LIBRARY,
+                            Some(tr(locale, MessageKey::LibraryBrowseAlbums).to_owned()),
+                            tr(locale, MessageKey::LibrarySubtitle).to_owned(),
+                        ));
+                }
+            } else {
+                root = root
+                    .child(section_heading(
+                        &theme,
+                        tr(locale, MessageKey::LibraryBrowseAlbums).to_owned(),
+                        Some(format_number(region, album_groups.len() as u64)),
+                    ))
+                    .child(library_group_grid(
+                        app,
+                        cx,
+                        &theme,
+                        "library-album",
+                        &album_groups,
+                        LibraryGroupKind::Album,
+                        content_w,
+                    ));
+            }
+        }
     }
     root
 }
+
 
 fn render_collection(
     app: &mut XMusicApp,
@@ -2580,7 +2951,11 @@ fn render_local(app: &mut XMusicApp, cx: &mut Context<XMusicApp>) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{playlist_grid_columns, scroll_top_from_offset, virtual_row_range};
+    use super::{
+        group_library_albums, group_library_artists, playlist_grid_columns, scroll_top_from_offset,
+        virtual_row_range,
+    };
+    use x_music_core::{Track, TrackId};
 
     #[test]
     fn scroll_top_uses_gpui_negative_offset_convention() {
@@ -2614,6 +2989,55 @@ mod tests {
         let (start, end) = virtual_row_range(5, 57.0, 999_999.0, 600.0);
         assert_eq!(start, 4);
         assert_eq!(end, 5);
+    }
+
+    #[test]
+    fn library_groups_tracks_by_artist_and_album() {
+        let tracks = vec![
+            Track {
+                id: TrackId(1),
+                title: "First".to_owned(),
+                artist: "Beta".to_owned(),
+                album: "Record".to_owned(),
+                ..Track::default()
+            },
+            Track {
+                id: TrackId(2),
+                title: "Second".to_owned(),
+                artist: "Alpha".to_owned(),
+                album: "Record".to_owned(),
+                ..Track::default()
+            },
+            Track {
+                id: TrackId(3),
+                title: "Third".to_owned(),
+                artist: "Beta".to_owned(),
+                album: "Another".to_owned(),
+                ..Track::default()
+            },
+            Track {
+                id: TrackId(4),
+                title: "Untitled".to_owned(),
+                ..Track::default()
+            },
+        ];
+        let artists = group_library_artists(&tracks, x_music_i18n::Locale::EnUs);
+        assert_eq!(artists.len(), 3);
+        assert_eq!(artists[0].title, "Alpha");
+        assert_eq!(artists[1].title, "Beta");
+        assert_eq!(artists[1].tracks.len(), 2);
+        assert_eq!(artists[2].title, "Unknown artist");
+        let albums = group_library_albums(&tracks, x_music_i18n::Locale::EnUs);
+        assert_eq!(albums.len(), 4);
+        assert_eq!(albums[0].title, "Another");
+        assert_eq!(albums[0].subtitle, "Beta");
+        assert!(albums.iter().any(|group| {
+            group.title == "Record" && group.subtitle == "Alpha" && group.tracks.len() == 1
+        }));
+        assert!(albums.iter().any(|group| {
+            group.title == "Record" && group.subtitle == "Beta" && group.tracks.len() == 1
+        }));
+        assert!(albums.iter().any(|group| group.title == "Unknown album"));
     }
 
     #[test]
