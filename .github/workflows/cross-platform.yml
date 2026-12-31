@@ -3,6 +3,8 @@ name: Cross-platform Build
 on:
   workflow_dispatch: {}
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -97,13 +99,7 @@ jobs:
           set -euo pipefail
           VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           sed "s/__VERSION__/${VERSION}/g" packaging/macos/Info.plist > dist/X-MUSIC.app/Contents/Info.plist
-          mkdir -p dist/Icon.iconset
-          for size in 16 32 128 256 512; do
-            sips -z "$size" "$size" packaging/linux/x-music.png --out "dist/Icon.iconset/icon_${size}x${size}.png" >/dev/null
-            double=$((size * 2))
-            sips -z "$double" "$double" packaging/linux/x-music.png --out "dist/Icon.iconset/icon_${size}x${size}@2x.png" >/dev/null
-          done
-          iconutil -c icns dist/Icon.iconset -o dist/X-MUSIC.app/Contents/Resources/x-music.icns
+          iconutil -c icns packaging/macos/AppIcon.iconset -o dist/X-MUSIC.app/Contents/Resources/x-music.icns
           # Ad-hoc signature for local testing; replace with Developer ID + notarization for public releases.
           codesign --force --deep --sign - dist/X-MUSIC.app
           ditto -c -k --sequesterRsrc --keepParent dist/X-MUSIC.app "dist/x-music-v${VERSION}-macos-universal.zip"

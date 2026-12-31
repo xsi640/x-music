@@ -1,4 +1,4 @@
-use gpui::{Context, Div, MouseButton, Role, Stateful, Window, WindowControlArea, div, prelude::*, px};
+use gpui::{Context, Div, MouseButton, MouseDownEvent, Role, Stateful, Window, WindowControlArea, div, prelude::*, px};
 use x_music_core::Route;
 use x_music_i18n::{MessageKey, tr, trf};
 
@@ -219,8 +219,12 @@ pub fn render(
         .when(macos, |el| {
             el.on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_app, _event, window, _cx| {
-                    window.start_window_move();
+                cx.listener(|_app, event: &MouseDownEvent, window, _cx| {
+                    if event.click_count >= 2 {
+                        window.zoom_window();
+                    } else {
+                        window.start_window_move();
+                    }
                 }),
             )
         });

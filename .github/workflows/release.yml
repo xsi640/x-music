@@ -19,37 +19,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-release:
+  build-windows:
     runs-on: windows-latest
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Install Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           toolchain: "1.100.1"
-          # The repository has known legacy dead-code/unused warnings.
           rustflags: ""
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "."
-
       - name: Validate workspace
         shell: pwsh
         run: cargo test --workspace --quiet
-
       - name: Build release binary
         shell: pwsh
         run: cargo build --release -p x-music-app
-
+      - name: Sign Windows executable (optional)
+        if: env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pfx = Join-Path $env:RUNNER_TEMP "x-music-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD `
+            /tr http://timestamp.digicert.com /td SHA256 target/release/x-music-app.exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool sign failed" }
+          Remove-Item $pfx -Force
       - name: Package Windows archive
         shell: pwsh
         run: |
@@ -57,6 +65,11 @@ jobs:
           $tag = $env:RELEASE_TAG
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item -Path "target/release/x-music-app.exe" -Destination "dist/x-music-app.exe" -Force
+          $signNote = if ($env:WINDOWS_CERT_PFX_BASE64) {
+            "本构建已进行代码签名。 / This build is code-signed."
+          } else {
+            "本构建未进行代码签名，SmartScreen 可能会提示。 / Unsigned build; SmartScreen may warn."
+          }
           @"
           X-MUSIC $tag — Windows x64
 
@@ -70,66 +83,266 @@ jobs:
             - 在线搜索为可选能力 / Online search is optional
 
           说明 / Notes:
-            - 本程序由 GitHub Actions 自动构建，未进行代码签名，SmartScreen 可能会提示。
-            - Built automatically by GitHub Actions. Unsigned binary, so Windows SmartScreen may warn.
+            - $signNote
           "@ | Out-File -FilePath "dist/README.txt" -Encoding utf8
           Compress-Archive -Path "dist/x-music-app.exe", "dist/README.txt" `
             -DestinationPath "dist/x-music-$tag-windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: dist/x-music-*-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: target/release/x-music-app.exe
 
-      - name: Generate release notes
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  build-linux:
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install Linux build dependencies
         run: |
-          $ErrorActionPreference = "Stop"
-          $tag = $env:RELEASE_TAG
-          $repo = "${{ github.repository }}"
-          $notesFile = "docs/releases/$tag.md"
-          $generated = ""
-          if (Test-Path $notesFile) {
-            $generated = Get-Content -Raw -Encoding UTF8 $notesFile
-          } else {
-            $generated = gh api -X POST "repos/$repo/releases/generate-notes" `
-              -f "tag_name=$tag" `
-              -f "target_commitish=${{ github.sha }}" `
-              --jq ".body"
-            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($generated)) {
-              $generated = "Automated release for $tag."
-            }
-          }
-          $zipName = "x-music-$tag-windows-x64.zip"
-          $zipPath = "dist/$zipName"
-          $exePath = "target/release/x-music-app.exe"
-          $zipHash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLowerInvariant()
-          $exeHash = (Get-FileHash -Algorithm SHA256 $exePath).Hash.ToLowerInvariant()
-          "$zipHash  $zipName`n$exeHash  x-music-app.exe`n" |
-            Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii
-          $footer = @"
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcb-xkb-dev \
+            libfontconfig1-dev \
+            libgtk-3-dev \
+            libvulkan-dev \
+            libatspi2.0-dev \
+            pkg-config
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: "1.100.1"
+          rustflags: ""
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+      - name: Validate workspace
+        run: cargo test --workspace --quiet
+      - name: Build release binary
+        run: cargo build --release -p x-music-app
+      - name: Package Linux archive
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          version="${tag#v}"
+          mkdir -p dist/x-music-linux-x86_64
+          cp target/release/x-music-app dist/x-music-linux-x86_64/
+          cp packaging/linux/x-music.desktop dist/x-music-linux-x86_64/
+          cp packaging/linux/x-music.png dist/x-music-linux-x86_64/
+          cat > dist/x-music-linux-x86_64/README.txt <<EOF
+          X-MUSIC ${tag} — Linux x86_64
 
+          Run:
+            tar -xzf x-music-${tag}-linux-x86_64.tar.gz
+            cd x-music-linux-x86_64
+            ./x-music-app
+
+          Optional desktop integration:
+            mkdir -p ~/.local/bin ~/.local/share/applications ~/.local/share/icons/hicolor/128x128/apps
+            cp x-music-app ~/.local/bin/
+            cp x-music.desktop ~/.local/share/applications/
+            cp x-music.png ~/.local/share/icons/hicolor/128x128/apps/
+
+          Notes:
+            - MPRIS media controls and StatusNotifierItem tray are built in.
+            - On GNOME, install an AppIndicator/StatusNotifier extension to see the tray icon.
+            - Automatic updates on Linux are manual for now: download the next archive from GitHub Releases.
+          EOF
+          tar -czf "dist/x-music-${tag}-linux-x86_64.tar.gz" -C dist x-music-linux-x86_64
+          test -s "dist/x-music-${tag}-linux-x86_64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-tar
+          path: dist/x-music-*-linux-x86_64.tar.gz
+
+  build-macos:
+    runs-on: macos-15-intel
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+      MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+      MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: "1.100.1"
+          rustflags: ""
+      - name: Install macOS Rust targets
+        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+      - name: Validate workspace
+        run: cargo test --workspace --quiet
+      - name: Build universal release binary
+        run: |
+          set -euo pipefail
+          cargo build --release -p x-music-app --target x86_64-apple-darwin
+          cargo build --release -p x-music-app --target aarch64-apple-darwin
+          mkdir -p dist/X-MUSIC.app/Contents/MacOS dist/X-MUSIC.app/Contents/Resources
+          lipo -create \
+            target/x86_64-apple-darwin/release/x-music-app \
+            target/aarch64-apple-darwin/release/x-music-app \
+            -output dist/X-MUSIC.app/Contents/MacOS/x-music-app
+          chmod +x dist/X-MUSIC.app/Contents/MacOS/x-music-app
+      - name: Package macOS app
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          version="${tag#v}"
+          sed "s/__VERSION__/${version}/g" packaging/macos/Info.plist > dist/X-MUSIC.app/Contents/Info.plist
+          iconutil -c icns packaging/macos/AppIcon.iconset -o dist/X-MUSIC.app/Contents/Resources/x-music.icns
+          # Ad-hoc signature keeps local builds launchable; Developer ID overrides it when secrets exist.
+          codesign --force --deep --sign - dist/X-MUSIC.app
+      - name: Sign macOS app with Developer ID (optional)
+        if: env.MACOS_CERTIFICATE_P12 != ''
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/x-music-signing.keychain-db"
+          cert="$RUNNER_TEMP/x-music-signing.p12"
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$cert"
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          codesign --force --deep --options runtime --timestamp \
+            --sign "$MACOS_SIGN_IDENTITY" dist/X-MUSIC.app
+          codesign --verify --deep --strict --verbose=2 dist/X-MUSIC.app
+          rm -f "$cert"
+      - name: Notarize macOS app (optional)
+        if: env.MACOS_CERTIFICATE_P12 != '' && env.MACOS_NOTARY_APPLE_ID != ''
+        run: |
+          set -euo pipefail
+          ditto -c -k --keepParent dist/X-MUSIC.app dist/X-MUSIC-notarize.zip
+          xcrun notarytool submit dist/X-MUSIC-notarize.zip \
+            --apple-id "$MACOS_NOTARY_APPLE_ID" \
+            --team-id "$MACOS_NOTARY_TEAM_ID" \
+            --password "$MACOS_NOTARY_PASSWORD" \
+            --wait
+          xcrun stapler staple dist/X-MUSIC.app
+          rm -f dist/X-MUSIC-notarize.zip
+      - name: Package macOS archives
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          ditto -c -k --sequesterRsrc --keepParent dist/X-MUSIC.app "dist/x-music-${tag}-macos-universal.zip"
+          hdiutil create -volname "X-MUSIC" -srcfolder dist/X-MUSIC.app -ov -format UDZO \
+            "dist/x-music-${tag}-macos-universal.dmg"
+          test -s "dist/x-music-${tag}-macos-universal.zip"
+          test -s "dist/x-music-${tag}-macos-universal.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-zip
+          path: dist/x-music-*-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/x-music-*-macos-universal.dmg
+
+  publish:
+    needs: [build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-zip
+          path: staging/windows-zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: staging/windows-exe
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-tar
+          path: staging/linux-tar
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-zip
+          path: staging/macos-zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg
+          path: staging/macos-dmg
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp staging/windows-zip/*.zip release-assets/
+          cp staging/windows-exe/x-music-app.exe release-assets/
+          cp staging/linux-tar/*.tar.gz release-assets/
+          cp staging/macos-zip/*.zip release-assets/
+          cp staging/macos-dmg/*.dmg release-assets/
+          (cd release-assets && sha256sum * | sort -k2 > SHA256SUMS.txt)
+          ls -lh release-assets
+      - name: Generate release notes
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          notes_file="docs/releases/${tag}.md"
+          if [ -f "$notes_file" ]; then
+            generated="$(cat "$notes_file")"
+          else
+            generated="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f "tag_name=${tag}" \
+              -f "target_commitish=${GITHUB_SHA}" \
+              --jq ".body" 2>/dev/null || true)"
+          fi
+          if [ -z "$generated" ]; then
+            generated="Automated release for ${tag}."
+          fi
+          checksums="$(cat release-assets/SHA256SUMS.txt)"
+          {
+            printf '%s\n\n' "$generated"
+            cat <<EOF
           ## 下载与安装 / Download & Installation
 
-          - 推荐下载 ``$zipName``，解压后运行 ``x-music-app.exe``（Windows 10/11 x64）
-          - 或直接下载单文件 ``x-music-app.exe``
+          - **Windows x64**：下载 \`x-music-${tag}-windows-x64.zip\`，解压后运行 \`x-music-app.exe\`；或直接下载单文件 \`x-music-app.exe\`
+          - **macOS Universal（Apple Silicon + Intel）**：下载 \`x-music-${tag}-macos-universal.zip\` 或 \`x-music-${tag}-macos-universal.dmg\`
+          - **Linux x86_64**：下载 \`x-music-${tag}-linux-x86_64.tar.gz\`，解压后运行 \`x-music-app\`
           - 首次启动后在应用内选择本地音乐文件夹；在线搜索与播放为可选能力
-          - 完整校验和见附件 ``SHA256SUMS.txt``
+          - 完整校验和见附件 \`SHA256SUMS.txt\`
 
           ## 校验和 / Checksums
 
-          - ``$zipName``
-            - SHA-256: $zipHash
-          - ``x-music-app.exe``
-            - SHA-256: $exeHash
+          \`\`\`
+          ${checksums}
+          \`\`\`
 
           ## 构建信息 / Build Information
 
-          - 版本 / Version: $tag
-          - 构建 / Built with: GitHub Actions · Rust 1.100.1 · GPUI 0.3.0 · Windows x64
-          - 提交 / Commit: ``${{ github.sha }}``
-          - 工作流 / Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          - 说明 / Note: 本构建未进行代码签名，Windows SmartScreen 可能提示 / Unsigned build; Windows SmartScreen may warn.
-          "@
-          ($generated.TrimEnd() + "`n`n" + $footer + "`n") | Out-File -FilePath release-notes.md -Encoding utf8
-
+          - 版本 / Version: ${tag}
+          - 构建 / Built with: GitHub Actions · Rust 1.100.1 · GPUI 0.3.0 · Windows x64 / macOS Universal / Linux x86_64
+          - 提交 / Commit: \`${GITHUB_SHA}\`
+          - 工作流 / Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          - 说明 / Note: Windows 与 macOS 已接入可选代码签名；未配置密钥时分别产出未签名 Windows 构建与 ad-hoc 签名 macOS 构建 / Optional code signing for Windows and macOS; without secrets, Windows is unsigned and macOS is ad-hoc signed.
+          EOF
+          } > release-notes.md
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -141,6 +354,4 @@ jobs:
           body_path: release-notes.md
           fail_on_unmatched_files: true
           files: |
-            dist/x-music-${{ env.RELEASE_TAG }}-windows-x64.zip
-            target/release/x-music-app.exe
-            dist/SHA256SUMS.txt
+            release-assets/*

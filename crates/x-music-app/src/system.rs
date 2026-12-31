@@ -8,9 +8,12 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemCommand {
     TogglePlayback,
+    Play,
+    Pause,
     NextTrack,
     PreviousTrack,
     ToggleShuffle,
+    SetVolumeMilli(u16),
     Stop,
     Show,
     Quit,
@@ -28,6 +31,13 @@ pub struct TrayState {
     pub tooltip: String,
     pub playing: bool,
     pub shuffle: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub track_id: u64,
+    pub duration_ms: u64,
+    pub position_ms: u64,
+    pub volume_milli: u16,
 }
 
 impl Default for TrayState {
@@ -43,6 +53,13 @@ impl Default for TrayState {
             tooltip: "X-MUSIC".to_owned(),
             playing: false,
             shuffle: false,
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            track_id: 0,
+            duration_ms: 0,
+            position_ms: 0,
+            volume_milli: 500,
         }
     }
 }
@@ -1152,7 +1169,1106 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::{
+        ffi::{CStr, CString, c_char, c_long, c_void},
+        fs,
+        path::PathBuf,
+        process::{Command, Stdio},
+        sync::{Mutex, mpsc::{self, Receiver, Sender}},
+        time::{Duration, Instant},
+    };
+
+    use super::{SystemCommand, TrayState};
+
+    type Id = *mut c_void;
+    type Sel = *const c_void;
+
+    #[link(name = "MediaPlayer", kind = "framework")]
+    unsafe extern "C" {
+        static MPMediaItemPropertyTitle: Id;
+        static MPMediaItemPropertyArtist: Id;
+        static MPMediaItemPropertyAlbumTitle: Id;
+        static MPMediaItemPropertyPlaybackDuration: Id;
+        static MPNowPlayingInfoPropertyElapsedPlaybackTime: Id;
+        static MPNowPlayingInfoPropertyPlaybackRate: Id;
+    }
+
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> Id;
+        fn sel_registerName(name: *const c_char) -> Sel;
+        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
+        fn class_addMethod(cls: Id, name: Sel, imp: *const c_void, types: *const c_char) -> bool;
+        fn objc_registerClassPair(cls: Id);
+        fn objc_msgSend();
+    }
+
+    static COMMAND_TX: Mutex<Option<Sender<SystemCommand>>> = Mutex::new(None);
+
+    fn dispatch(command: SystemCommand) {
+        if let Ok(guard) = COMMAND_TX.lock()
+            && let Some(tx) = guard.as_ref()
+        {
+            let _ = tx.send(command);
+        }
+    }
+
+    unsafe fn selector(name: &CStr) -> Sel {
+        unsafe { sel_registerName(name.as_ptr()) }
+    }
+
+    unsafe fn class(name: &CStr) -> Id {
+        unsafe { objc_getClass(name.as_ptr()) }
+    }
+
+    unsafe fn msg_send_address() -> *const c_void {
+        objc_msgSend as unsafe extern "C" fn() as *const c_void
+    }
+
+    unsafe fn msg0<R>(obj: Id, name: &CStr) -> R {
+        let function: unsafe extern "C" fn(Id, Sel) -> R =
+            unsafe { std::mem::transmute(unsafe { msg_send_address() }) };
+        unsafe { function(obj, selector(name)) }
+    }
+
+    unsafe fn msg1<R, A>(obj: Id, name: &CStr, arg: A) -> R {
+        let function: unsafe extern "C" fn(Id, Sel, A) -> R =
+            unsafe { std::mem::transmute(unsafe { msg_send_address() }) };
+        unsafe { function(obj, selector(name), arg) }
+    }
+
+    unsafe fn msg2<R, A, B>(obj: Id, name: &CStr, first: A, second: B) -> R {
+        let function: unsafe extern "C" fn(Id, Sel, A, B) -> R =
+            unsafe { std::mem::transmute(unsafe { msg_send_address() }) };
+        unsafe { function(obj, selector(name), first, second) }
+    }
+
+    unsafe fn msg3<R, A, B, C>(obj: Id, name: &CStr, first: A, second: B, third: C) -> R {
+        let function: unsafe extern "C" fn(Id, Sel, A, B, C) -> R =
+            unsafe { std::mem::transmute(unsafe { msg_send_address() }) };
+        unsafe { function(obj, selector(name), first, second, third) }
+    }
+
+    unsafe fn release(obj: Id) {
+        if !obj.is_null() {
+            let _: () = unsafe { msg0(obj, c"release") };
+        }
+    }
+
+    unsafe fn ns_string(value: &str) -> Id {
+        let text = CString::new(value.replace('\0', " ")).unwrap_or_default();
+        let alloc: Id = unsafe { msg0(unsafe { class(c"NSString") }, c"alloc") };
+        unsafe { msg1(alloc, c"initWithUTF8String:", text.as_ptr()) }
+    }
+
+    unsafe fn ns_number(value: f64) -> Id {
+        let alloc: Id = unsafe { msg0(unsafe { class(c"NSNumber") }, c"alloc") };
+        unsafe { msg1(alloc, c"initWithDouble:", value) }
+    }
+
+    unsafe extern "C" fn on_menu_item(_this: Id, _cmd: Sel, sender: Id) {
+        if sender.is_null() {
+            return;
+        }
+        let tag: c_long = unsafe { msg0(sender, c"tag") };
+        let command = match tag {
+            1 => SystemCommand::TogglePlayback,
+            2 => SystemCommand::PreviousTrack,
+            3 => SystemCommand::NextTrack,
+            4 => SystemCommand::ToggleShuffle,
+            5 => SystemCommand::Show,
+            6 => SystemCommand::Quit,
+            _ => return,
+        };
+        dispatch(command);
+    }
+
+    unsafe extern "C" fn on_media_play(_this: Id, _cmd: Sel, _event: Id) {
+        dispatch(SystemCommand::Play);
+    }
+
+    unsafe extern "C" fn on_media_pause(_this: Id, _cmd: Sel, _event: Id) {
+        dispatch(SystemCommand::Pause);
+    }
+
+    unsafe extern "C" fn on_media_toggle(_this: Id, _cmd: Sel, _event: Id) {
+        dispatch(SystemCommand::TogglePlayback);
+    }
+
+    unsafe extern "C" fn on_media_next(_this: Id, _cmd: Sel, _event: Id) {
+        dispatch(SystemCommand::NextTrack);
+    }
+
+    unsafe extern "C" fn on_media_previous(_this: Id, _cmd: Sel, _event: Id) {
+        dispatch(SystemCommand::PreviousTrack);
+    }
+
+    unsafe extern "C" fn on_media_stop(_this: Id, _cmd: Sel, _event: Id) {
+        dispatch(SystemCommand::Stop);
+    }
+
+    unsafe fn ensure_target_class() -> Id {
+        let existing = unsafe { objc_getClass(c"XMusicSystemTarget".as_ptr()) };
+        if !existing.is_null() {
+            return existing;
+        }
+        let superclass = unsafe { class(c"NSObject") };
+        let class = unsafe { objc_allocateClassPair(superclass, c"XMusicSystemTarget".as_ptr(), 0) };
+        if class.is_null() {
+            return class;
+        }
+        let methods: [(&CStr, *const c_void); 7] = [
+            (c"onMenuItem:", on_menu_item as *const () as *const c_void),
+            (c"onMediaPlay:", on_media_play as *const () as *const c_void),
+            (c"onMediaPause:", on_media_pause as *const () as *const c_void),
+            (c"onMediaToggle:", on_media_toggle as *const () as *const c_void),
+            (c"onMediaNext:", on_media_next as *const () as *const c_void),
+            (c"onMediaPrevious:", on_media_previous as *const () as *const c_void),
+            (c"onMediaStop:", on_media_stop as *const () as *const c_void),
+        ];
+        for (name, implementation) in methods {
+            unsafe {
+                class_addMethod(class, selector(name), implementation, c"v@:@".as_ptr());
+            }
+        }
+        unsafe { objc_registerClassPair(class) };
+        class
+    }
+
+    unsafe fn new_target_object() -> Id {
+        let class = unsafe { ensure_target_class() };
+        if class.is_null() {
+            return std::ptr::null_mut();
+        }
+        let alloc: Id = unsafe { msg0(class, c"alloc") };
+        unsafe { msg0(alloc, c"init") }
+    }
+
+    #[derive(Default)]
+    struct MenuItems {
+        play: usize,
+        previous: usize,
+        next: usize,
+        shuffle: usize,
+        show: usize,
+        quit: usize,
+    }
+
+    unsafe fn add_menu_item(menu: Id, target: Id, title: &str, tag: c_long) -> Id {
+        let title = unsafe { ns_string(title) };
+        let empty = unsafe { ns_string("") };
+        let alloc: Id = unsafe { msg0(unsafe { class(c"NSMenuItem") }, c"alloc") };
+        let item: Id = unsafe {
+            msg3(
+                alloc,
+                c"initWithTitle:action:keyEquivalent:",
+                title,
+                unsafe { selector(c"onMenuItem:") },
+                empty,
+            )
+        };
+        unsafe {
+            release(title);
+            release(empty);
+        }
+        if item.is_null() {
+            return item;
+        }
+        unsafe {
+            let _: () = msg1(item, c"setTarget:", target);
+            let _: () = msg1::<(), c_long>(item, c"setTag:", tag);
+            let _: () = msg1::<(), Id>(menu, c"addItem:", item);
+        }
+        item
+    }
+
+    unsafe fn add_separator(menu: Id) {
+        let item: Id = unsafe { msg0(unsafe { class(c"NSMenuItem") }, c"separatorItem") };
+        if item.is_null() {
+            return;
+        }
+        let item = unsafe { msg0::<Id>(item, c"retain") };
+        unsafe {
+            let _: () = msg1::<(), Id>(menu, c"addItem:", item);
+            release(item);
+        }
+    }
+
+    unsafe fn build_menu(status_item: Id, target: Id) -> (Id, MenuItems) {
+        let alloc: Id = unsafe { msg0(unsafe { class(c"NSMenu") }, c"alloc") };
+        let menu: Id = unsafe { msg0(alloc, c"init") };
+        let mut items = MenuItems::default();
+        if menu.is_null() {
+            return (menu, items);
+        }
+        unsafe {
+            items.play = add_menu_item(menu, target, "Play", 1) as usize;
+            items.previous = add_menu_item(menu, target, "Previous", 2) as usize;
+            items.next = add_menu_item(menu, target, "Next", 3) as usize;
+            add_separator(menu);
+            items.shuffle = add_menu_item(menu, target, "Shuffle", 4) as usize;
+            add_separator(menu);
+            items.show = add_menu_item(menu, target, "Show X-MUSIC", 5) as usize;
+            items.quit = add_menu_item(menu, target, "Quit", 6) as usize;
+            let _: () = msg1(status_item, c"setMenu:", menu);
+            release(menu);
+        }
+        (menu, items)
+    }
+
+    unsafe fn install_remote_commands(target: Id) {
+        if target.is_null() {
+            return;
+        }
+        let center: Id =
+            unsafe { msg0(unsafe { class(c"MPRemoteCommandCenter") }, c"sharedCommandCenter") };
+        if center.is_null() {
+            return;
+        }
+        let entries: [(&CStr, &CStr, *const c_void); 6] = [
+            (
+                c"playCommand",
+                c"onMediaPlay:",
+                on_media_play as *const () as *const c_void,
+            ),
+            (
+                c"pauseCommand",
+                c"onMediaPause:",
+                on_media_pause as *const () as *const c_void,
+            ),
+            (
+                c"togglePlayPauseCommand",
+                c"onMediaToggle:",
+                on_media_toggle as *const () as *const c_void,
+            ),
+            (
+                c"nextTrackCommand",
+                c"onMediaNext:",
+                on_media_next as *const () as *const c_void,
+            ),
+            (
+                c"previousTrackCommand",
+                c"onMediaPrevious:",
+                on_media_previous as *const () as *const c_void,
+            ),
+            (
+                c"stopCommand",
+                c"onMediaStop:",
+                on_media_stop as *const () as *const c_void,
+            ),
+        ];
+        for (_command, _action, _implementation) in entries {
+            let command: Id = unsafe { msg0(center, _command) };
+            if command.is_null() {
+                continue;
+            }
+            unsafe {
+                let _: () = msg2::<(), Id, Sel>(
+                    command,
+                    c"addTarget:action:",
+                    target,
+                    selector(_action),
+                );
+                let _: () = msg1::<(), i8>(command, c"setEnabled:", 1);
+            }
+        }
+    }
+
+    unsafe fn set_menu_title(item: usize, title: &str) {
+        if item == 0 {
+            return;
+        }
+        let text = unsafe { ns_string(title) };
+        unsafe {
+            let _: () = msg1::<(), Id>(item as Id, c"setTitle:", text);
+            release(text);
+        }
+    }
+
+    unsafe fn update_now_playing(state: &TrayState) {
+        let center: Id = unsafe {
+            msg0(
+                unsafe { class(c"MPNowPlayingInfoCenter") },
+                c"defaultCenter",
+            )
+        };
+        if center.is_null() {
+            return;
+        }
+        if state.track_id == 0 || state.title.trim().is_empty() {
+            unsafe {
+                let _: () = msg1::<(), Id>(center, c"setNowPlayingInfo:", std::ptr::null_mut());
+                let _: () = msg1::<(), c_long>(center, c"setPlaybackState:", 3);
+            }
+            return;
+        }
+        let alloc: Id = unsafe { msg0(unsafe { class(c"NSMutableDictionary") }, c"alloc") };
+        let dictionary: Id = unsafe { msg0(alloc, c"init") };
+        if dictionary.is_null() {
+            return;
+        }
+        let insert = |key: Id, value: Id| {
+            if !value.is_null() {
+                let _: () = unsafe { msg2::<(), Id, Id>(dictionary, c"setObject:forKey:", value, key) };
+            }
+        };
+        let title = unsafe { ns_string(&state.title) };
+        insert(unsafe { MPMediaItemPropertyTitle }, title);
+        unsafe { release(title) };
+        let artist = unsafe { ns_string(&state.artist) };
+        insert(unsafe { MPMediaItemPropertyArtist }, artist);
+        unsafe { release(artist) };
+        let album = unsafe { ns_string(&state.album) };
+        insert(unsafe { MPMediaItemPropertyAlbumTitle }, album);
+        unsafe { release(album) };
+        let duration = unsafe { ns_number(state.duration_ms as f64 / 1000.0) };
+        insert(unsafe { MPMediaItemPropertyPlaybackDuration }, duration);
+        unsafe { release(duration) };
+        let elapsed = unsafe { ns_number(state.position_ms as f64 / 1000.0) };
+        insert(unsafe { MPNowPlayingInfoPropertyElapsedPlaybackTime }, elapsed);
+        unsafe { release(elapsed) };
+        let rate = unsafe { ns_number(if state.playing { 1.0 } else { 0.0 }) };
+        insert(unsafe { MPNowPlayingInfoPropertyPlaybackRate }, rate);
+        unsafe { release(rate) };
+        unsafe {
+            let _: () = msg1::<(), Id>(center, c"setNowPlayingInfo:", dictionary);
+            release(dictionary);
+            let playback_state: c_long = if state.playing { 1 } else { 2 };
+            let _: () = msg1::<(), c_long>(center, c"setPlaybackState:", playback_state);
+        }
+    }
+
+    pub struct SingleInstanceGuard {
+        path: PathBuf,
+        _listener: std::os::unix::net::UnixListener,
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let path = std::env::temp_dir().join("x-music-single-instance.sock");
+        if UnixStream::connect(&path).is_ok() {
+            return None;
+        }
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).ok()?;
+        Some(SingleInstanceGuard {
+            path,
+            _listener: listener,
+        })
+    }
+
+    pub fn open_external_url(url: &str) -> bool {
+        Command::new("open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+
+    pub struct SystemIntegration {
+        commands: Receiver<SystemCommand>,
+        status_item: usize,
+        button: usize,
+        target: usize,
+        menu_items: MenuItems,
+        last_state: Mutex<TrayState>,
+        last_media_update: Mutex<Instant>,
+    }
+
+    impl SystemIntegration {
+        pub fn start() -> Self {
+            let (tx, rx) = mpsc::channel();
+            if let Ok(mut guard) = COMMAND_TX.lock() {
+                *guard = Some(tx);
+            }
+            let mut status_item = 0usize;
+            let mut button = 0usize;
+            let mut target = 0usize;
+            let mut menu_items = MenuItems::default();
+            unsafe {
+                let target_object = new_target_object();
+                target = target_object as usize;
+                let status_bar: Id = msg0(class(c"NSStatusBar"), c"systemStatusBar");
+                if !status_bar.is_null() {
+                    let item: Id = msg1(status_bar, c"statusItemWithLength:", -2.0_f64);
+                    if !item.is_null() {
+                        let item = msg0::<Id>(item, c"retain");
+                        status_item = item as usize;
+                        let button_object: Id = msg0(item, c"button");
+                        button = button_object as usize;
+                        if !button_object.is_null() {
+                            let symbol = ns_string("music.note");
+                            let description = ns_string("X-MUSIC");
+                            let image: Id = msg2(
+                                class(c"NSImage"),
+                                c"imageWithSystemSymbolName:accessibilityDescription:",
+                                symbol,
+                                description,
+                            );
+                            release(symbol);
+                            release(description);
+                            if !image.is_null() {
+                                let image = msg0::<Id>(image, c"retain");
+                                let _: () = msg1::<(), i8>(image, c"setTemplate:", 1);
+                                let _: () = msg1::<(), Id>(button_object, c"setImage:", image);
+                                release(image);
+                            } else {
+                                let fallback = ns_string("♪");
+                                let _: () = msg1::<(), Id>(button_object, c"setTitle:", fallback);
+                                release(fallback);
+                            }
+                        }
+                        if !target_object.is_null() {
+                            let (_, items) = build_menu(item, target_object);
+                            menu_items = items;
+                        }
+                        install_remote_commands(target_object);
+                    }
+                }
+            }
+            Self {
+                commands: rx,
+                status_item,
+                button,
+                target,
+                menu_items,
+                last_state: Mutex::new(TrayState::default()),
+                last_media_update: Mutex::new(Instant::now()),
+            }
+        }
+
+        pub fn update(&self, state: TrayState) {
+            let old = match self.last_state.lock() {
+                Ok(mut guard) => {
+                    if *guard == state {
+                        return;
+                    }
+                    let previous = guard.clone();
+                    *guard = state.clone();
+                    previous
+                }
+                Err(_) => return,
+            };
+            if old.play_label != state.play_label
+                || old.pause_label != state.pause_label
+                || old.previous_label != state.previous_label
+                || old.next_label != state.next_label
+                || old.shuffle_label != state.shuffle_label
+                || old.show_label != state.show_label
+                || old.quit_label != state.quit_label
+                || old.playing != state.playing
+            {
+                let play_label = if state.playing {
+                    state.pause_label.as_str()
+                } else {
+                    state.play_label.as_str()
+                };
+                unsafe {
+                    set_menu_title(self.menu_items.play, play_label);
+                    set_menu_title(self.menu_items.previous, &state.previous_label);
+                    set_menu_title(self.menu_items.next, &state.next_label);
+                    set_menu_title(self.menu_items.shuffle, &state.shuffle_label);
+                    set_menu_title(self.menu_items.show, &state.show_label);
+                    set_menu_title(self.menu_items.quit, &state.quit_label);
+                }
+            }
+            if old.tooltip != state.tooltip && self.button != 0 {
+                unsafe {
+                    let tip = ns_string(&state.tooltip);
+                    let _: () = msg1::<(), Id>(self.button as Id, c"setToolTip:", tip);
+                    release(tip);
+                }
+            }
+            let metadata_changed = old.track_id != state.track_id
+                || old.title != state.title
+                || old.artist != state.artist
+                || old.album != state.album
+                || old.duration_ms != state.duration_ms;
+            let playback_changed = old.playing != state.playing
+                || (old.track_id == 0) != (state.track_id == 0);
+            let periodic = if let Ok(mut last) = self.last_media_update.lock() {
+                if last.elapsed() >= Duration::from_secs(1) {
+                    *last = Instant::now();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if metadata_changed || playback_changed || periodic {
+                unsafe { update_now_playing(&state) };
+            }
+        }
+
+        pub fn attach_window(&self, _hwnd: isize) {}
+
+        pub fn try_recv(&self) -> Option<SystemCommand> {
+            self.commands.try_recv().ok()
+        }
+
+        pub fn shutdown(&self) {
+            unsafe {
+                let center: Id = msg0(
+                    class(c"MPNowPlayingInfoCenter"),
+                    c"defaultCenter",
+                );
+                if !center.is_null() {
+                    let _: () =
+                        msg1::<(), Id>(center, c"setNowPlayingInfo:", std::ptr::null_mut());
+                    let _: () = msg1::<(), c_long>(center, c"setPlaybackState:", 3);
+                }
+                if self.status_item != 0 {
+                    let status_bar: Id = msg0(class(c"NSStatusBar"), c"systemStatusBar");
+                    if !status_bar.is_null() {
+                        let _: () =
+                            msg1::<(), Id>(status_bar, c"removeStatusItem:", self.status_item as Id);
+                    }
+                    release(self.status_item as Id);
+                }
+                if self.target != 0 {
+                    release(self.target as Id);
+                }
+            }
+            if let Ok(mut guard) = COMMAND_TX.lock() {
+                *guard = None;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::{
+        collections::HashMap,
+        fs,
+        path::PathBuf,
+        process::{Command, Stdio},
+        sync::{Mutex, OnceLock, mpsc::{self, Receiver, Sender}},
+    };
+
+    use zbus::{
+        blocking::Connection,
+        interface,
+        zvariant::{Array, ObjectPath, OwnedObjectPath, OwnedValue, Value},
+    };
+
+    use super::{SystemCommand, TrayState};
+
+    const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+    const MPRIS_BUS_NAME: &str = "org.mpris.MediaPlayer2.xmusic";
+
+    pub struct SingleInstanceGuard {
+        path: PathBuf,
+        _listener: std::os::unix::net::UnixListener,
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        let path = std::env::temp_dir().join("x-music-single-instance.sock");
+        if UnixStream::connect(&path).is_ok() {
+            return None;
+        }
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).ok()?;
+        Some(SingleInstanceGuard {
+            path,
+            _listener: listener,
+        })
+    }
+
+    pub fn open_external_url(url: &str) -> bool {
+        Command::new("xdg-open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+    }
+
+    fn send_command(sender: &Sender<SystemCommand>, command: SystemCommand) {
+        let _ = sender.send(command);
+    }
+
+    struct MprisRoot {
+        commands: Sender<SystemCommand>,
+    }
+
+    #[interface(name = "org.mpris.MediaPlayer2")]
+    impl MprisRoot {
+        fn raise(&self) {
+            send_command(&self.commands, SystemCommand::Show);
+        }
+
+        fn quit(&self) {
+            send_command(&self.commands, SystemCommand::Quit);
+        }
+
+        #[zbus(property)]
+        fn can_quit(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn can_raise(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn has_track_list(&self) -> bool {
+            false
+        }
+
+        #[zbus(property)]
+        fn identity(&self) -> String {
+            "X-MUSIC".to_owned()
+        }
+
+        #[zbus(property)]
+        fn desktop_entry(&self) -> String {
+            "x-music".to_owned()
+        }
+
+        #[zbus(property)]
+        fn supported_uri_schemes(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        #[zbus(property)]
+        fn supported_mime_types(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    struct MprisPlayer {
+        commands: Sender<SystemCommand>,
+        state: TrayState,
+    }
+
+    impl MprisPlayer {
+        fn current_playback_status(&self) -> String {
+            if self.state.track_id == 0 || self.state.title.trim().is_empty() {
+                "Stopped".to_owned()
+            } else if self.state.playing {
+                "Playing".to_owned()
+            } else {
+                "Paused".to_owned()
+            }
+        }
+    }
+
+    fn owned_str(value: &str) -> OwnedValue {
+        OwnedValue::try_from(Value::from(value)).unwrap_or_else(|_| OwnedValue::from(0_u8))
+    }
+
+    fn mpris_metadata(state: &TrayState) -> HashMap<String, OwnedValue> {
+        let mut metadata = HashMap::new();
+        let track_id = if state.track_id == 0 { 0 } else { state.track_id };
+        let path = format!("/org/mpris/MediaPlayer2/Track/{track_id}");
+        if let Ok(object_path) = ObjectPath::try_from(path.as_str()) {
+            metadata.insert("mpris:trackid".to_owned(), OwnedValue::from(object_path));
+        }
+        if state.duration_ms > 0 {
+            metadata.insert(
+                "mpris:length".to_owned(),
+                OwnedValue::from((state.duration_ms as i64).saturating_mul(1000)),
+            );
+        }
+        metadata.insert("xesam:title".to_owned(), owned_str(&state.title));
+        let artists: Vec<String> = if state.artist.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![state.artist.clone()]
+        };
+        let array: Array = artists.into();
+        if let Ok(value) = OwnedValue::try_from(Value::from(array)) {
+            metadata.insert("xesam:artist".to_owned(), value);
+        }
+        metadata.insert("xesam:album".to_owned(), owned_str(&state.album));
+        metadata
+    }
+
+    #[interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl MprisPlayer {
+        fn next(&self) {
+            send_command(&self.commands, SystemCommand::NextTrack);
+        }
+
+        fn previous(&self) {
+            send_command(&self.commands, SystemCommand::PreviousTrack);
+        }
+
+        fn pause(&self) {
+            send_command(&self.commands, SystemCommand::Pause);
+        }
+
+        fn play_pause(&self) {
+            send_command(&self.commands, SystemCommand::TogglePlayback);
+        }
+
+        fn stop(&self) {
+            send_command(&self.commands, SystemCommand::Stop);
+        }
+
+        fn play(&self) {
+            send_command(&self.commands, SystemCommand::Play);
+        }
+
+        fn seek(&self, _offset: i64) -> zbus::fdo::Result<()> {
+            Err(zbus::fdo::Error::NotSupported(
+                "Seek is not supported".to_owned(),
+            ))
+        }
+
+        fn set_position(
+            &self,
+            _track_id: OwnedObjectPath,
+            _position: i64,
+        ) -> zbus::fdo::Result<()> {
+            Err(zbus::fdo::Error::NotSupported(
+                "SetPosition is not supported".to_owned(),
+            ))
+        }
+
+        #[zbus(property)]
+        fn playback_status(&self) -> String {
+            self.current_playback_status()
+        }
+
+        #[zbus(property)]
+        fn loop_status(&self) -> String {
+            "None".to_owned()
+        }
+
+        #[zbus(property)]
+        fn set_loop_status(&mut self, _value: String) {}
+
+        #[zbus(property)]
+        fn rate(&self) -> f64 {
+            1.0
+        }
+
+        #[zbus(property)]
+        fn shuffle(&self) -> bool {
+            self.state.shuffle
+        }
+
+        #[zbus(property)]
+        fn set_shuffle(&mut self, value: bool) {
+            if value != self.state.shuffle {
+                send_command(&self.commands, SystemCommand::ToggleShuffle);
+            }
+        }
+
+        #[zbus(property)]
+        fn metadata(&self) -> HashMap<String, OwnedValue> {
+            mpris_metadata(&self.state)
+        }
+
+        #[zbus(property)]
+        fn volume(&self) -> f64 {
+            f64::from(self.state.volume_milli) / 1000.0
+        }
+
+        #[zbus(property)]
+        fn set_volume(&mut self, value: f64) {
+            let clamped = value.clamp(0.0, 1.0);
+            let milli = (clamped * 1000.0).round() as u16;
+            self.state.volume_milli = milli;
+            send_command(&self.commands, SystemCommand::SetVolumeMilli(milli));
+        }
+
+        #[zbus(property)]
+        fn position(&self) -> i64 {
+            (self.state.position_ms as i64).saturating_mul(1000)
+        }
+
+        #[zbus(property)]
+        fn minimum_rate(&self) -> f64 {
+            1.0
+        }
+
+        #[zbus(property)]
+        fn maximum_rate(&self) -> f64 {
+            1.0
+        }
+
+        #[zbus(property)]
+        fn can_go_next(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn can_go_previous(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn can_play(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn can_pause(&self) -> bool {
+            true
+        }
+
+        #[zbus(property)]
+        fn can_seek(&self) -> bool {
+            false
+        }
+
+        #[zbus(property)]
+        fn can_control(&self) -> bool {
+            true
+        }
+    }
+
+    fn tray_icons() -> Vec<ksni::Icon> {
+        static ICONS: OnceLock<Vec<ksni::Icon>> = OnceLock::new();
+        ICONS
+            .get_or_init(|| {
+                let Ok(image) = image::load_from_memory_with_format(
+                    include_bytes!("../../../packaging/linux/x-music.png"),
+                    image::ImageFormat::Png,
+                ) else {
+                    return Vec::new();
+                };
+                let rgba = image.into_rgba8();
+                let mut icons = Vec::new();
+                for size in [22_u32, 32, 64] {
+                    let resized = image::imageops::resize(
+                        &rgba,
+                        size,
+                        size,
+                        image::imageops::FilterType::Lanczos3,
+                    );
+                    let mut data = resized.into_vec();
+                    for pixel in data.chunks_exact_mut(4) {
+                        pixel.rotate_right(1);
+                    }
+                    icons.push(ksni::Icon {
+                        width: size as i32,
+                        height: size as i32,
+                        data,
+                    });
+                }
+                icons
+            })
+            .clone()
+    }
+
+    struct KsniTray {
+        commands: Sender<SystemCommand>,
+        state: TrayState,
+        icons: Vec<ksni::Icon>,
+    }
+
+    impl ksni::Tray for KsniTray {
+        fn id(&self) -> String {
+            "x-music".to_owned()
+        }
+
+        fn title(&self) -> String {
+            "X-MUSIC".to_owned()
+        }
+
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            self.icons.clone()
+        }
+
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                icon_name: String::new(),
+                icon_pixmap: self.icons.clone(),
+                title: self.state.tooltip.clone(),
+                description: self.state.title.clone(),
+            }
+        }
+
+        fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
+            send_command(&self.commands, SystemCommand::Show);
+        }
+
+        fn secondary_activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
+            send_command(&self.commands, SystemCommand::TogglePlayback);
+        }
+
+        fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+            use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
+            let play_label = if self.state.playing {
+                self.state.pause_label.clone()
+            } else {
+                self.state.play_label.clone()
+            };
+            let item = |label: &str, command: SystemCommand| {
+                MenuItem::from(StandardItem {
+                    label: label.to_owned(),
+                    activate: Box::new(move |this: &mut Self, _| {
+                        send_command(&this.commands, command);
+                    }),
+                    ..Default::default()
+                })
+            };
+            vec![
+                item(&play_label, SystemCommand::TogglePlayback),
+                item(&self.state.previous_label, SystemCommand::PreviousTrack),
+                item(&self.state.next_label, SystemCommand::NextTrack),
+                MenuItem::Separator,
+                MenuItem::from(CheckmarkItem {
+                    label: self.state.shuffle_label.clone(),
+                    checked: self.state.shuffle,
+                    activate: Box::new(|this: &mut Self, _| {
+                        send_command(&this.commands, SystemCommand::ToggleShuffle);
+                    }),
+                    ..Default::default()
+                }),
+                MenuItem::Separator,
+                item(&self.state.show_label, SystemCommand::Show),
+                item(&self.state.quit_label, SystemCommand::Quit),
+            ]
+        }
+    }
+
+    pub struct SystemIntegration {
+        commands: Receiver<SystemCommand>,
+        connection: Option<Connection>,
+        tray: Mutex<Option<ksni::blocking::Handle<KsniTray>>>,
+        last_state: Mutex<TrayState>,
+    }
+
+    impl SystemIntegration {
+        pub fn start() -> Self {
+            use ksni::blocking::TrayMethods as _;
+
+            let (tx, rx) = mpsc::channel();
+            let connection = zbus::blocking::connection::Builder::session()
+                .and_then(|builder| builder.name(MPRIS_BUS_NAME))
+                .and_then(|builder| {
+                    builder.serve_at(
+                        MPRIS_PATH,
+                        MprisRoot {
+                            commands: tx.clone(),
+                        },
+                    )
+                })
+                .and_then(|builder| {
+                    builder.serve_at(
+                        MPRIS_PATH,
+                        MprisPlayer {
+                            commands: tx.clone(),
+                            state: TrayState::default(),
+                        },
+                    )
+                })
+                .and_then(|builder| builder.build())
+                .ok();
+            let tray = KsniTray {
+                commands: tx,
+                state: TrayState::default(),
+                icons: tray_icons(),
+            }
+            .assume_sni_available(true)
+            .spawn()
+            .ok();
+            Self {
+                commands: rx,
+                connection,
+                tray: Mutex::new(tray),
+                last_state: Mutex::new(TrayState::default()),
+            }
+        }
+
+        pub fn update(&self, state: TrayState) {
+            let old = match self.last_state.lock() {
+                Ok(mut guard) => {
+                    if *guard == state {
+                        return;
+                    }
+                    let previous = guard.clone();
+                    *guard = state.clone();
+                    previous
+                }
+                Err(_) => return,
+            };
+            if let Ok(guard) = self.tray.lock()
+                && let Some(tray) = guard.as_ref()
+            {
+                tray.update(|tray| {
+                    tray.state = state.clone();
+                });
+            }
+            let Some(connection) = self.connection.as_ref() else {
+                return;
+            };
+            let Ok(interface) = connection
+                .object_server()
+                .interface::<_, MprisPlayer>(MPRIS_PATH)
+            else {
+                return;
+            };
+            let emitter = interface.signal_emitter().clone();
+            let status_changed = old.playing != state.playing
+                || (old.track_id == 0) != (state.track_id == 0);
+            let metadata_changed = old.track_id != state.track_id
+                || old.title != state.title
+                || old.artist != state.artist
+                || old.album != state.album
+                || old.duration_ms != state.duration_ms;
+            let shuffle_changed = old.shuffle != state.shuffle;
+            let volume_changed = old.volume_milli != state.volume_milli;
+            let mut player = interface.get_mut();
+            player.state = state;
+            if status_changed {
+                let _ = zbus::block_on(player.playback_status_changed(&emitter));
+            }
+            if metadata_changed {
+                let _ = zbus::block_on(player.metadata_changed(&emitter));
+            }
+            if shuffle_changed {
+                let _ = zbus::block_on(player.shuffle_changed(&emitter));
+            }
+            if volume_changed {
+                let _ = zbus::block_on(player.volume_changed(&emitter));
+            }
+        }
+
+        pub fn attach_window(&self, _hwnd: isize) {}
+
+        pub fn try_recv(&self) -> Option<SystemCommand> {
+            self.commands.try_recv().ok()
+        }
+
+        pub fn shutdown(&self) {
+            if let Ok(mut guard) = self.tray.lock()
+                && let Some(tray) = guard.take()
+            {
+                tray.shutdown().wait();
+            }
+            if let Some(connection) = self.connection.as_ref() {
+                let _ = connection.release_name(MPRIS_BUS_NAME);
+            }
+        }
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
 mod platform {
     use std::{fs, path::PathBuf, process::{Command, Stdio}, sync::mpsc};
 

@@ -17,7 +17,7 @@ use std::borrow::Cow;
 
 use gpui::{
     App, AppContext as _, KeyBinding, NoAction, TaskExt as _, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, point, px, size,
 };
 use gpui_platform::application;
 
@@ -29,7 +29,8 @@ use crate::app::{
 use crate::{
     app::{
         CloseModal, CreatePlaylist, GoBack, GoForward, OpenSearch, OpenSettings, SeekBackward,
-        SeekForward, SubmitModal, ToggleLyrics, ToggleMute, ToggleQueue, XMusicApp,
+        SeekForward, SubmitModal, ToggleFullscreen, ToggleLyrics, ToggleMute, ToggleQueue,
+        XMusicApp,
     },
     text_input::{
         Backspace, Copy, Cut, Delete, End, Home, Left, Paste, Right, SelectAll, SelectLeft,
@@ -82,6 +83,7 @@ fn main() {
             KeyBinding::new("ctrl-right", SeekForward, None),
             KeyBinding::new("escape", CloseModal, None),
             KeyBinding::new("ctrl-enter", SubmitModal, None),
+            KeyBinding::new("f11", ToggleFullscreen, None),
             // Keep single-letter and seek shortcuts from stealing text input.
             // These must stay after the global bindings: GPUI gives later
             // bindings higher precedence when context depth is equal.
@@ -108,6 +110,7 @@ fn main() {
             KeyBinding::new("cmd-h", HideApp, None),
             KeyBinding::new("cmd-w", CloseWindow, None),
             KeyBinding::new("cmd-m", MinimizeWindow, None),
+            KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
         ]);
 
         #[cfg(target_os = "macos")]
@@ -180,7 +183,11 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some(WINDOW_TITLE.into()),
                 appears_transparent: true,
-                traffic_light_position: None,
+                traffic_light_position: if cfg!(target_os = "macos") {
+                    Some(point(px(14.0), px(20.0)))
+                } else {
+                    None
+                },
             }),
             is_resizable: true,
             is_minimizable: true,

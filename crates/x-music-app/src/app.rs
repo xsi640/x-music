@@ -99,6 +99,7 @@ actions!(
         HideApp,
         MinimizeWindow,
         ZoomWindow,
+        ToggleFullscreen,
         CloseWindow,
     ]
 );
@@ -5146,13 +5147,24 @@ impl XMusicApp {
     }
 
     fn sync_system_tray(&self) {
-        let tooltip = match self.state.current_track() {
-            Some(track) if !track.title.trim().is_empty() => trf(
+        let (title, artist, album, track_id, duration_ms) = match self.state.current_track() {
+            Some(track) => (
+                track.title.clone(),
+                track.artist.clone(),
+                track.album.clone(),
+                track.id.0 as u64,
+                u64::from(track.duration_ms),
+            ),
+            None => (String::new(), String::new(), String::new(), 0, 0),
+        };
+        let tooltip = if !title.trim().is_empty() {
+            trf(
                 self.locale,
                 MessageKey::TrayNowPlaying,
-                &[("title", track.title.as_str())],
-            ),
-            _ => tr(self.locale, MessageKey::TrayTooltip).to_owned(),
+                &[("title", title.as_str())],
+            )
+        } else {
+            tr(self.locale, MessageKey::TrayTooltip).to_owned()
         };
         self.system.update(TrayState {
             play_label: tr(self.locale, MessageKey::TrayPlay).to_owned(),
@@ -5173,6 +5185,13 @@ impl XMusicApp {
             tooltip,
             playing: self.state.playback.is_playing,
             shuffle: self.state.playback.shuffle,
+            title,
+            artist,
+            album,
+            track_id,
+            duration_ms,
+            position_ms: u64::from(self.state.playback.position_ms),
+            volume_milli: (self.state.playback.volume.clamp(0.0, 1.0) * 1000.0).round() as u16,
         });
     }
 
@@ -5182,9 +5201,22 @@ impl XMusicApp {
             changed = true;
             match command {
                 SystemCommand::TogglePlayback => self.toggle_playback(cx),
+                SystemCommand::Play => {
+                    if !self.state.playback.is_playing {
+                        self.toggle_playback(cx);
+                    }
+                }
+                SystemCommand::Pause => {
+                    if self.state.playback.is_playing {
+                        self.toggle_playback(cx);
+                    }
+                }
                 SystemCommand::NextTrack => self.next_track(cx),
                 SystemCommand::PreviousTrack => self.previous_track(cx),
                 SystemCommand::ToggleShuffle => self.toggle_shuffle(cx),
+                SystemCommand::SetVolumeMilli(milli) => {
+                    self.set_volume(f32::from(milli) / 1000.0, cx);
+                }
                 SystemCommand::Stop => {
                     if self.state.playback.is_playing {
                         self.toggle_playback(cx);
@@ -6216,6 +6248,9 @@ impl Render for XMusicApp {
             }))
             .on_action(cx.listener(|_app, _: &ZoomWindow, window, _cx| {
                 window.zoom_window();
+            }))
+            .on_action(cx.listener(|_app, _: &ToggleFullscreen, window, _cx| {
+                window.toggle_fullscreen();
             }))
             .on_action(cx.listener(|_app, _: &CloseWindow, window, _cx| {
                 window.remove_window();
