@@ -126,7 +126,7 @@ pub fn render(
                 tr(locale, MessageKey::TitleBack),
                 A11yState::None,
             )
-            .a11y_activate(cx, |app, _, cx| app.back(cx));
+            .a11y_activate(cx, |app, window, cx| app.back(window, cx));
     }
     let mut forward = title_button(
         "title-forward",
@@ -279,7 +279,7 @@ pub fn render(
             tr(locale, MessageKey::NavSettings),
             A11yState::Selected(settings_active),
         )
-        .a11y_activate(cx, |app, _, cx| app.toggle_settings(cx))
+        .a11y_activate(cx, |app, window, cx| app.toggle_settings(window, cx))
         .child(icons::icon(
             icons::SETTINGS,
             16.0,

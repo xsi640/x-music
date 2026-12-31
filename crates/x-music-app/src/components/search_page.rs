@@ -428,7 +428,7 @@ fn render_online_results_panel(
             tr(locale, MessageKey::NavSettings),
             A11yState::None,
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Settings, cx));
+        .a11y_activate(cx, |app, window, cx| app.navigate(Route::Settings, window, cx));
         return online_status_panel(
             theme,
             tr(locale, MessageKey::SearchOnlineDisabled).to_owned(),

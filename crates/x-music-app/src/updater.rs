@@ -38,7 +38,7 @@ pub enum UpdateCheckOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Version {
+pub(crate) struct Version {
     major: u64,
     minor: u64,
     patch: u64,

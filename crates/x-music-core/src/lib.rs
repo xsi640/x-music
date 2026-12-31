@@ -661,6 +661,39 @@ impl AppState {
         }
     }
 
+    /// Close the temporary search route and restore the page that opened it.
+    pub fn exit_search(&mut self) {
+        if self.route != Route::Search {
+            return;
+        }
+        if let Some(previous) = self.history.pop() {
+            self.route = previous;
+            self.selected_playlist = self.history_selection.pop().flatten();
+            if self.route != Route::Playlist {
+                self.selected_playlist = None;
+            }
+        } else {
+            self.route = Route::Discover;
+            self.selected_playlist = None;
+        }
+        self.forward_history.clear();
+        self.forward_selection.clear();
+    }
+
+    /// While searching, report the page underneath so navigation highlights it.
+    pub fn search_origin(&self) -> Option<(Route, Option<PlaylistId>)> {
+        if self.route != Route::Search {
+            return None;
+        }
+        let previous = self.history.last().copied().unwrap_or(Route::Discover);
+        let playlist = if previous == Route::Playlist {
+            self.history_selection.last().cloned().flatten()
+        } else {
+            None
+        };
+        Some((previous, playlist))
+    }
+
     /// Open Settings, or leave it when it is already the active route.
     /// Leaving uses normal navigation history so the previous page is restored.
     pub fn toggle_settings(&mut self) {
@@ -1848,6 +1881,22 @@ mod tests {
         state.cycle_playback_mode();
         assert_eq!(state.playback.repeat, RepeatMode::Off);
         assert!(!state.playback.shuffle);
+    }
+
+    #[test]
+    fn exiting_search_restores_origin_route_and_playlist() {
+        let mut state = test_state();
+        state.navigate(Route::Library);
+        state.open_playlist(playlist_id("mix-drive"));
+        state.navigate(Route::Search);
+        let origin = state.search_origin().expect("search keeps origin");
+        assert_eq!(origin.0, Route::Playlist);
+        assert_eq!(origin.1, Some(playlist_id("mix-drive")));
+        state.exit_search();
+        assert_eq!(state.route, Route::Playlist);
+        assert_eq!(state.selected_playlist, Some(playlist_id("mix-drive")));
+        assert!(state.search_origin().is_none());
+        assert!(state.forward_history.is_empty());
     }
 
     #[test]

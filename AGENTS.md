@@ -38,7 +38,7 @@
 ## 验证与交接
 
 - 常用命令：`cargo check --workspace`、`cargo test --workspace --quiet`、`git diff --check`、`cargo run -p x-music-app`；`cargo fmt --all -- --check` 仍因历史源码未格式化失败，只在用户同意后做全仓格式化。
-- 当前基线（2026-12-30，`v0.0.4` 已由 GitHub Actions 发布并验证 exe/zip/SHA256SUMS 与正式产品发布说明；工作区应保持干净）：编译/测试通过 **214** 个（app 91、core 50、engine 63、i18n 10），`git diff --check` 通过；残余 dead-code/unused 警告。先修根因、先跑目标 crate 再跑 workspace；不得删功能、跳过测试、吞异常或空实现换绿。
+- 当前基线（2026-12-30，`v0.0.4` 已由 GitHub Actions 发布并验证 exe/zip/SHA256SUMS 与正式产品发布说明；工作区应保持干净）：编译/测试通过 **215** 个（app 91、core 51、engine 63、i18n 10），`git diff --check` 通过；残余 dead-code/unused 警告。先修根因、先跑目标 crate 再跑 workspace；不得删功能、跳过测试、吞异常或空实现换绿。
 - 音频输出必须经 `x-music-engine/src/playback/output.rs` 的进程级单线程 `x-music-audio-host` 创建/保存/释放 cpal 流，禁止在 `PlaybackEngine` 管理器线程直接枚举/创建默认设备（cpal 0.15 WASAPI 的 COM 枚举器跨线程会崩溃；无音频设备 runner 已实际复现）。播放输出必须保留 20ms 主增益淡入/淡出（起播/恢复/切歌/seek 淡入，暂停/停止先淡出再到静音），不要在回调中硬切 `active`/`paused`。
 - UI 改动不能只凭编译宣称完成：需在 Windows 实际启动并检查 960×640 / 1120×720 / ≥1360、四主题、中英文、滚动/焦点/弹窗/歌词/队列/多选/拖放/IME/托盘/媒体键。当前已完成编译/单测/多格式集成/真实 WAV 与 APE 区间引擎/`E:\music` 扫描/四主题背景 1120×720 抓图与 Aurora 960×640、Neon 1360×760 有限冒烟；完整视觉、听音、在线缓存重启、托盘/媒体键、IME 与 CUE 应用内流程仍未人工验收。
 - 汇报简洁中文：先说结果，再说验证与风险；不得把局部检查表述为完整验收。子 Agent 局部结果必须由主 Agent 看 diff 并复跑 workspace 后才采信。

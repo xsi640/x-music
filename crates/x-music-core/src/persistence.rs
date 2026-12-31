@@ -38,6 +38,9 @@ impl PersistedState {
 
     pub fn from_state(state: &AppState) -> Self {
         let mut state = state.clone();
+        if state.route == Route::Search {
+            state.exit_search();
+        }
         let track_ids: HashSet<TrackId> = state.library.tracks.iter().map(|track| track.id).collect();
         let visible_track_ids: HashSet<TrackId> = state
             .library

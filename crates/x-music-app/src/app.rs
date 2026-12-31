@@ -465,6 +465,9 @@ impl XMusicApp {
             loaded.state.playback.position_ms = 0;
         }
         let persistence = PersistenceManager::from_load(&loaded);
+        if loaded.state.route == Route::Search {
+            loaded.state.exit_search();
+        }
         let state = loaded.state;
         let initial_reduce_motion = state.library.settings.reduce_motion;
         let initial_crossfade_ms = state.library.settings.crossfade_ms;
@@ -617,8 +620,12 @@ impl XMusicApp {
             let query = input.read(cx).content().to_string();
             if this.query != query {
                 this.query = query;
-                if this.state.route != Route::Search {
-                    this.navigate(Route::Search, cx);
+                if this.query.trim().is_empty() {
+                    if this.state.route == Route::Search {
+                        this.exit_search_state(cx);
+                    }
+                } else if this.state.route != Route::Search {
+                    this.enter_search(cx);
                 }
                 this.schedule_online_search();
                 cx.notify();
@@ -980,10 +987,14 @@ impl XMusicApp {
     }
 
     fn state_for_persistence(&self) -> AppState {
-        if self.online_tracks.is_empty() && self.state.library.online_sources.is_empty() {
-            return self.state.clone();
+        let mut base = self.state.clone();
+        if base.route == Route::Search {
+            base.exit_search();
         }
-        let mut state = self.state.clone();
+        if self.online_tracks.is_empty() && base.library.online_sources.is_empty() {
+            return base;
+        }
+        let mut state = base;
         let online_ids: HashSet<TrackId> = self
             .online_tracks
             .keys()
@@ -1177,14 +1188,7 @@ impl XMusicApp {
     }
 
     pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search_input.update(cx, |input, cx| {
-            input.clear(window, cx);
-        });
-        if !self.query.is_empty() {
-            self.query.clear();
-        }
-        self.reset_online_search();
-        cx.notify();
+        self.close_search(window, true, cx);
     }
 
     pub fn filtered_library_tracks(&self) -> Vec<&Track> {
@@ -1266,14 +1270,6 @@ impl XMusicApp {
         }
     }
 
-    pub const fn search_filter_label(filter: SearchFilter) -> MessageKey {
-        match filter {
-            SearchFilter::All => MessageKey::SearchFilterAll,
-            SearchFilter::Playlists => MessageKey::SearchFilterPlaylists,
-            SearchFilter::Tracks => MessageKey::SearchFilterTracks,
-        }
-    }
-
     pub fn repeat_label_key(&self) -> MessageKey {
         if self.state.playback.shuffle {
             return MessageKey::PlayerShuffle;
@@ -1285,7 +1281,14 @@ impl XMusicApp {
         }
     }
 
-    pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
+    pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if route != Route::Search {
+            self.leave_search_for_navigation(window, cx);
+        }
+        self.navigate_internal(route, cx);
+    }
+
+    fn navigate_internal(&mut self, route: Route, cx: &mut Context<Self>) {
         self.reset_selection_for_navigation();
         self.state.navigate(route);
         self.sync_search_online_tracks_for_route();
@@ -1298,7 +1301,72 @@ impl XMusicApp {
         cx.notify();
     }
 
-    pub fn open_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) {
+    fn leave_search_for_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.route != Route::Search {
+            return;
+        }
+        self.clear_search_input(window, cx);
+        self.exit_search_state(cx);
+    }
+
+    fn enter_search(&mut self, cx: &mut Context<Self>) {
+        if self.state.route == Route::Search {
+            return;
+        }
+        self.reset_selection_for_navigation();
+        self.state.navigate(Route::Search);
+        self.sync_search_online_tracks_for_route();
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
+        self.sync_online_cache_view();
+        cx.notify();
+    }
+
+    fn exit_search_state(&mut self, cx: &mut Context<Self>) {
+        if self.state.route != Route::Search {
+            return;
+        }
+        self.reset_selection_for_navigation();
+        self.state.exit_search();
+        self.reset_online_search();
+        self.query.clear();
+        self.sync_search_online_tracks_for_route();
+        sync_recent_view_snapshot(
+            self.state.route,
+            &self.state.library.recent_ids,
+            &mut self.recent_view_ids,
+        );
+        self.sync_online_cache_view();
+        cx.notify();
+    }
+
+    fn clear_search_input(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.search_input.update(cx, |input, cx| input.clear(window, cx));
+        self.query.clear();
+    }
+
+    pub fn close_search(
+        &mut self,
+        window: &mut Window,
+        focus_search_input: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.route != Route::Search {
+            return;
+        }
+        self.clear_search_input(window, cx);
+        self.exit_search_state(cx);
+        if focus_search_input {
+            self.search_input
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    pub fn open_playlist(&mut self, id: PlaylistId, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_search_for_navigation(window, cx);
         self.reset_selection_for_navigation();
         self.state.open_playlist(id);
         self.sync_search_online_tracks_for_route();
@@ -1311,7 +1379,8 @@ impl XMusicApp {
         cx.notify();
     }
 
-    pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_search_for_navigation(window, cx);
         self.reset_selection_for_navigation();
         self.state.toggle_settings();
         self.sync_search_online_tracks_for_route();
@@ -1324,7 +1393,11 @@ impl XMusicApp {
         cx.notify();
     }
 
-    pub fn back(&mut self, cx: &mut Context<Self>) {
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.route == Route::Search {
+            self.close_search(window, false, cx);
+            return;
+        }
         self.reset_selection_for_navigation();
         self.state.back();
         self.sync_search_online_tracks_for_route();
@@ -2698,7 +2771,7 @@ impl XMusicApp {
             return;
         }
         if on_playlist_route {
-            self.navigate(Route::Playlists, cx);
+            self.navigate_internal(Route::Playlists, cx);
         }
         self.notify_key_kind(MessageKey::ToastPlaylistDeleted, ToastKind::Success, cx);
         cx.notify();
@@ -3017,8 +3090,9 @@ impl XMusicApp {
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.navigate(Route::Search, cx);
-        self.search_input.update(cx, |input, cx| input.focus(window, cx));
+        self.search_input
+            .update(cx, |input, cx| input.focus_and_select_all(window, cx));
+        cx.notify();
     }
 
     pub fn close_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3034,6 +3108,8 @@ impl XMusicApp {
             self.close_queue(window, cx);
         } else if self.lyrics_open {
             self.close_lyrics(window, cx);
+        } else if self.state.route == Route::Search {
+            self.close_search(window, true, cx);
         }
     }
 
@@ -5572,12 +5648,12 @@ impl Render for XMusicApp {
             }))
             .on_action(cx.listener(|app, _: &OpenSettings, window, cx| {
                 if app.global_shortcut_allowed(window, cx) {
-                    app.toggle_settings(cx);
+                    app.toggle_settings(window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &GoBack, window, cx| {
                 if app.global_shortcut_allowed(window, cx) {
-                    app.back(cx);
+                    app.back(window, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &GoForward, window, cx| {

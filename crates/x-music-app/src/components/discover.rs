@@ -305,8 +305,8 @@ pub fn render(
                         source_aria_label,
                         A11yState::None,
                     )
-                    .a11y_activate(cx, move |app, _, cx| {
-                        app.open_playlist(source_id.clone(), cx)
+                    .a11y_activate(cx, move |app, window, cx| {
+                        app.open_playlist(source_id.clone(), window, cx)
                     }),
             );
         }
@@ -739,7 +739,7 @@ pub fn render(
             tr(locale, MessageKey::CommonViewAll),
             A11yState::None,
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Recent, cx));
+        .a11y_activate(cx, |app, window, cx| app.navigate(Route::Recent, window, cx));
         Some(
             div()
                 .flex()
@@ -780,7 +780,7 @@ pub fn render(
             tr(locale, MessageKey::CommonViewAll),
             A11yState::None,
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Favorites, cx));
+        .a11y_activate(cx, |app, window, cx| app.navigate(Route::Favorites, window, cx));
         Some(
             div()
                 .flex()

@@ -13,9 +13,8 @@ use crate::{
     icons,
 };
 
-const NAV_FOCUS_KEYS: [&str; 6] = [
+const NAV_FOCUS_KEYS: [&str; 5] = [
     "sidebar.nav.discover",
-    "sidebar.nav.search",
     "sidebar.nav.library",
     "sidebar.nav.recent",
     "sidebar.nav.favorites",
@@ -79,8 +78,10 @@ pub fn render(
     let compact = app.is_compact();
     let metrics = app.metrics();
     let sidebar_width = if compact { 64.0 } else { metrics.sidebar_width };
-    let route = app.state.route;
-    let selected_playlist = app.state.selected_playlist.clone();
+    let (route, selected_playlist) = app
+        .state
+        .search_origin()
+        .unwrap_or((app.state.route, app.state.selected_playlist.clone()));
     let context_playlist = app.state.playback.context_playlist.clone();
     let is_playing = app.is_playing();
 
@@ -140,7 +141,9 @@ pub fn render(
                 label,
                 A11yState::Selected(active),
             )
-            .a11y_activate(cx, move |app, _, cx| app.navigate(target_route.clone(), cx))
+            .a11y_activate(cx, move |app, window, cx| {
+                app.navigate(target_route.clone(), window, cx)
+            })
             .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
                 if app.ime_is_composing(window, cx) {
                     return;
@@ -243,17 +246,8 @@ pub fn render(
         .child(nav_item(
             app,
             cx,
-            "sidebar-nav-search",
-            1,
-            Route::Search,
-            MessageKey::NavSearch,
-            icons::SEARCH,
-        ))
-        .child(nav_item(
-            app,
-            cx,
             "sidebar-nav-library",
-            2,
+            1,
             Route::Library,
             MessageKey::NavLibrary,
             icons::LIBRARY,
@@ -262,7 +256,7 @@ pub fn render(
             app,
             cx,
             "sidebar-nav-recent",
-            3,
+            2,
             Route::Recent,
             MessageKey::NavRecent,
             icons::CLOCK,
@@ -271,7 +265,7 @@ pub fn render(
             app,
             cx,
             "sidebar-nav-favorites",
-            4,
+            3,
             Route::Favorites,
             MessageKey::NavFavorites,
             icons::HEART,
@@ -280,7 +274,7 @@ pub fn render(
             app,
             cx,
             "sidebar-nav-local",
-            5,
+            4,
             Route::Local,
             MessageKey::NavLocal,
             icons::FOLDER,
@@ -340,7 +334,7 @@ pub fn render(
             view_all_label,
             A11yState::Selected(view_all_active),
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Playlists, cx))
+        .a11y_activate(cx, |app, window, cx| app.navigate(Route::Playlists, window, cx))
         .child(icons::icon(
             icons::CHEV_RIGHT,
             13.0,
@@ -465,9 +459,9 @@ pub fn render(
                     A11yState::Selected(is_selected),
                 )
                 .aria_description(count_label.clone())
-                .a11y_activate(cx, move |app, _, cx| {
+                .a11y_activate(cx, move |app, window, cx| {
                     app.sidebar_playlists_scroll.scroll_to_item(index);
-                    app.open_playlist(playlist_id.clone(), cx);
+                    app.open_playlist(playlist_id.clone(), window, cx);
                 })
                 .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
                     if app.ime_is_composing(window, cx) {
@@ -739,7 +733,7 @@ pub fn render(
                         A11yState::Selected(local_active),
                     )
                     .aria_description(used_of.clone())
-                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Local, cx))
+                    .a11y_activate(cx, |app, window, cx| app.navigate(Route::Local, window, cx))
                     .child(icons::icon(
                         icons::FOLDER,
                         17.0,
@@ -804,7 +798,7 @@ pub fn render(
                         A11yState::Selected(local_active),
                     )
                     .aria_description(used_of.clone())
-                    .a11y_activate(cx, |app, _, cx| app.navigate(Route::Local, cx))
+                    .a11y_activate(cx, |app, window, cx| app.navigate(Route::Local, window, cx))
                     .child(
                         div()
                             .flex()

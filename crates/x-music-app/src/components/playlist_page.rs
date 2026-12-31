@@ -150,7 +150,7 @@ pub fn render(
             tr(locale, MessageKey::NavDiscover),
             A11yState::None,
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx));
+        .a11y_activate(cx, |app, window, cx| app.navigate(Route::Discover, window, cx));
         let mut actions = div()
             .flex()
             .items_center()
@@ -174,7 +174,7 @@ pub fn render(
                     tr(locale, MessageKey::TitleBack),
                     A11yState::None,
                 )
-                .a11y_activate(cx, |app, _, cx| app.back(cx)),
+                .a11y_activate(cx, |app, window, cx| app.back(window, cx)),
             );
         }
         return div()
@@ -599,7 +599,7 @@ pub fn render(
                     tr(locale, MessageKey::TitleBack),
                     A11yState::None,
                 )
-                .a11y_activate(cx, |app, _, cx| app.back(cx)),
+                .a11y_activate(cx, |app, window, cx| app.back(window, cx)),
             ),
         );
     }
@@ -636,7 +636,7 @@ pub fn render(
                     tr(locale, MessageKey::NavDiscover),
                     A11yState::None,
                 )
-                .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx)),
+                .a11y_activate(cx, |app, window, cx| app.navigate(Route::Discover, window, cx)),
             )
             .child(
                 pages::secondary_button(

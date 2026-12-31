@@ -941,8 +941,8 @@ pub(crate) fn playlist_card(
             open_label,
             A11yState::Selected(is_current),
         )
-        .a11y_activate(cx, move |app, _, cx| {
-            app.open_playlist(playlist_id.clone(), cx)
+        .a11y_activate(cx, move |app, window, cx| {
+            app.open_playlist(playlist_id.clone(), window, cx)
         })
         .child(cover_wrap)
         .child(info);
@@ -1975,7 +1975,7 @@ fn render_collection(
             tr(locale, MessageKey::NavDiscover).to_owned(),
             A11yState::None,
         )
-        .a11y_activate(cx, |app, _, cx| app.navigate(Route::Discover, cx));
+        .a11y_activate(cx, |app, window, cx| app.navigate(Route::Discover, window, cx));
         root = root.child(
             empty_panel(
                 &theme,
