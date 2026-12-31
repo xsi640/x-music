@@ -4,11 +4,11 @@
 
 ## 1. 技术栈与平台
 
-- 平台目标：Windows 10/11 x64（当前唯一发布目标；macOS/Linux 尚未验证）。
+- 平台目标：Windows 10/11 x64（正式发布）、macOS 12+ Universal（Apple Silicon + Intel，预览构建）、Linux x86_64（预览构建）。
 - 语言与 UI：Rust **1.100.1**、edition 2024、GPUI 0.3.0、`gpui_platform` 0.3.0。
-- 音频：cpal 0.15 WASAPI 输出，Symphonia 及纯 Rust 解码器。
+- 音频：Windows 使用 cpal 0.15 WASAPI 输出，macOS/Linux 经 cpal 对应系统后端；解码使用 Symphonia 及纯 Rust 解码器。
 - 国际化：`x-music-i18n`，首发 `zh-Hans-CN` 与 `en-US`。
-- 工具链通过 [`rust-toolchain.toml`](../rust-toolchain.toml) 固定；构建需要 Windows MSVC 工具链与 Windows SDK。
+- 工具链通过 [`rust-toolchain.toml`](../rust-toolchain.toml) 固定；Windows 构建需要 MSVC 工具链与 Windows SDK，macOS 需要 Xcode Command Line Tools，Linux 需要 GTK/AT-SPI/ALSA/XKB/X11/Wayland/Fontconfig/Vulkan 等开发库（以 `.github/workflows/cross-platform.yml` 为准）。
 
 ## 2. 仓库结构
 
@@ -66,14 +66,16 @@ x-music/
   - 封面缓存：`%APPDATA%\X-MUSIC\covers\`。
   - 在线歌曲缓存：默认 `%APPDATA%\X-MUSIC\online\`，可在设置中修改、查看占用空间与清除。
   - 本地歌曲歌词缓存：`%APPDATA%\X-MUSIC\lyrics\`，本地歌词（侧车/内嵌）优先，缺失时按标题/艺人/专辑自动匹配在线歌词并缓存。
-  - 自动更新：发布构建启动后后台检查 GitHub Releases 最新版本，下载到 `%LOCALAPPDATA%\X-MUSIC\updater\` 并校验 `SHA256SUMS.txt`；完成后右下角提示重启升级或跳过该版本（跳过版本记录在 updater 目录，暂存文件在重启替换后清理）。
+  - 自动更新：仅在 Windows 发布构建启用；启动后后台检查 GitHub Releases 最新版本，下载到 `%LOCALAPPDATA%\X-MUSIC\updater\` 并校验 `SHA256SUMS.txt`；完成后右下角提示重启升级或跳过该版本（跳过版本记录在 updater 目录，暂存文件在重启替换后清理）。macOS / Linux 当前为手动下载更新。
 - Windows 集成：发布构建启用 `Local\X-MUSIC-SingleInstance` 单实例互斥量、托盘、媒体键与任务栏缩略图工具栏（上一曲/播放暂停/下一曲/随机，`ITaskbarList3::ThumbBarAddButtons` + 主窗口子类化接收 `WM_COMMAND`）；调试构建保留多实例能力。
 - 跨平台基础：
   - 构建脚本仅在 Windows 编译 `.rc/.ico` 图标资源；Linux 启用 `gpui_platform` 的 `x11` + `wayland` feature。
   - 数据目录：Windows `%APPDATA%\X-MUSIC`；macOS `~/Library/Application Support/X-MUSIC`；Linux `$XDG_DATA_HOME/X-MUSIC` 或 `~/.local/share/X-MUSIC`。
-  - 非 Windows 初步实现 `xdg-open` / `open` 打开链接与基于 Unix socket 的单实例保护；自动更新目前仅 Windows 启用。
-  - 打包资产：`packaging/linux/`（desktop 与 png 图标）、`packaging/macos/Info.plist`；`.github/workflows/cross-platform.yml` 构建 Linux x86_64 tar.gz 与 macOS Universal `.app` zip（macOS 目前为 ad-hoc 签名，尚需 Developer ID + notarization）。
-  - 待补齐：macOS 菜单栏/媒体中心/原生菜单与公证、Linux 托盘/MPRIS、Linux/macOS 自动更新、平台音视频与手势实测。
+  - 非 Windows 实现 `xdg-open` / `open` 打开链接与基于 Unix socket 的单实例保护（优先 `$XDG_RUNTIME_DIR/x-music-single-instance.sock`，否则临时目录）；重复启动会向已有实例发送激活请求并前置窗口。
+  - macOS 系统集成：原生应用菜单与 Cmd 快捷键、`ToggleFullscreen`（F11 / Cmd+Ctrl+F / Window → Enter Full Screen）、交通灯位置与标题栏双击缩放、`NSStatusItem` 状态栏菜单、`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` Now Playing 与媒体键；`packaging/macos/Info.plist` 与 1024px 图标/iconset。
+  - Linux 系统集成：MPRIS D-Bus 服务 `org.mpris.MediaPlayer2.xmusic`（zbus 5，父接口 + Player 接口、属性更新信号、播放控制、Shuffle/Volume）与 `ksni 0.4` StatusNotifierItem 托盘；无托盘宿主时不影响应用启动，MPRIS 仍可用。
+  - 打包资产：`packaging/linux/`（desktop 与 png 图标）、`packaging/macos/`（Info.plist、图标与 iconset）；`.github/workflows/cross-platform.yml` 构建 Linux x86_64 tar.gz 与 macOS Universal `.app` zip（macOS 无证书时为 ad-hoc 签名）。
+  - 运行时限制：三平台系统集成均通过 CI 编译/测试/打包，macOS / Linux 状态栏、媒体键、MPRIS、托盘仍待真实桌面人工冒烟；Linux 托盘依赖 StatusNotifierItem 宿主（无扩展的 GNOME 可能不显示图标）；非 Windows 暂不启用自动更新。
 
 ## 4. 本地开发
 
@@ -95,7 +97,7 @@ cargo run -p x-music-app
 - `cargo fmt --all -- --check` 仍因历史未格式化源码失败；未经明确同意不做全仓格式化。
 - 当前残余 dead-code/unused 警告属于既有基线，不要用删除功能或空实现换取“零警告”。
 
-当前自动测试基线：`cargo test --workspace --quiet` 219 项通过（app 93、core 52、engine 64、i18n 10）。
+当前自动测试基线：`cargo test --workspace --quiet` 219 项通过（app 93、core 52、engine 64、i18n 10）。Cross-platform Build CI 已验证 Linux x86_64 与 macOS Universal 的测试、release 构建与打包；本地无 Rust 工具链时仅做静态审阅与 `git diff --check`，不得冒充编译验证。
 
 ## 5. 工程约束
 
@@ -114,8 +116,13 @@ cargo run -p x-music-app
 1. 更新 `Cargo.toml` / `Cargo.lock` 的 workspace 版本。
 2. 新增 `docs/releases/$tag.md` 产品发布说明（版本概览、更新内容、兼容性、已知限制）。
 3. 提交并推送 `main`，创建并推送 `v*` tag（或手动执行 **Actions → Release → Run workflow** 并填写 tag）。
-4. Release workflow 会运行 `cargo test --workspace --quiet`、构建 Windows release 包、生成 zip 与 `SHA256SUMS.txt`，并优先使用 `docs/releases/$tag.md` 作为发布说明正文，再追加下载安装、校验和与构建信息。
-5. 核对 Release 附件、说明、SHA-256 与工作流状态。
+4. Release workflow 会并行执行三平台构建：
+   - **Windows**：`cargo test --workspace --quiet`、release 构建、zip 与单文件 exe；配置 `WINDOWS_CERT_PFX_BASE64` + `WINDOWS_CERT_PASSWORD` 时调用 signtool 签名。
+   - **Linux**：测试、release 构建、打包 `x-music-<version>-linux-x86_64.tar.gz`（可执行文件、`.desktop`、128px 图标、手动更新说明）。
+   - **macOS**：测试、x86_64 + aarch64 构建并由 `lipo` 合并为 Universal；打包 `.app` zip 与 `.dmg`；默认 ad-hoc 签名，配置 `MACOS_CERTIFICATE_P12`、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_KEYCHAIN_PASSWORD`、`MACOS_SIGN_IDENTITY` 时使用 Developer ID 签名；再配置 `MACOS_NOTARY_APPLE_ID`、`MACOS_NOTARY_TEAM_ID`、`MACOS_NOTARY_PASSWORD` 时执行 notarization + stapler。
+   - **publish**：汇总全部产物、生成统一 `SHA256SUMS.txt`，优先使用 `docs/releases/$tag.md` 作为发布说明正文（否则回退自动生成/默认说明），再追加下载安装、校验和与构建信息并发布 GitHub Release。
+5. 签名/公证 secrets 缺失时对应步骤自动跳过，不阻塞无密钥预览发布；预览包在 macOS 上为 ad-hoc 签名。
+6. 核对 Release 附件（三平台 zip/tar.gz/dmg、Windows exe、`SHA256SUMS.txt`）、说明、SHA-256 与工作流状态；正式发布前使用预发布 tag 验证 macOS DMG 与统一校验和。
 
 ## 7. 人工验收清单
 
@@ -124,6 +131,7 @@ cargo run -p x-music-app
 - 在线搜索、边下边播、下载失败/缺失文件自动跳过、缓存目录修改/占用统计/清除。
 - 本地文件删除（右键与多选；CUE 镜像分轨仅从媒体库移除并记录 ignored 隐藏状态、不删除文件）、播放列表（队列）单曲移除/清空、歌单删除、弹窗确认焦点归还与键盘操作。
 - 歌词同步/翻译、托盘/媒体键、单实例恢复与置前、IME/读屏与焦点环。
+- 跨平台专项：macOS 交通灯/标题栏拖拽/双击缩放/全屏/原生菜单与 Cmd 快捷键/状态栏菜单/Now Playing/媒体键；Linux MPRIS（`playerctl`、GNOME/KDE 媒体控件、属性更新信号）、StatusNotifierItem 托盘（含无托盘环境降级）、X11/Wayland、音频输出、文件选择与中文显示。
 
 ## 8. 相关文档
 

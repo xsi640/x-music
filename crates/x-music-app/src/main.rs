@@ -135,6 +135,8 @@ fn main() {
                 gpui::MenuItem::action("Zoom", ZoomWindow),
                 gpui::MenuItem::separator(),
                 gpui::MenuItem::action("Close", CloseWindow),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Enter Full Screen", ToggleFullscreen),
             ]),
         ]);
 

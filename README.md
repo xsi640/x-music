@@ -31,8 +31,8 @@ X-MUSIC 是一款面向 **Windows、macOS 与 Linux** 的本地优先桌面音�
 | 平台 | 架构 | 当前状态 | 系统集成 |
 | --- | --- | --- | --- |
 | **Windows 10 / 11** | x64 | 正式发布 | 自动更新、托盘、媒体键、任务栏缩略图快捷按钮 |
-| **macOS 12+** | Apple Silicon + Intel（Universal） | 预览构建 | 原生交通灯、应用菜单、Cmd 快捷键、系统字体回退；签名/公证与媒体中心集成持续完善中 |
-| **Linux** | x86_64 | 预览构建 | X11 / Wayland（GPUI 后端）、单实例、`xdg-open`；MPRIS / 托盘集成持续完善中 |
+| **macOS 12+** | Apple Silicon + Intel（Universal） | 预览构建 | 原生交通灯、应用菜单（含全屏）、Cmd 快捷键、状态栏菜单、Now Playing / 媒体键、单实例激活已有窗口、系统字体回退；真机验收与 Developer ID 签名/公证待完成 |
+| **Linux** | x86_64 | 预览构建 | X11 / Wayland（GPUI 后端）、MPRIS 媒体控制、StatusNotifierItem 托盘、单实例激活已有窗口、`xdg-open`；真机验收与发行版打包待完成 |
 
 ### 响应式布局
 
@@ -121,7 +121,7 @@ X-MUSIC 是一款面向 **Windows、macOS 与 Linux** 的本地优先桌面音�
 - 曲库、歌单、收藏、最近播放、设置与播放进度自动保存到本地，无账号依赖。
 - 状态文件采用原子写入与损坏隔离；未知 schema 版本不会静默覆盖。
 - 危险操作（删除本地文件、删除歌单、清空在线缓存等）统一使用确认弹窗，并支持键盘焦点陷阱与焦点归还。
-- 自动更新（当前 Windows 正式版）：启动后后台检查 GitHub Releases 最新版本，下载并校验 SHA-256 后在右下角提示“重启升级 / 跳过这个版本”；替换失败自动回滚。
+- 自动更新（当前仅 Windows 正式版启用）：启动后后台检查 GitHub Releases 最新版本，下载并校验 SHA-256 后在右下角提示“重启升级 / 跳过这个版本”；替换失败自动回滚。macOS / Linux 当前为手动下载更新。
 - 关于页提供项目 GitHub 仓库、Star 项目、提交 Issue 与安全问题邮箱入口。
 
 ---
@@ -147,8 +147,9 @@ X-MUSIC 是一款面向 **Windows、macOS 与 Linux** 的本地优先桌面音�
 前往 [GitHub Releases](https://github.com/xsi640/x-music/releases) 下载最新版本：
 
 - **Windows**：推荐 `x-music-<version>-windows-x64.zip`，解压后运行 `x-music-app.exe`；也可直接下载单文件 `x-music-app.exe`。发布页同时提供 `SHA256SUMS.txt` 与正式发布说明。
-- **Linux**：当前可通过 GitHub Actions 的 `Cross-platform Build` 工作流获取 `x-music-<version>-linux-x86_64.tar.gz`（含可执行文件、`.desktop` 与图标）；正式安装包与自动更新仍在完善中。
-- **macOS**：当前可通过 `Cross-platform Build` 工作流获取 `x-music-<version>-macos-universal.zip`（Universal `.app`）；当前为 ad-hoc 签名，正式分发前需完成 Developer ID 签名与 Notarization。
+- **Linux**：下载 `x-music-<version>-linux-x86_64.tar.gz`，解压后得到可执行文件 `x-music-app`、`.desktop`、128px 图标与说明文件；按说明复制到 `~/.local/bin` 与 `~/.local/share/applications` 即可。当前为手动下载更新，暂未提供 `deb` / `rpm` / AppImage。
+- **macOS**：下载 `x-music-<version>-macos-universal.zip`（或发布页提供的 `.dmg`），解压/挂载后拖入“应用程序”；Universal 二进制同时支持 Apple Silicon 与 Intel，最低 macOS 12。未配置签名凭据的构建为 ad-hoc 签名；配置 Developer ID 与 Notarization secrets 后发布包会自动签名并公证。当前为手动下载更新。
+- 发布页统一提供 `SHA256SUMS.txt`；Windows / macOS 签名与公证为可选发布步骤，未配置对应 secrets 时会自动跳过并生成未签名/ad-hoc 预览包。
 
 最新版本：[X-MUSIC v0.1.0 正式发布](docs/releases/v0.1.0.md)。
 
@@ -166,7 +167,7 @@ X-MUSIC 是一款面向 **Windows、macOS 与 Linux** 的本地优先桌面音�
 - **macOS**：macOS 12+，Intel 或 Apple Silicon；
 - **Linux**：x86_64，X11 或 Wayland 桌面；源码构建需要常见图形/音频开发库（见下方）；
 - 本地曲库与本地播放可完全离线使用；在线搜索与播放为可选能力；
-- Windows 当前发布包未进行代码签名，可能触发 SmartScreen；macOS 预览包未公证，首次运行可能触发 Gatekeeper 提示。
+- 未配置签名凭据时，Windows 包可能触发 SmartScreen；macOS ad-hoc 预览包可能触发 Gatekeeper 提示（可在“系统设置 → 隐私与安全性”中允许打开）。需在仓库 Actions secrets 中配置 `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` 或 macOS 的证书与公证 secrets 才会启用签名与公证。
 
 ---
 
@@ -275,14 +276,16 @@ X-MUSIC 的默认数据位置：
 
 ## 已知限制与路线图
 
+> 当前 CI（Cross-platform Build）已验证 Linux x86_64 与 macOS Universal 的测试、构建与打包产物；运行时系统集成（状态栏/媒体键/MPRIS/托盘）仍需真机冒烟。
+
 ### 平台与发布
 
-- Windows 当前正式包尚未代码签名；计划接入 SignPath / Azure Trusted Signing / OV·EV 证书，减少 SmartScreen 提示。
-- macOS 预览包当前为 ad-hoc 签名，尚未完成 Developer ID 签名、Notarization 与 `.dmg` 分发；正式发布前需补齐。
+- Windows 当前正式包在未配置签名 secrets 时未代码签名；配置 `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` 后 Release 工作流会调用 signtool 签名。
+- macOS 当前预览包在未配置 secrets 时为 ad-hoc 签名；配置 Developer ID 证书与 Notary 凭据后会执行签名、公证与 stapler，并生成 `.dmg`。
 - Linux 当前提供 tar.gz 构建产物；`deb` / `rpm` / AppImage 与发行版仓库分发仍在规划中。
-- 自动更新目前仅在 Windows 启用；Linux / macOS 需配合对应打包格式实现安全自更新。
-- macOS 菜单栏（NSStatusItem）、Now Playing / 媒体键与 Linux MPRIS / 托盘集成仍在完善中；部分 Linux 桌面环境（如无托盘扩展的 GNOME）可能不显示托盘图标。
-- macOS 原生交通灯、应用菜单与 Cmd 快捷键已完成首轮适配，仍需真实 macOS 机器与 CI 回归验证。
+- 自动更新目前仅在 Windows 启用；Linux / macOS 明确先采用手动下载更新，安全自更新与打包格式联动仍在规划中。
+- macOS 状态栏菜单（NSStatusItem）、Now Playing / 媒体键与 Linux MPRIS / StatusNotifierItem 托盘已实现并通过 CI 编译/打包，但尚未在真实 macOS / Linux 桌面完成人工验收；部分 Linux 桌面环境（如无托盘扩展的 GNOME）可能不显示托盘图标，此时 MPRIS 仍可用。
+- macOS 原生交通灯、应用菜单与 Cmd 快捷键已完成适配并通过 CI 构建，仍需真实 macOS 机器验收。
 
 ### 在线音乐
 

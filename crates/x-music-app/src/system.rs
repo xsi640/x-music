@@ -13,6 +13,7 @@ pub enum SystemCommand {
     NextTrack,
     PreviousTrack,
     ToggleShuffle,
+    SetShuffle(bool),
     SetVolumeMilli(u16),
     Stop,
     Show,
@@ -61,6 +62,70 @@ impl Default for TrayState {
             position_ms: 0,
             volume_milli: 500,
         }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) mod unix_instance {
+    use std::{
+        fs,
+        os::unix::net::{UnixListener, UnixStream},
+        path::PathBuf,
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+    };
+
+    static SHOW_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    pub struct SingleInstanceGuard {
+        path: PathBuf,
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    fn socket_path() -> PathBuf {
+        #[cfg(target_os = "linux")]
+        if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+            && !runtime_dir.is_empty()
+        {
+            return PathBuf::from(runtime_dir).join("x-music-single-instance.sock");
+        }
+        std::env::temp_dir().join("x-music-single-instance.sock")
+    }
+
+    pub fn acquire() -> Option<SingleInstanceGuard> {
+        use std::io::Write;
+
+        let path = socket_path();
+        if let Ok(mut stream) = UnixStream::connect(&path) {
+            let _ = stream.write_all(b"show\n");
+            let _ = stream.flush();
+            return None;
+        }
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).ok()?;
+        let spawned = thread::Builder::new()
+            .name("xmusic-single-instance".to_owned())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    if stream.is_ok() {
+                        SHOW_REQUESTED.store(true, Ordering::SeqCst);
+                    }
+                }
+            });
+        if spawned.is_err() {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+        Some(SingleInstanceGuard { path })
+    }
+
+    pub fn take_show_request() -> bool {
+        SHOW_REQUESTED.swap(false, Ordering::SeqCst)
     }
 }
 
@@ -1173,14 +1238,14 @@ mod platform {
 mod platform {
     use std::{
         ffi::{CStr, CString, c_char, c_long, c_void},
-        fs,
-        path::PathBuf,
         process::{Command, Stdio},
         sync::{Mutex, mpsc::{self, Receiver, Sender}},
         time::{Duration, Instant},
     };
 
     use super::{SystemCommand, TrayState};
+
+    pub use super::unix_instance::acquire as acquire_single_instance;
 
     type Id = *mut c_void;
     type Sel = *const c_void;
@@ -1284,28 +1349,34 @@ mod platform {
         dispatch(command);
     }
 
-    unsafe extern "C" fn on_media_play(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe extern "C" fn on_media_play(_this: Id, _cmd: Sel, _event: Id) -> isize {
         dispatch(SystemCommand::Play);
+        0
     }
 
-    unsafe extern "C" fn on_media_pause(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe extern "C" fn on_media_pause(_this: Id, _cmd: Sel, _event: Id) -> isize {
         dispatch(SystemCommand::Pause);
+        0
     }
 
-    unsafe extern "C" fn on_media_toggle(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe extern "C" fn on_media_toggle(_this: Id, _cmd: Sel, _event: Id) -> isize {
         dispatch(SystemCommand::TogglePlayback);
+        0
     }
 
-    unsafe extern "C" fn on_media_next(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe extern "C" fn on_media_next(_this: Id, _cmd: Sel, _event: Id) -> isize {
         dispatch(SystemCommand::NextTrack);
+        0
     }
 
-    unsafe extern "C" fn on_media_previous(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe extern "C" fn on_media_previous(_this: Id, _cmd: Sel, _event: Id) -> isize {
         dispatch(SystemCommand::PreviousTrack);
+        0
     }
 
-    unsafe extern "C" fn on_media_stop(_this: Id, _cmd: Sel, _event: Id) {
+    unsafe extern "C" fn on_media_stop(_this: Id, _cmd: Sel, _event: Id) -> isize {
         dispatch(SystemCommand::Stop);
+        0
     }
 
     unsafe fn ensure_target_class() -> Id {
@@ -1318,18 +1389,46 @@ mod platform {
         if class.is_null() {
             return class;
         }
-        let methods: [(&CStr, *const c_void); 7] = [
-            (c"onMenuItem:", on_menu_item as *const () as *const c_void),
-            (c"onMediaPlay:", on_media_play as *const () as *const c_void),
-            (c"onMediaPause:", on_media_pause as *const () as *const c_void),
-            (c"onMediaToggle:", on_media_toggle as *const () as *const c_void),
-            (c"onMediaNext:", on_media_next as *const () as *const c_void),
-            (c"onMediaPrevious:", on_media_previous as *const () as *const c_void),
-            (c"onMediaStop:", on_media_stop as *const () as *const c_void),
+        let methods: [(&CStr, *const c_void, &CStr); 7] = [
+            (
+                c"onMenuItem:",
+                on_menu_item as *const () as *const c_void,
+                c"v@:@",
+            ),
+            (
+                c"onMediaPlay:",
+                on_media_play as *const () as *const c_void,
+                c"q@:@",
+            ),
+            (
+                c"onMediaPause:",
+                on_media_pause as *const () as *const c_void,
+                c"q@:@",
+            ),
+            (
+                c"onMediaToggle:",
+                on_media_toggle as *const () as *const c_void,
+                c"q@:@",
+            ),
+            (
+                c"onMediaNext:",
+                on_media_next as *const () as *const c_void,
+                c"q@:@",
+            ),
+            (
+                c"onMediaPrevious:",
+                on_media_previous as *const () as *const c_void,
+                c"q@:@",
+            ),
+            (
+                c"onMediaStop:",
+                on_media_stop as *const () as *const c_void,
+                c"q@:@",
+            ),
         ];
-        for (name, implementation) in methods {
+        for (name, implementation, types) in methods {
             unsafe {
-                class_addMethod(class, selector(name), implementation, c"v@:@".as_ptr());
+                class_addMethod(class, selector(name), implementation, types.as_ptr());
             }
         }
         unsafe { objc_registerClassPair(class) };
@@ -1539,31 +1638,6 @@ mod platform {
         }
     }
 
-    pub struct SingleInstanceGuard {
-        path: PathBuf,
-        _listener: std::os::unix::net::UnixListener,
-    }
-
-    impl Drop for SingleInstanceGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-
-    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
-        use std::os::unix::net::{UnixListener, UnixStream};
-        let path = std::env::temp_dir().join("x-music-single-instance.sock");
-        if UnixStream::connect(&path).is_ok() {
-            return None;
-        }
-        let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).ok()?;
-        Some(SingleInstanceGuard {
-            path,
-            _listener: listener,
-        })
-    }
-
     pub fn open_external_url(url: &str) -> bool {
         Command::new("open")
             .arg(url)
@@ -1713,6 +1787,9 @@ mod platform {
         pub fn attach_window(&self, _hwnd: isize) {}
 
         pub fn try_recv(&self) -> Option<SystemCommand> {
+            if super::unix_instance::take_show_request() {
+                return Some(SystemCommand::Show);
+            }
             self.commands.try_recv().ok()
         }
 
@@ -1750,8 +1827,6 @@ mod platform {
 mod platform {
     use std::{
         collections::HashMap,
-        fs,
-        path::PathBuf,
         process::{Command, Stdio},
         sync::{Mutex, OnceLock, mpsc::{self, Receiver, Sender}},
     };
@@ -1764,33 +1839,10 @@ mod platform {
 
     use super::{SystemCommand, TrayState};
 
+    pub use super::unix_instance::acquire as acquire_single_instance;
+
     const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
     const MPRIS_BUS_NAME: &str = "org.mpris.MediaPlayer2.xmusic";
-
-    pub struct SingleInstanceGuard {
-        path: PathBuf,
-        _listener: std::os::unix::net::UnixListener,
-    }
-
-    impl Drop for SingleInstanceGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-
-    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
-        use std::os::unix::net::{UnixListener, UnixStream};
-        let path = std::env::temp_dir().join("x-music-single-instance.sock");
-        if UnixStream::connect(&path).is_ok() {
-            return None;
-        }
-        let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).ok()?;
-        Some(SingleInstanceGuard {
-            path,
-            _listener: listener,
-        })
-    }
 
     pub fn open_external_url(url: &str) -> bool {
         Command::new("xdg-open")
@@ -1972,7 +2024,8 @@ mod platform {
         #[zbus(property)]
         fn set_shuffle(&mut self, value: bool) {
             if value != self.state.shuffle {
-                send_command(&self.commands, SystemCommand::ToggleShuffle);
+                self.state.shuffle = value;
+                send_command(&self.commands, SystemCommand::SetShuffle(value));
             }
         }
 
@@ -2252,6 +2305,9 @@ mod platform {
         pub fn attach_window(&self, _hwnd: isize) {}
 
         pub fn try_recv(&self) -> Option<SystemCommand> {
+            if super::unix_instance::take_show_request() {
+                return Some(SystemCommand::Show);
+            }
             self.commands.try_recv().ok()
         }
 
@@ -2270,37 +2326,12 @@ mod platform {
 
 #[cfg(all(not(windows), not(target_os = "macos"), not(target_os = "linux")))]
 mod platform {
-    use std::{fs, path::PathBuf, process::{Command, Stdio}, sync::mpsc};
+    use std::{process::{Command, Stdio}, sync::mpsc};
 
     use super::{SystemCommand, TrayState};
 
     #[cfg(unix)]
-    pub struct SingleInstanceGuard {
-        path: PathBuf,
-        _listener: std::os::unix::net::UnixListener,
-    }
-
-    #[cfg(unix)]
-    impl Drop for SingleInstanceGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-
-    #[cfg(unix)]
-    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
-        use std::os::unix::net::{UnixListener, UnixStream};
-        let path = std::env::temp_dir().join("x-music-single-instance.sock");
-        if UnixStream::connect(&path).is_ok() {
-            return None;
-        }
-        let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).ok()?;
-        Some(SingleInstanceGuard {
-            path,
-            _listener: listener,
-        })
-    }
+    pub use super::unix_instance::acquire as acquire_single_instance;
 
     #[cfg(not(unix))]
     pub struct SingleInstanceGuard;
@@ -2341,6 +2372,10 @@ mod platform {
         pub fn attach_window(&self, _hwnd: isize) {}
 
         pub fn try_recv(&self) -> Option<SystemCommand> {
+            #[cfg(unix)]
+            if super::unix_instance::take_show_request() {
+                return Some(SystemCommand::Show);
+            }
             self.commands.try_recv().ok()
         }
 

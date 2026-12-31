@@ -5214,6 +5214,11 @@ impl XMusicApp {
                 SystemCommand::NextTrack => self.next_track(cx),
                 SystemCommand::PreviousTrack => self.previous_track(cx),
                 SystemCommand::ToggleShuffle => self.toggle_shuffle(cx),
+                SystemCommand::SetShuffle(shuffle) => {
+                    if self.state.playback.shuffle != shuffle {
+                        self.toggle_shuffle(cx);
+                    }
+                }
                 SystemCommand::SetVolumeMilli(milli) => {
                     self.set_volume(f32::from(milli) / 1000.0, cx);
                 }
