@@ -3,7 +3,7 @@
 > 最后更新：2026-12-31
 > 当前版本：v0.1.0（已发布）
 > 测试基线：`cargo test --workspace --quiet` 219 项通过；`git diff --check` 通过
-> CI 基线：Cross-platform Build `52935712712` success；Linux tar.gz / macOS Universal zip 产物已下载核对
+> CI 基线：Cross-platform Build `52974090059`（`bef2511`）success（Linux + macOS）；此前 `52935712712` 产物已下载核对 Linux tar.gz / macOS Universal zip
 
 ## 当前待处理
 
@@ -30,7 +30,7 @@
 - [x] Linux 系统集成实现：MPRIS D-Bus 服务（`org.mpris.MediaPlayer2.xmusic`）、ksni StatusNotifierItem 托盘（CI 构建/打包通过，待真机验收）
 - [x] Unix 单实例：`XDG_RUNTIME_DIR`/临时目录 Unix socket，重复启动时向已有实例发送激活请求并前置窗口
 - [x] 跨平台代码审查修正：macOS 媒体命令回调返回 `NSInteger` 并注册正确 type encoding；Window 菜单补 Enter Full Screen；MPRIS `Shuffle` 改为直接设置目标值（`SystemCommand::SetShuffle(bool)`）
-- [x] 跨平台 CI 确认：Cross-platform Build `52935712712` 成功；下载核对 Linux tar.gz（可执行文件权限、desktop、128px 图标、README）与 macOS Universal zip（x86_64+arm64 Mach-O `.app`、Info.plist、icns、`_CodeSignature`）
+- [x] 跨平台 CI 确认：Cross-platform Build `52974090059`（`bef2511`）成功；此前 `52935712712` 成功并下载核对 Linux tar.gz（可执行文件权限、desktop、128px 图标、README）与 macOS Universal zip（x86_64+arm64 Mach-O `.app`、Info.plist、icns、`_CodeSignature`）
 - [x] 文档同步：`README.md`、`docs/development.md`、`docs/TASKS.md` 与交接 `TASKS.md` 更新平台状态、发布流程、secrets 与手动更新策略
 - [x] 全平台产品级 README 重写（Windows / macOS / Linux 平台矩阵、安装、构建、特性、隐私、路线图）
 - [x] 文档任务跟踪：`docs/TASKS.md` 与 `docs/README.md` 入口

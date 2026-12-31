@@ -2,9 +2,9 @@
 
 > 更新时间：2026-12-31
 > 当前分支：`main`
-> 最新提交：`297ca9f docs: add handoff task notes`（其前为 `94936a5 feat: complete cross-platform media controls and release pipeline`）
-> 工作区状态：本轮新增代码/文档修改尚未提交（按仓库规则不主动 commit/push）
-> 测试基线：`cargo test --workspace --quiet` 219 项通过；`git diff --check` 通过（最新未提交 Rust 改动仅在本地静态审阅，尚未重新编译，需推送后由 CI 或本地工具链验证）
+> 最新验证提交：`bef2511 fix: harden cross-platform system integration and sync docs`（本交接文档更新紧随其后）
+> 工作区状态：本轮代码/文档修改已提交并推送；交接文档状态更新工作区干净
+> 测试基线：`cargo test --workspace --quiet` 219 项通过；`git diff --check` 通过；Cross-platform Build `52974090059`（`bef2511`）Linux + macOS 全流程 success
 
 ## 1. 当前任务目标
 
@@ -34,10 +34,10 @@
   - `.github/workflows/cross-platform.yml`：main push / tag / workflow_dispatch 触发三平台测试、构建与打包。
   - `.github/workflows/release.yml`：三平台构建 + 统一发布；Windows 可选签名，macOS Universal + 可选 Developer ID 签名/公证 + zip/DMG，Linux tar.gz，统一 `SHA256SUMS.txt` 与双语发布说明。
 
-### 本轮（未提交）已完成
+### 本轮（`bef2511`，已推送并通过 CI）已完成
 
 - **CI 最终确认与产物核对**
-  - Cross-platform Build `52935712712`（`297ca9f`）conclusion **success**；此前 `52931984845` 亦已成功。
+  - Cross-platform Build `52974090059`（`bef2511`）conclusion **success**（Linux + macOS）；此前 `52935712712`（`297ca9f`）与 `52931984845` 亦已成功。
   - 下载核对 Linux artifact：`x-music-v0.1.0-linux-x86_64.tar.gz` 含可执行权限 `x-music-app`（ELF 64-bit x86-64）、`x-music.desktop`、`x-music.png`（128×128 RGBA）、`README.txt`。
   - 下载核对 macOS artifact：`x-music-v0.1.0-macos-universal.zip` 含 `X-MUSIC.app`（Mach-O Universal x86_64 + arm64 可执行文件、`Info.plist` 版本 0.1.0 / `CFBundleIconFile=x-music` / `LSMinimumSystemVersion=12.0`、`Resources/x-music.icns`、`_CodeSignature`）。
 - **跨平台代码审查修正**
@@ -50,12 +50,13 @@
   - `README.md`：更新平台矩阵、自动更新仅 Windows、Linux/macOS 发布下载与手动更新、签名/公证可选说明、已知限制与 CI 产物状态。
   - `docs/development.md`：更新平台目标、工具链、macOS/Linux 系统集成说明、发布流程三平台与 secrets、人工验收清单。
   - 本 `TASKS.md` 交接状态更新。
+- **CI 验证**：Cross-platform Build `52974090059`（`bef2511`）conclusion **success**；Linux 与 macOS 均通过 Validate workspace（`cargo test --workspace --quiet`）、release 构建、打包与 artifact 上传。
 
 ## 3. 尚未完成的工作
 
 以下事项仍需真实环境 / 凭据 / 完整发布验证：
 
-1. **验证最新未提交改动**：需在有 Rust 工具链的机器或推送后的 CI 中运行 `cargo check --workspace`、`cargo test --workspace --quiet` 与三平台构建（当前环境无 cargo/rustc）。
+1. **验证最新改动（已完成）**：Cross-platform Build `52974090059`（`bef2511`）已在 Linux 与 macOS 完成工作区测试、release 构建、打包与上传；本机无 Rust 工具链，仍建议后续配置 Windows CI 或本地复跑。
 2. **macOS 真机验收**：交通灯位置/标题栏留白、拖拽、双击缩放、全屏、原生菜单与 Cmd 快捷键、状态栏图标/菜单、Now Playing、媒体键（确认 Play/Pause/Toggle 不重复触发，回调 ABI 生效）。
 3. **Linux 真机验收**：MPRIS（`playerctl` / GNOME/KDE 媒体控件、属性更新信号、Shuffle/Volume、Seek/SetPosition 返回 NotSupported）、StatusNotifierItem 托盘（KDE/AppIndicator-GNOME/无托盘环境降级）、X11/Wayland、音频输出、文件选择、IME、中文显示。
 4. **签名与发布验证**：配置 `WINDOWS_CERT_PFX_BASE64`/`WINDOWS_CERT_PASSWORD` 验证 signtool；配置 macOS 证书与公证 secrets 验证 Developer ID 签名/notarytool/stapler；用预发布 tag 或 workflow_dispatch 跑通三平台 Release，核对 DMG、Universal zip、tar.gz 与统一 `SHA256SUMS.txt`。
@@ -86,7 +87,7 @@
 
 ## 6. 已知问题、错误和风险
 
-- **最新未提交 Rust 改动未在本机编译**：当前机器无 `cargo`/`rustc`/Python；已做静态审阅与 `git diff --check`，需依赖推送后的 Cross-platform Build 或本地工具链验证（重点：`unix_instance` 模块、macOS `class_addMethod` 类型编码、`SystemCommand::SetShuffle` 穷尽匹配）。
+- **本机无 Rust 工具链**：当前机器无 `cargo`/`rustc`/Python；最新代码（`bef2511`）已通过 Cross-platform Build `52974090059` 的 Linux 与 macOS 测试/构建/打包，但 Windows 侧仍缺本地或 CI 复验。
 - **真实 macOS/Linux 运行时未验收**：状态栏、原生菜单、Now Playing/媒体键、MPRIS、托盘仅通过 CI 编译/打包；需真机冒烟。
 - **macOS 媒体键重复触发风险**：同时注册 play/pause/togglePlayPauseCommand 等，真机需确认单次按键只触发一次。
 - **Linux MPRIS**：`Seek`/`SetPosition` 返回 `NotSupported`，`CanSeek=false`，`LoopStatus` 只读/无操作；`ksni` 默认依赖 tokio 增大体积。
@@ -97,18 +98,17 @@
 
 ## 7. 下一步应该做什么（按优先级）
 
-1. 推送最新改动触发 `Cross-platform Build`，确认三平台编译/测试通过（当前本地无法编译）。
-2. 在真实 macOS / Linux 上做最小冒烟：
+1. 在真实 macOS / Linux 上做最小冒烟：
    - macOS：启动 `.app`，检查状态栏图标/菜单、交通灯/拖拽/双击缩放/全屏、菜单项、Cmd 快捷键、Now Playing 与媒体键。
    - Linux：启动 tar.gz 版本，`playerctl` 检查 MPRIS，KDE/AppIndicator-GNOME 检查托盘，确认无 D-Bus/无托盘宿主时启动正常。
-3. 用预发布 tag 或 workflow_dispatch 验证 Release 工作流：三平台产物、DMG、统一 `SHA256SUMS.txt` 与发布说明。
-4. 配置并验证签名/公证 secrets（Windows PFX；macOS Developer ID 证书、notarytool、stapler），同时确认无 secrets 时 ad-hoc/unsigned 降级路径可用。
-5. 完成人工功能验收清单并更新 `docs/TASKS.md`。
+2. 用预发布 tag 或 workflow_dispatch 验证 Release 工作流：三平台产物、DMG、统一 `SHA256SUMS.txt` 与发布说明。
+3. 配置并验证签名/公证 secrets（Windows PFX；macOS Developer ID 证书、notarytool、stapler），同时确认无 secrets 时 ad-hoc/unsigned 降级路径可用。
+4. 完成人工功能验收清单并更新 `docs/TASKS.md`。
 
 ## 8. 继续工作时需要注意的上下文
 
-- 仓库根目录：`D:\develop\github\xsi640\x-music`；远程 `origin` 为 SSH，此前推送使用 HTTPS：`git push https://github.com/xsi640/x-music.git main`。
-- 当前工作区包含本轮未提交的代码与文档修改；不要提交 `target/`、临时 `target/tmp/syscheck`；按规则不主动 commit/push，除非用户明确要求。
+- 仓库根目录：`D:\develop\github\xsi640\x-music`；远程 `origin` 为 SSH，本机可用 `git push origin main`（HTTPS 推送会卡在 credential manager）。
+- 当前代码/文档修改已提交并推送（最新代码提交 `bef2511`）；不要提交 `target/`、临时 `target/tmp/syscheck`；按规则不主动 commit/push，除非用户明确要求。
 - GitHub Actions 状态可通过公开 API 查询（本机无 `gh` CLI）：`https://api.github.com/repos/xsi640/x-music/actions/runs/<run_id>`；产物可通过公开 workflow run 页面/`nightly.link` 或登录后下载。
 - 新增 secrets 名称：
   - Windows：`WINDOWS_CERT_PFX_BASE64`、`WINDOWS_CERT_PASSWORD`
