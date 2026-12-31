@@ -21,6 +21,11 @@ use gpui::{
 };
 use gpui_platform::application;
 
+#[cfg(target_os = "macos")]
+use crate::app::{
+    CloseWindow, HideApp, MinimizeWindow, OpenAboutApp, QuitApp, ZoomWindow,
+};
+
 use crate::{
     app::{
         CloseModal, CreatePlaylist, GoBack, GoForward, OpenSearch, OpenSettings, SeekBackward,
@@ -99,6 +104,35 @@ fn main() {
             KeyBinding::new("cmd-n", CreatePlaylist, None),
             KeyBinding::new("cmd-,", OpenSettings, None),
             KeyBinding::new("cmd-enter", SubmitModal, None),
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("cmd-h", HideApp, None),
+            KeyBinding::new("cmd-w", CloseWindow, None),
+            KeyBinding::new("cmd-m", MinimizeWindow, None),
+        ]);
+
+        #[cfg(target_os = "macos")]
+        cx.set_menus(vec![
+            gpui::Menu::new("X-MUSIC").items([
+                gpui::MenuItem::action("About X-MUSIC", OpenAboutApp),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Settings…", OpenSettings),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Hide X-MUSIC", HideApp),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Quit X-MUSIC", QuitApp),
+            ]),
+            gpui::Menu::new("Edit").items([
+                gpui::MenuItem::action("Cut", Cut),
+                gpui::MenuItem::action("Copy", Copy),
+                gpui::MenuItem::action("Paste", Paste),
+                gpui::MenuItem::action("Select All", SelectAll),
+            ]),
+            gpui::Menu::new("Window").items([
+                gpui::MenuItem::action("Minimize", MinimizeWindow),
+                gpui::MenuItem::action("Zoom", ZoomWindow),
+                gpui::MenuItem::separator(),
+                gpui::MenuItem::action("Close", CloseWindow),
+            ]),
         ]);
 
         let fonts = vec![

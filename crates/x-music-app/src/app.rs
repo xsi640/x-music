@@ -93,6 +93,12 @@ actions!(
         SeekBackward,
         CloseModal,
         SubmitModal,
+        OpenAboutApp,
+        QuitApp,
+        HideApp,
+        MinimizeWindow,
+        ZoomWindow,
+        CloseWindow,
     ]
 );
 
@@ -6017,6 +6023,27 @@ impl Render for XMusicApp {
                 if !app.ime_is_composing(window, cx) {
                     app.submit_topmost_overlay(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|app, _: &OpenAboutApp, window, cx| {
+                if app.state.route != Route::Settings {
+                    app.toggle_settings(window, cx);
+                }
+                app.set_settings_section(SettingsSection::About, cx);
+            }))
+            .on_action(cx.listener(|_app, _: &QuitApp, _window, cx| {
+                cx.quit();
+            }))
+            .on_action(cx.listener(|_app, _: &HideApp, _window, cx| {
+                cx.hide();
+            }))
+            .on_action(cx.listener(|_app, _: &MinimizeWindow, window, _cx| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_app, _: &ZoomWindow, window, _cx| {
+                window.zoom_window();
+            }))
+            .on_action(cx.listener(|_app, _: &CloseWindow, window, _cx| {
+                window.remove_window();
             }))
             .child(background)
             .child(components::titlebar::render(self, window, cx));

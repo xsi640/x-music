@@ -316,10 +316,59 @@ impl CommunityProvider {
 }
 
 impl CommunityProvider {
-    fn run_candidate(&self, spec: &CandidateSpec) -> ProviderResult<ProviderStream> {
+    fn resolve_kuwo_via_other_sources(
+        &self,
+        info: &ProviderTrackInfo,
+        quality: &str,
+    ) -> ProviderResult<ProviderStream> {
+        if info.title.trim().is_empty() {
+            return Err(ProviderError::not_found("track"));
+        }
+        let query = match (info.title.trim().is_empty(), info.artist.trim().is_empty()) {
+            (false, false) => format!("{} {}", info.title.trim(), info.artist.trim()),
+            (false, true) => info.title.trim().to_owned(),
+            _ => return Err(ProviderError::not_found("track")),
+        };
+        let cancel = CancellationToken::new();
+        let mut last_error = None;
+        let searches = [
+            search_netease(&self.agent, &query, 6, 0, &cancel),
+            search_tencent(&self.agent, &query, 6, 0, &cancel),
+            search_kugou(&self.agent, &query, 6, 0, &cancel),
+        ];
+        for result in searches {
+            match result {
+                Ok(tracks) => {
+                    let Some(track) = best_matching_track(&tracks, info) else {
+                        continue;
+                    };
+                    let Some((fallback_platform, payload)) = parse_track_id(&track.id) else {
+                        continue;
+                    };
+                    if matches!(fallback_platform, Platform::Kuwo) {
+                        continue;
+                    }
+                    match self.resolve_platform(fallback_platform, &payload, info, quality) {
+                        Ok(stream) => return Ok(stream),
+                        Err(error) => last_error = Some(error),
+                    }
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            ProviderError::not_found("no alternate source matched this track")
+        }))
+    }
+
+    fn run_candidate(
+        &self,
+        spec: &CandidateSpec,
+        info: &ProviderTrackInfo,
+    ) -> ProviderResult<ProviderStream> {
         match spec.kind {
             CandidateKind::DirectAudio => {
-                probe_audio_url(&self.agent, &spec.url, spec.headers)?;
+                probe_audio_url(&self.agent, &spec.url, spec.headers, info.duration_ms)?;
                 Ok(ProviderStream {
                     url: spec.url.clone(),
                     quality: Some(spec.quality.to_owned()),
@@ -335,7 +384,15 @@ impl CommunityProvider {
                 let url = find_url_in_json(&value).ok_or_else(|| {
                     ProviderError::new(ProviderErrorCode::NotFound, "stream url missing")
                 })?;
-                probe_audio_url(&self.agent, &url, &[])?;
+                if let Some(duration_ms) = find_json_duration_ms(&value)
+                    && is_preview_duration(duration_ms, info.duration_ms)
+                {
+                    return Err(ProviderError::new(
+                        ProviderErrorCode::NotFound,
+                        "preview stream rejected",
+                    ));
+                }
+                probe_audio_url(&self.agent, &url, &[], info.duration_ms)?;
                 let quality = stream_quality_for_url(&url, spec.quality);
                 Ok(ProviderStream {
                     url,
@@ -349,7 +406,7 @@ impl CommunityProvider {
                 let url = extract_plain_url(&body).ok_or_else(|| {
                     ProviderError::new(ProviderErrorCode::NotFound, "stream url missing")
                 })?;
-                probe_audio_url(&self.agent, &url, &[])?;
+                probe_audio_url(&self.agent, &url, &[], info.duration_ms)?;
                 let quality = stream_quality_for_url(&url, spec.quality);
                 Ok(ProviderStream {
                     url,
@@ -371,11 +428,14 @@ impl CommunityProvider {
         if payload.is_empty() || payload.iter().any(|part| part.is_empty()) {
             return Err(ProviderError::not_found("track"));
         }
+        if matches!(platform, Platform::Kuwo) {
+            return self.resolve_kuwo_via_other_sources(info, quality);
+        }
         let candidates = self.candidates_for(platform, payload, info, quality);
         let mut last_error = None;
         for candidate in self.ordered_candidates(candidates) {
             let started = Instant::now();
-            match self.run_candidate(&candidate) {
+            match self.run_candidate(&candidate, info) {
                 Ok(stream) => {
                     self.mark_success(candidate.id, started.elapsed());
                     return Ok(stream);
@@ -489,7 +549,7 @@ impl MusicProvider for CommunityProvider {
         let offset = request.offset;
         let agent = self.agent.clone();
         let cancel = request.cancel.clone();
-        let (netease, tencent, kugou, kuwo) = std::thread::scope(|scope| {
+        let (netease, tencent, kugou) = std::thread::scope(|scope| {
             let n_agent = agent.clone();
             let n_query = query.clone();
             let n_cancel = cancel.clone();
@@ -508,23 +568,16 @@ impl MusicProvider for CommunityProvider {
             let k_handle = scope.spawn(move || {
                 search_kugou(&k_agent, &k_query, per_source, offset, &k_cancel)
             });
-            let w_agent = agent.clone();
-            let w_query = query.clone();
-            let w_cancel = cancel.clone();
-            let w_handle = scope.spawn(move || {
-                search_kuwo(&w_agent, &w_query, per_source, offset, &w_cancel)
-            });
             (
                 n_handle.join().unwrap_or_else(|_| Err(worker_panicked())),
                 t_handle.join().unwrap_or_else(|_| Err(worker_panicked())),
                 k_handle.join().unwrap_or_else(|_| Err(worker_panicked())),
-                w_handle.join().unwrap_or_else(|_| Err(worker_panicked())),
             )
         });
 
         let mut lists = Vec::new();
         let mut last_error = None;
-        for result in [netease, tencent, kugou, kuwo] {
+        for result in [netease, tencent, kugou] {
             match result {
                 Ok(tracks) => lists.push(tracks),
                 Err(error) if error.code == ProviderErrorCode::Cancelled => return Err(error),
@@ -639,7 +692,7 @@ fn worker_panicked() -> ProviderError {
 }
 
 fn search_per_source(limit: usize) -> usize {
-    limit.div_ceil(4).clamp(4, 25)
+    limit.div_ceil(3).clamp(4, 34)
 }
 
 fn build_agent() -> ureq::Agent {
@@ -703,6 +756,7 @@ fn probe_audio_url(
     agent: &ureq::Agent,
     url: &str,
     headers: &[(&str, &str)],
+    expected_duration_ms: u64,
 ) -> ProviderResult<()> {
     let request = with_headers!(agent.get(url).header("Range", "bytes=0-1023"), headers);
     let mut response = request.call().map_err(map_ureq_error)?;
@@ -711,6 +765,14 @@ fn probe_audio_url(
         return Err(ProviderError::new(
             ProviderErrorCode::InvalidResponse,
             format!("audio probe status:{status}"),
+        ));
+    }
+    if let Some(total_bytes) = response_total_bytes(&response, status)
+        && is_preview_size(total_bytes, expected_duration_ms)
+    {
+        return Err(ProviderError::new(
+            ProviderErrorCode::InvalidResponse,
+            "preview stream rejected",
         ));
     }
     let content_type = response
@@ -735,6 +797,66 @@ fn probe_audio_url(
             ProviderErrorCode::InvalidResponse,
             "response is not audio",
         ))
+    }
+}
+
+fn is_preview_duration(actual_ms: u64, expected_ms: u64) -> bool {
+    expected_ms >= 30_000 && actual_ms > 0 && actual_ms.saturating_add(5_000) < expected_ms * 6 / 10
+}
+
+fn is_preview_size(total_bytes: u64, expected_ms: u64) -> bool {
+    if expected_ms < 90_000 || total_bytes == 0 {
+        return false;
+    }
+    let seconds = expected_ms as f64 / 1000.0;
+    (total_bytes as f64 * 8.0 / seconds) < 80_000.0
+}
+
+fn response_total_bytes(response: &ureq::http::Response<ureq::Body>, status: u16) -> Option<u64> {
+    if let Some(range) = response
+        .headers()
+        .get("content-range")
+        .and_then(|value| value.to_str().ok())
+        && let Some(total) = range.rsplit('/').next().and_then(|value| value.trim().parse::<u64>().ok())
+    {
+        return Some(total);
+    }
+    if status == 200 {
+        return response
+            .headers()
+            .get("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+    }
+    None
+}
+
+fn find_json_duration_ms(value: &Value) -> Option<u64> {
+    match value {
+        Value::Object(map) => {
+            let has_url = map.values().any(|child| match child {
+                Value::String(text) => valid_audio_url(text.trim()),
+                _ => false,
+            });
+            if has_url {
+                for (key, child) in map {
+                    let Some(number) = child.as_u64() else {
+                        continue;
+                    };
+                    let key = key.to_ascii_lowercase();
+                    if matches!(key.as_str(), "duration" | "timelength" | "time_length" | "interval") {
+                        let ms = if number < 10_000 { number * 1_000 } else { number };
+                        return Some(ms);
+                    }
+                    if matches!(key.as_str(), "time" | "dt") && number >= 1_000 {
+                        return Some(number);
+                    }
+                }
+            }
+            map.values().find_map(find_json_duration_ms)
+        }
+        Value::Array(items) => items.iter().find_map(find_json_duration_ms),
+        _ => None,
     }
 }
 
@@ -1418,6 +1540,7 @@ fn search_kugou(
     Ok(parse_kugou_search(&value, limit))
 }
 
+#[allow(dead_code)]
 fn search_kuwo(
     agent: &ureq::Agent,
     query: &str,
@@ -1826,11 +1949,11 @@ mod tests {
 
     #[test]
     fn search_page_size_scales_with_requested_limit() {
-        assert_eq!(search_per_source(24), 6);
-        assert_eq!(search_per_source(60), 15);
-        assert_eq!(search_per_source(100), 25);
+        assert_eq!(search_per_source(24), 8);
+        assert_eq!(search_per_source(60), 20);
+        assert_eq!(search_per_source(100), 34);
         assert_eq!(search_per_source(1), 4);
-        assert_eq!(search_per_source(500), 25);
+        assert_eq!(search_per_source(500), 34);
     }
 
     #[test]
@@ -1915,6 +2038,25 @@ mod tests {
             extract_plain_url("https://kw-bj.kuwo.cn/a.mp3\n"),
             Some("https://kw-bj.kuwo.cn/a.mp3".to_owned())
         );
+    }
+
+    #[test]
+    fn rejects_kuwo_preview_clip_for_full_length_track() {
+        let kuwo_preview = serde_json::json!({
+            "code": 200,
+            "data": {
+                "bitrate": 48,
+                "duration": 30,
+                "format": "aac",
+                "url": "http://car-bj.kuwo.cn/preview.aac"
+            }
+        });
+        let duration = find_json_duration_ms(&kuwo_preview).expect("duration parsed");
+        assert_eq!(duration, 30_000);
+        assert!(is_preview_duration(duration, 315_064));
+        assert!(!is_preview_duration(duration, 31_564));
+        assert!(is_preview_size(180_000, 315_064));
+        assert!(!is_preview_size(9_000_000, 315_064));
     }
 
     #[test]

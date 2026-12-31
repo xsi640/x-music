@@ -273,6 +273,11 @@ impl Theme {
             "Noto Sans CJK SC".into(),
             "Source Han Sans SC".into(),
             "Segoe UI".into(),
+            "PingFang SC".into(),
+            "Hiragino Sans GB".into(),
+            "SF Pro Text".into(),
+            "Helvetica Neue".into(),
+            "DejaVu Sans".into(),
         ])
     }
 
@@ -282,6 +287,9 @@ impl Theme {
             "Noto Serif CJK SC".into(),
             "SimSun".into(),
             "Microsoft YaHei UI".into(),
+            "Songti SC".into(),
+            "STSong".into(),
+            "Noto Serif CJK SC".into(),
         ])
     }
 
@@ -355,6 +363,10 @@ impl Theme {
         font.fallbacks = Some(FontFallbacks::from_fonts(vec![
             "Consolas".into(),
             "Microsoft YaHei UI".into(),
+            "SF Mono".into(),
+            "Menlo".into(),
+            "DejaVu Sans Mono".into(),
+            "Noto Sans Mono".into(),
         ]));
         font
     }

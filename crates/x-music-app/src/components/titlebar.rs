@@ -1,4 +1,4 @@
-use gpui::{Context, Div, Role, Stateful, Window, WindowControlArea, div, prelude::*, px};
+use gpui::{Context, Div, MouseButton, Role, Stateful, Window, WindowControlArea, div, prelude::*, px};
 use x_music_core::Route;
 use x_music_i18n::{MessageKey, tr, trf};
 
@@ -21,6 +21,7 @@ pub fn render(
     let compact = app.is_compact();
     let can_back = app.can_go_back();
     let can_forward = app.can_go_forward();
+    let macos = cfg!(target_os = "macos");
     let has_query = !app.query.trim().is_empty();
     let theme_label = tr(locale, XMusicApp::theme_label_key(theme.id));
     let settings_active = app.state.route == Route::Settings;
@@ -214,7 +215,15 @@ pub fn render(
         .flex_1()
         .h_full()
         .min_w(px(24.0))
-        .cursor_move();
+        .cursor_move()
+        .when(macos, |el| {
+            el.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_app, _event, window, _cx| {
+                    window.start_window_move();
+                }),
+            )
+        });
 
     let theme_hover = theme.panel_hover;
     let theme_active = theme.panel_active;
@@ -379,7 +388,13 @@ pub fn render(
         .gap(px(if compact { 8.0 } else { 12.0 }))
         .w_full()
         .h(px(TITLEBAR_HEIGHT))
-        .pl(px(if compact { 10.0 } else { 14.0 }))
+        .pl(px(if macos {
+            78.0
+        } else if compact {
+            10.0
+        } else {
+            14.0
+        }))
         .pr(px(0.0))
         .overflow_hidden()
         .bg(theme.titlebar_backdrop())
@@ -392,7 +407,7 @@ pub fn render(
         .child(search_area)
         .child(drag_area)
         .child(right_group)
-        .child(window_controls)
+        .when(!macos, |el| el.child(window_controls))
         .child({
             let line = div()
                 .absolute()
